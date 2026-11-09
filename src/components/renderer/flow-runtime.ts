@@ -14,21 +14,28 @@ export function nextFlowScreen(design: DesignVariant, completed: GateScreenId[],
   return GATE_SCREENS.find(screen => {
     const node = flowNode(design,screen);
     return node && !node.hidden && node.element.enabled && !completed.includes(screen) &&
-      (screen !== 'attendance_gate' || (!!attendance && attendance.session.status === 'ACTIVE' && !attendance.isAlreadyRegistered));
+      // READY sessions are valid inside their configured time window too. The
+      // runtime deliberately resolves both READY and ACTIVE sessions, so the
+      // renderer must not silently skip attendance for a READY meeting.
+      (screen !== 'attendance_gate' || (!!attendance && ['READY', 'ACTIVE'].includes(attendance.session.status) && !attendance.isAlreadyRegistered));
   }) || 'portal';
 }
+export function completeFlowGate(completed:GateScreenId[],screen:GateScreenId,reason?:'guest'):GateScreenId[]{
+  const finished:GateScreenId[]=reason==='guest'&&screen==='attendance_gate'?['attendance_gate','announcement']:[screen];
+  return Array.from(new Set([...completed,...finished]));
+}
 /** The only gate API mutation boundary. Editing and simulation always resolve locally. */
-export async function gateAction({screen,mode,params,portalSessionId,session,answers,request=fetch}: {
+export async function gateAction({screen,mode,params,portalSessionId,session,answers,skipAttendance=false,request=fetch}: {
   screen:GateScreenId;mode:RenderMode;params:Partial<PortalParams>;portalSessionId?:string;session?:AttendanceSessionDto;
-  answers?:Record<string,unknown>;request?:typeof fetch;
+  answers?:Record<string,unknown>;skipAttendance?:boolean;request?:typeof fetch;
 }): Promise<void> {
   if (mode !== 'live' || screen === 'announcement') return;
   if (!portalSessionId) throw new Error('Thiếu phiên kết nối. Vui lòng tải lại trang.');
   if (screen === 'attendance_gate' && !session) throw new Error('Không có cuộc họp đang hoạt động.');
-  const response = await request(screen === 'video_gate' ? '/api/video-complete' : '/api/attendance/portal/submit', {
+  const response = await request(screen === 'video_gate' ? '/api/video-complete' : skipAttendance ? '/api/attendance/portal/skip' : '/api/attendance/portal/submit', {
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(screen === 'video_gate' ? {portalSessionId,mac:params.mac || ''} : {
-      portalSessionId,sessionId:session!.id,ssid:params.ssid || session!.ssid,apMac:params.apMac,mac:params.mac || '',ip:params.ip,answers:answers || {},
+      portalSessionId,sessionId:session!.id,ssid:params.ssid || session!.ssid,apMac:params.apMac,mac:params.mac || '',ip:params.ip,...(skipAttendance?{}:{answers:answers || {}}),
     }),
   });
   const json = await response.json();

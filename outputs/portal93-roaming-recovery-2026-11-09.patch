@@ -1,0 +1,412 @@
+--- a/src/app/api/connect/route.ts
++++ b/src/app/api/connect/route.ts
+@@ -7,8 +7,8 @@
+ import { normalizeRedirectUrl, resolvePortalFallbackUrl } from '@/lib/redirect-url';
+ 
+ import { authorizeUnifiPortal, CampaignHotspotError, isUnifiPortalRequest } from '@/lib/network/campaign-hotspot';
+-import {GuestClientPendingError,GuestAuthorizationPendingError} from '@/lib/network/campaign-hotspot-policy';
+-import {portalConnectionFailure,portalConnectionPending,refreshedPortalUrl} from '@/lib/network/portal-connection-pending';
++import {GuestClientPendingError,GuestAuthorizationPendingError,GuestPortalChangedError} from '@/lib/network/campaign-hotspot-policy';
++import {changedPortalResponse,portalConnectionFailure,portalConnectionPending,refreshedPortalUrl} from '@/lib/network/portal-connection-pending';
+ import { wifiConnectionSuccess } from '@/lib/network/portal-success';
+ 
+ export const dynamic = 'force-dynamic';
+@@ -40,6 +40,7 @@
+  */
+ export async function GET(req: NextRequest) {
+   const startedAt=Date.now();
++  let auditMac:string|undefined;
+   try {
+     const { searchParams } = new URL(req.url);
+ 
+@@ -74,6 +75,7 @@
+     const device = pickFirst('device') ? parseDevice(pickFirst('device')) : undefined;
+     const runtime = await resolvePortalAccess(prisma, { ssid, mac, device, unifiSite, apMac: pickFirst('apMac', 'ap-mac', 'ap'), campaignId }, portalSessionId);
+     if (!runtime){const fresh=unifiRequest?refreshedPortalUrl(portalSessionId):null;if(fresh&&req.headers.get('accept')?.includes('application/json'))return NextResponse.json({success:false,code:'PORTAL_SESSION_REFRESH',portalUrl:fresh},{status:409});if(fresh)return new NextResponse(null,{status:303,headers:{Location:fresh,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});return portalConnectionFailure(req,400,'Phiên xác thực đã hết hạn. Hãy mở lại trang WiFi.');}
++    if(unifiRequest)auditMac=cleanMac(mac)||undefined;
+     if (!runtime.effectiveTemplateId) return portalConnectionFailure(req,403,'WiFi này chưa có mẫu được xuất bản. Vui lòng liên hệ quản trị viên.');
+     if (runtime.attendanceAmbiguous) return portalConnectionFailure(req,403,'Chưa xác định được phiên điểm danh cho WiFi này. Vui lòng liên hệ quản trị viên.');
+     if (!portalSessionId && requiresSignedPortalSession(runtime)) return portalConnectionFailure(req,403,'Hãy mở lại trang WiFi để bắt đầu phiên xác thực mới.');
+@@ -124,7 +126,7 @@
+       normalizeRedirectUrl(campaign?.redirectUrl) ||
+       'https://www.nxbctqg.org.vn/';
+ 
+-    if (unifiAuthorization){console.info('[portal-connect]',{outcome:'authorized',durationMs:Date.now()-startedAt});return wifiConnectionSuccess(unifiAuthorization.redirect,req);}
++    if (unifiAuthorization){console.info('[portal-connect]',{outcome:'authorized',mac:auditMac,durationMs:Date.now()-startedAt});return wifiConnectionSuccess(unifiAuthorization.redirect,req);}
+ 
+     // ──────────────────────────────────────────────────────────────────
+     // Strategy: Redirect to MikroTik trial login URL (active session)
+@@ -177,8 +179,9 @@
+     console.warn(`[connect] ⚠️ No valid trial/link-login URL for MAC=${mac} IP=${ip}, redirecting directly to ${finalRedirect}`);
+     return NextResponse.redirect(finalRedirect, 302);
+   } catch (error) {
+-    if(error instanceof GuestClientPendingError||error instanceof CampaignHotspotError&&error.status===409){console.info('[portal-connect]',{outcome:'pending',reason:error instanceof GuestAuthorizationPendingError?'grant-propagation':error instanceof GuestClientPendingError?'association':'session-busy',durationMs:Date.now()-startedAt});return portalConnectionPending(req);}
+-    if(error instanceof CampaignHotspotError&&(error.status>=500||error.status===408)){console.warn('[portal-connect]',{outcome:'unavailable',status:error.status,durationMs:Date.now()-startedAt});return portalConnectionFailure(req,error.status);}
++    if(error instanceof GuestPortalChangedError)return changedPortalResponse(req,error.context);
++    if(error instanceof GuestClientPendingError||error instanceof CampaignHotspotError&&error.status===409){console.info('[portal-connect]',{outcome:'pending',mac:auditMac,reason:error instanceof GuestAuthorizationPendingError?'grant-propagation':error instanceof GuestClientPendingError?'association':'session-busy',durationMs:Date.now()-startedAt});return portalConnectionPending(req);}
++    if(error instanceof CampaignHotspotError&&(error.status>=500||error.status===408)){console.warn('[portal-connect]',{outcome:'unavailable',mac:auditMac,status:error.status,durationMs:Date.now()-startedAt});return portalConnectionFailure(req,error.status);}
+     if (error instanceof CampaignHotspotError) return portalConnectionFailure(req,error.status,error.message.startsWith('Phiên làm việc ')?error.message:'Thông tin kết nối WiFi đã thay đổi hoặc phiên đăng nhập đã hết hạn. Hãy mở lại trang WiFi để xác thực phiên mới.');
+     if (error instanceof PortalContextError) return portalConnectionFailure(req,400,'Phiên kết nối WiFi đã thay đổi. Hãy mở lại trang WiFi để xác thực lại.');
+     console.error('Connect redirect error:', error);
+--- a/src/app/api/login/route.ts
++++ b/src/app/api/login/route.ts
+@@ -6,7 +6,8 @@
+ import { hasPublishedGate, parseDevice, PortalContextError, requiresSignedPortalSession, resolvePortalAccess } from '@/lib/attendance/runtime';
+ import { normalizeRedirectUrl, resolvePortalFallbackUrl } from '@/lib/redirect-url';
+ 
+-import {GuestClientPendingError} from '@/lib/network/campaign-hotspot-policy';
++import {GuestClientPendingError,GuestPortalChangedError} from '@/lib/network/campaign-hotspot-policy';
++import {changedPortalResponse} from '@/lib/network/portal-connection-pending';
+ import { authorizeUnifiPortal, CampaignHotspotError, isUnifiPortalRequest } from '@/lib/network/campaign-hotspot';
+ 
+ export const dynamic = 'force-dynamic';
+@@ -245,6 +246,7 @@
+       { status: 400 }
+     );
+   } catch (error) {
++    if(error instanceof GuestPortalChangedError)return changedPortalResponse(req,error.context);
+     if(error instanceof GuestClientPendingError)return NextResponse.json({success:false,pending:true,code:'UNIFI_AUTHORIZING',error:error.message},{status:202,headers:{'Cache-Control':'no-store','Retry-After':'2'}});
+     if (error instanceof CampaignHotspotError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+     if (error instanceof PortalContextError) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+--- a/src/lib/network/ap-ssh.ts
++++ b/src/lib/network/ap-ssh.ts
+@@ -51,8 +51,27 @@
+  return Array.from(new Set(rows.map(row=>canonicalDeviceMac(row.trim()))));
+ }
+ /** Read-only, fresh station and forwarding evidence from this exact authenticated AP. */
+-export async function readManagedApSnapshot(input:ManagedApConnection):Promise<unknown>{
+- return withManagedAp(input,async(run,identity)=>({...JSON.parse(identity),guestAuthorizedMacs:parseGuestAuthorizedMacs(await run('ipset list guest_authorized_mac'))}),'mca-dump');
++export async function readManagedApSnapshot(input:ManagedApConnection&{stationMac?:string}):Promise<unknown>{
++ const target=input.stationMac===undefined?undefined:canonicalDeviceMac(input.stationMac);
++ return withManagedAp(input,async(run,identity)=>{
++  const snapshot=JSON.parse(identity),guestAuthorizedMacs=parseGuestAuthorizedMacs(await run('ipset list guest_authorized_mac'));
++  // mca-dump can retain a departed station. Portal authorization needs the live
++  // control socket, and probes this client only (regardless of fleet size).
++  if(target){
++   if(!Array.isArray(snapshot.vap_table))throw Error('Invalid AP station evidence');
++   for(const vap of snapshot.vap_table){
++    const matches=Array.isArray(vap.sta_table)?vap.sta_table.filter((s:Record<string,any>)=>normalizeMac(s.mac)===target):[];
++    vap.sta_table=[];if(!matches.length)continue;
++    const name=vap.name;if(typeof name!=='string'||!/^(?:rai?|ath|wlan|wifi)[a-zA-Z0-9_.-]{1,12}$/.test(name))throw Error('Invalid guest wireless interface');
++    const status=await run(`/usr/sbin/hostapd_cli -i ${name} status`);
++    const fields=new Map(status.trim().split(/\r?\n/).map(line=>{const i=line.indexOf('=');return [line.slice(0,i),line.slice(i+1)] as const;}));
++    if(fields.get('state')!=='ENABLED'||fields.get('bss[0]')!==name||normalizeMac(fields.get('bssid[0]'))!==normalizeMac(vap.bssid)||normalizeSsid(fields.get('ssid[0]'))!==normalizeSsid(vap.essid))throw Error('Guest control socket does not match AP evidence');
++    const proof=await run(`/usr/sbin/hostapd_cli -i ${name} sta ${target}`);
++    if(normalizeMac(proof.split(/\r?\n/)[0])===target&&/^flags=.*\[AUTH\].*\[ASSOC\]/m.test(proof))vap.sta_table=matches;
++   }
++  }
++  return {...snapshot,guestAuthorizedMacs};
++ },'mca-dump');
+ }
+ /** Bounded discovery independent of Controller informs; stale mca rows need hostapd proof. */
+ export async function readManagedApRoamingStations(input:ManagedApConnection&{controllerVaps:unknown}):Promise<Record<string,any>[]>{
+--- a/src/lib/network/campaign-hotspot-policy.ts
++++ b/src/lib/network/campaign-hotspot-policy.ts
+@@ -30,6 +30,9 @@
+ export class GuestAuthorizationPendingError extends GuestClientPendingError {
+   constructor(){super();this.message='Đang mở quyền truy cập Internet. Vui lòng giữ kết nối WiFi.';}
+ }
++export class GuestPortalChangedError extends CampaignHotspotError {
++  constructor(public context:GuestContext){super('Thông tin Portal đã thay đổi theo điểm phát. Đang mở lại trang WiFi.',409);}
++}
+ export const normalizeMac = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase().replace(/-/g, ':') : '';
+ export const validMac = (value: string) => /^([a-f0-9]{2}:){5}[a-f0-9]{2}$/.test(value);
+ export const normalizeSsid = (value:unknown) => typeof value==='string'?value.trim():'';
+--- a/src/lib/network/campaign-hotspot.ts
++++ b/src/lib/network/campaign-hotspot.ts
+@@ -4,11 +4,11 @@
+ import type {CampaignSessionScope} from './campaign-sessions';
+ import { prisma } from '@/lib/prisma';
+ import { UnifiClient } from '@/lib/unifi';
+-import { readPortalSessionId,readEffectiveMeetingCampaigns } from '@/lib/attendance/runtime';
++import { readPortalSessionId,readEffectiveMeetingCampaigns,resolvePortalRuntime } from '@/lib/attendance/runtime';
+ import {withMeetingCampaigns} from '@/lib/attendance/meeting-campaign';
+ import { normalizeRedirectUrl, resolvePortalFallbackUrl } from '@/lib/redirect-url';
+ import { resolveConnection, type ResolvedConnection } from './connections';
+-import { CampaignHotspotError, GuestClientPendingError, hotspotOwnershipKey, matchCampaign, parseHotspotOwnership, validGuestClient, type GuestContext, type HotspotCampaign, type Wlan } from './campaign-hotspot-policy';
++import { CampaignHotspotError, GuestClientPendingError, GuestPortalChangedError, normalizeMac, hotspotOwnershipKey, matchCampaign, parseHotspotOwnership, validGuestClient, type GuestContext, type HotspotCampaign, type Wlan } from './campaign-hotspot-policy';
+ 
+ import {authorizeTimedGuest} from './campaign-sessions';
+ 
+@@ -102,7 +102,23 @@
+   const { client, campaign, wlan, connectionId } = await inspectUnifiPortal(signed,true);
+   if (campaign.id !== signed.campaignId) throw new CampaignHotspotError('The signed campaign is no longer effective');
+   try {
+-    await authorizeTimedGuest({campaignId:campaign.id,connectionId,site:signed.unifiSite,wlanId:wlan._id,ssid:signed.ssid,mac:signed.mac,apMac:signed.apMac},client,new Date(campaign.endTime),async(confirmOnAp)=>readUnifiPortalAssociation(client,connectionId,signed,wlan._id,undefined,confirmOnAp),false,signed.resetEpoch||'');
++    const scope={campaignId:campaign.id,connectionId,site:signed.unifiSite,wlanId:wlan._id,ssid:signed.ssid,mac:signed.mac,apMac:signed.apMac};
++    let context:GuestContext=signed;
++    await authorizeTimedGuest(scope,client,new Date(campaign.endTime),async(confirmOnAp)=>{
++      const current=await readUnifiPortalAssociation(client,connectionId,context,wlan._id,undefined,confirmOnAp,true);
++      const apMac=normalizeMac(current.ap_mac);
++      if(apMac!==context.apMac){
++        const nextContext={...signed,apMac};
++        // Consent belongs to the published policy, not a particular radio. Follow
++        // a verified roam only when every signed gate/reset field is identical.
++        const runtime=await resolvePortalRuntime(prisma,{...nextContext,sessionId:signed.attendanceSessionId});
++        const next=readPortalSessionId(runtime.portalSessionId);
++        if(!next||runtime.attendanceAmbiguous||runtime.attendanceScopeExcluded||Object.keys({...signed,...next}).some(k=>k!=='apMac'&&signed[k as keyof typeof signed]!==next[k as keyof typeof next]))throw new GuestPortalChangedError(nextContext);
++        context=nextContext;scope.apMac=apMac;
++        console.info('[portal-association]',{outcome:'verified-roam',mac:signed.mac,from:signed.apMac,to:apMac});
++      }
++      return current;
++    },false,signed.resetEpoch||'');
+     return {redirect:normalizeRedirectUrl((campaign as HotspotCampaign & {redirectUrl?:string}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)};
+   } catch(error) {
+     if(error instanceof CampaignHotspotError)throw error;
+--- a/src/lib/network/campaign-sessions.ts
++++ b/src/lib/network/campaign-sessions.ts
+@@ -118,7 +118,7 @@
+     await check();await assertWorkSessionCurrent(retryDeadline);await saveGuestSession(key,resuming);
+     current=await readLive(true);
+    }
+-   if(resuming.relativeGrantPending){
++   if(resuming.relativeGrantPending&&(current.authorized===true||(resuming.authorizationPendingUntil??0)>Date.now())){
+     const end=await initialRelativeNativeEnd(client,resuming,campaignEnd.getTime(),check);if(end===null)throw new GuestAuthorizationPendingError();
+     resuming={...resuming,authorizedAt:(resuming.authorizationAttempts??1)>1?resuming.authorizedAt:end-(resuming.relativeGrantMinutes??policy.sessionMinutes)*60000,expiresAt:Math.min(end,resuming.expiresAt,workSessionDeadline(resuming,policy)),nativeExpiresAt:end,relativeGrantPending:false};await check();await assertWorkSessionCurrent(end);await saveGuestSession(key,resuming);
+    }
+@@ -127,7 +127,9 @@
+     prior={...resuming,state:'active'};
+    }else {
+     if((resuming.authorizationPendingUntil??0)>Date.now())throw new GuestAuthorizationPendingError();
+-    if(!exempt)throw new CampaignHotspotError('Chưa thể mở Internet. Vui lòng mở lại trang kết nối và thử lại.',408);
++    // The browser's bounded attempt has ended. A later explicit request may
++    // retry delivery using the ORIGINAL consent deadline; it must not be stuck
++    // in this pending record until the next reset or a private-MAC change.
+    }
+   }
+   if(exempt){
+@@ -135,12 +137,12 @@
+    const value:CampaignGuestSession={...scope,mac:normalizeMac(scope.mac),version:1,state:'pending',authorizationResetEpoch:startingEpoch,accessMode:'exempt',authorizationAttempts:1,authorizationLastSentAt:Date.now(),authorizedAt:Date.now(),expiresAt:Date.now()+1440*60000,authorizationPendingUntil:Date.now()+45000};
+    await check();await saveGuestSession(key,value);
+    await check();let accepted:boolean;try{accepted=await client.authorizeGuest(value.mac,1440,normalizeMac(current.ap_mac??scope.apMac));}catch{throw new GuestAuthorizationPendingError();}if(!accepted){await check();await saveGuestSession(key,{...value,expiresAt:0,authorizationPendingUntil:0});throw new CampaignHotspotError('UniFi từ chối miễn xác thực WiFi.',502);}
+-   if(await confirmGuestAuthorization(readLive)){await check();await saveGuestSession(key,{...value,state:'active',authorizationPendingUntil:0});return;}
++   if(await confirmGuestAuthorization(readLive)){await check();await saveGuestSession(key,{...value,apMac:scope.apMac,state:'active',authorizationPendingUntil:0});return;}
+    throw new GuestAuthorizationPendingError();
+   }
+   // Repeated clicks and reconnecting with an active grant do not reset the deadline.
+-  const continuing=prior?.accessMode!=='exempt'&&prior?.state==='active'&&prior.campaignId===scope.campaignId&&prior.wlanId===scope.wlanId&&prior.expiresAt>Date.now()?prior:null;
+-  if(continuing&&current.authorized===true&&(!policy.workSessionEnabled||hasWorkSessionNativeCap(continuing,continuing.expiresAt))){await verifyNativeDeadline(client,continuing,continuing.expiresAt,check);await assertWorkSessionCurrent(continuing.expiresAt);if(continuing.authorizationPendingUntil){await check();await saveGuestSession(key,{...continuing,authorizationPendingUntil:0});await assertWorkSessionCurrent(continuing.expiresAt);}return;}
++  const continuing=prior?.accessMode!=='exempt'&&(prior?.state==='active'||prior?.state==='pending')&&prior.campaignId===scope.campaignId&&prior.wlanId===scope.wlanId&&prior.expiresAt>Date.now()?prior:null;
++  if(continuing?.state==='active'&&current.authorized===true&&(!policy.workSessionEnabled||hasWorkSessionNativeCap(continuing,continuing.expiresAt))){await verifyNativeDeadline(client,continuing,continuing.expiresAt,check);await assertWorkSessionCurrent(continuing.expiresAt);if(continuing.authorizationPendingUntil){await check();await saveGuestSession(key,{...continuing,authorizationPendingUntil:0});await assertWorkSessionCurrent(continuing.expiresAt);}return;}
+   const deadline=continuing?Math.min(continuing.expiresAt,campaignEnd.getTime()):policy.workSessionEnabled?Math.min(nextWorkSessionBoundary(Date.now()),campaignEnd.getTime()):null;
+   // Native minute precision ends access early rather than crossing the Portal cutoff.
+   const minutes=policy.workSessionEnabled?nativeGrantMinutes(deadline!,Date.now()):Math.min(deadline?nativeGrantMinutes(deadline,Date.now()):policy.sessionMinutes,nativeGrantMinutes(campaignEnd.getTime(),Date.now()));
+@@ -163,7 +165,7 @@
+    await check();await assertWorkSessionCurrent(value.expiresAt);await saveGuestSession(key,value);await assertWorkSessionCurrent(value.expiresAt);
+   }
+   const confirmed=await confirmGuestAuthorization(readLive);await assertWorkSessionCurrent(value.expiresAt);
+-  if(confirmed){await verifyNativeDeadline(client,value,value.expiresAt,check);await check();await assertWorkSessionCurrent(value.expiresAt);await saveGuestSession(key,{...value,state:'active',authorizationPendingUntil:0});await assertWorkSessionCurrent(value.expiresAt);return;}
++  if(confirmed){await verifyNativeDeadline(client,value,value.expiresAt,check);await check();await assertWorkSessionCurrent(value.expiresAt);await saveGuestSession(key,{...value,apMac:scope.apMac,state:'active',authorizationPendingUntil:0});await assertWorkSessionCurrent(value.expiresAt);return;}
+   throw new GuestAuthorizationPendingError();
+  });
+ }
+--- a/src/lib/network/portal-connection-pending.ts
++++ b/src/lib/network/portal-connection-pending.ts
+@@ -1,11 +1,18 @@
+ import {NextRequest,NextResponse} from 'next/server';
+ import {portalProgressStyles,portalProgressMark,portalProgressBrand,portalProgressPercent} from '@/lib/portal-progress';
+ import {readPortalSessionId} from '@/lib/attendance/runtime';
++import type {GuestContext} from './campaign-hotspot-policy';
+ const escape=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+ export function refreshedPortalUrl(token:unknown):string|null{
+  const s=readPortalSessionId(token);if(!s?.unifiSite)return null;
+  const q=new URLSearchParams({mac:s.mac,ssid:s.ssid,apMac:s.apMac,unifiSite:s.unifiSite});return '/portal?'+q;
+ }
++export function changedPortalResponse(req:NextRequest,context:GuestContext):NextResponse{
++ const portalUrl='/portal?'+new URLSearchParams({mac:context.mac,ssid:context.ssid,apMac:context.apMac,unifiSite:context.unifiSite});
++ const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'};
++ if(req.method==='POST'||req.headers.get('accept')?.includes('application/json'))return NextResponse.json({success:false,code:'PORTAL_SESSION_REFRESH',portalUrl,error:'Điểm phát đã thay đổi yêu cầu xác thực. Hãy mở lại trang WiFi.'},{status:409,headers});
++ return new NextResponse(null,{status:303,headers:{...headers,Location:portalUrl}});
++}
+ /** Only reached after an explicit connect request, never from loading the portal. */
+ export function portalConnectionPending(req:NextRequest):NextResponse{
+  const incoming=new URL(req.url);const raw=Number(incoming.searchParams.get('_wifiRetry')||0);const attempt=Number.isInteger(raw)&&raw>=0?raw:20;const started=Number(incoming.searchParams.get('_wifiStarted')||Date.now());const startedAt=Number.isFinite(started)&&started>0&&started<=Date.now()?started:Date.now();const again=attempt<20&&Date.now()-startedAt<45000;
+--- a/src/lib/network/unifi-portal-association.ts
++++ b/src/lib/network/unifi-portal-association.ts
+@@ -1,4 +1,4 @@
+-import {normalizeSsid} from './campaign-hotspot-policy';
++import {normalizeSsid,validMac} from './campaign-hotspot-policy';
+ import {matchesGuestVap} from './unifi-vap-identity';
+ import {readManagedApSnapshot} from './ap-ssh';
+ import {CampaignHotspotError,GuestClientPendingError,normalizeMac,validGuestClient,type GuestContext} from './campaign-hotspot-policy';
+@@ -20,9 +20,10 @@
+  return validGuestClient({...context},[{mac:station.mac,ap_mac:dump.mac,essid:vap.essid,wlanconf_id:wlanId,is_wired:false,authorized:station.authorized===true&&(!Array.isArray(dump.guestAuthorizedMacs)?dump.guestAuthorizedMacs===undefined:dump.guestAuthorizedMacs.includes(normalizeMac(context.mac))),ip:station.ip}],context.unifiSite);
+ }
+ /** The controller can lag association and grant propagation. Fresh AP evidence avoids waiting for an inform. */
+-export async function readUnifiPortalAssociation(client:Controller,connectionId:string,context:GuestContext,wlanId:string,initialStations?:Record<string,unknown>[],confirmOnAp=false):Promise<Record<string,unknown>>{
++export async function readUnifiPortalAssociation(client:Controller,connectionId:string,context:GuestContext,wlanId:string,initialStations?:Record<string,unknown>[],confirmOnAp=false,followRoam=false):Promise<Record<string,unknown>>{
+  let live:Record<string,unknown>|undefined;
+  const stations=initialStations??rows(await client.siteRequest('stat/sta'));
++ if(followRoam)return readCurrentAssociation(client,connectionId,context,wlanId,stations,confirmOnAp);
+  try{live=validGuestClient(context,stations,context.unifiSite);}
+  catch(error){
+   if(!(error instanceof GuestClientPendingError)){
+@@ -51,3 +52,32 @@
+  if(confirmOnAp&&!Array.isArray((snapshot as Record<string,unknown>)?.guestAuthorizedMacs))throw new GuestClientPendingError();
+  return stationFromApSnapshot(snapshot,context,wlanId,controllerVaps);
+ }
++
++/** A signed popup's AP is a starting hint, not a permanent attachment. Never
++ * substitute a Controller hint alone: each candidate must attest the client. */
++async function readCurrentAssociation(client:Controller,connectionId:string,context:GuestContext,wlanId:string,stations:Record<string,unknown>[],confirmOnAp:boolean):Promise<Record<string,unknown>>{
++ const matches=stations.filter(s=>normalizeMac(s.mac)===normalizeMac(context.mac));
++ if(matches.length>1)throw new CampaignHotspotError('Ambiguous live client association');
++ const reported=matches[0];
++ if(reported){
++  validGuestClient({...context,apMac:normalizeMac(reported.ap_mac)},stations,context.unifiSite);
++  if(!validMac(normalizeMac(reported.ap_mac))||reported.is_guest===false||((reported.wlanconf_id??reported.wlan_id)&&(reported.wlanconf_id??reported.wlan_id)!==wlanId))throw new CampaignHotspotError('Live client WLAN does not match the campaign');
++ }
++ const candidates=Array.from(new Set([normalizeMac(context.apMac),normalizeMac(reported?.ap_mac)].filter(Boolean)));
++ const [devices,settings]=await Promise.all([client.siteRequest('stat/device').then(rows),client.siteRequest('get/setting').then(rows)]);
++ const mgmt=settings.filter(s=>s.key==='mgmt');if(mgmt.length!==1)throw new GuestClientPendingError();
++ const reads=await Promise.allSettled(candidates.map(async apMac=>{
++  const aps=devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===apMac);if(aps.length!==1)throw new GuestClientPendingError();
++  const snapshot=await readManagedApSnapshot({connectionId,site:context.unifiSite,apMac,host:aps[0].ip,username:mgmt[0].x_ssh_username??mgmt[0].ssh_username,password:mgmt[0].x_ssh_password??mgmt[0].ssh_password,requirePinned:true,deadlineMs:3000,stationMac:context.mac});
++  if(confirmOnAp&&!Array.isArray((snapshot as Record<string,unknown>)?.guestAuthorizedMacs))throw new GuestClientPendingError();
++  return stationFromApSnapshot(snapshot,{...context,apMac},wlanId,aps[0].vap_table);
++ }));
++ // Definite WLAN/identity conflicts cannot be hidden by a successful other read.
++ for(const r of reads)if(r.status==='rejected'&&r.reason instanceof CampaignHotspotError&&!(r.reason instanceof GuestClientPendingError))throw r.reason;
++ const verified=reads.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);
++ if(verified.length!==1){
++  console.info('[portal-association]',{outcome:'pending',mac:normalizeMac(context.mac),requestedAp:context.apMac,reportedAp:reported?.ap_mac??null,reason:verified.length?'overlapping-radios':'no-live-radio',reads:reads.map((r,i)=>({apMac:candidates[i],outcome:r.status==='fulfilled'?'verified':r.reason instanceof GuestClientPendingError?'not-associated':'unavailable'}))});
++  throw new GuestClientPendingError();
++ }
++ return verified[0];
++}
+--- a/tests/ap-roaming-snapshot.test.ts
++++ b/tests/ap-roaming-snapshot.test.ts
+@@ -3,7 +3,7 @@
+ const {Client}=require('ssh2') as {Client:{prototype:any}};
+ const m=vi.hoisted(()=>({find:vi.fn()}));
+ vi.mock('@/lib/prisma',()=>({prisma:{systemSetting:{findUnique:m.find}}}));
+-import {readManagedApRoamingStations} from '@/lib/network/ap-ssh';
++import {readManagedApRoamingStations,readManagedApSnapshot} from '@/lib/network/ap-ssh';
+ const input={connectionId:'conn',site:'s1',apMac:'22:33:44:55:66:77',host:'192.168.0.80',username:'admin',password:'secret',controllerVaps:[{id:'3',wlanconf_id:'w1',bssid:'22:33:44:55:66:79',essid:'Open',is_guest:true}]};
+ let snapshot:any,status:string,proof:string,commands:string[],forwarding:string;
+ beforeEach(()=>{m.find.mockResolvedValue({value:{sha256:'a'.repeat(64)}});commands=[];forwarding='Name: guest_authorized_mac\nType: hash:mac\nMembers:\n';snapshot={mac:input.apMac,vap_table:[{id:'3',name:'rai1',bssid:'22:33:44:55:66:79',essid:'Open',up:true,state:'RUN',sta_table:[{mac:'aa:bb:cc:dd:ee:ff',authorized:true,ip:'192.168.2.51'}]}]};status='state=ENABLED\nbss[0]=rai1\nbssid[0]=22:33:44:55:66:79\nssid[0]=Open\n';proof='aa:bb:cc:dd:ee:ff\nflags=[AUTH][ASSOC][AUTHORIZED]\n';vi.spyOn(Client.prototype,'connect').mockImplementation(function(this:any,options:any){queueMicrotask(()=>{if(options.hostVerifier('a'.repeat(64)))this.emit('ready');else this.emit('error',Error('key'))});return this;});vi.spyOn(Client.prototype,'end').mockImplementation(function(this:any){return this});vi.spyOn(Client.prototype,'exec').mockImplementation(function(this:any,command:any,callback:any){commands.push(command);const ch:any=new EventEmitter();ch.stderr=new EventEmitter();ch.end=()=>queueMicrotask(()=>{ch.emit('data',Buffer.from(command==='mca-dump'?JSON.stringify(snapshot):command==='ipset list guest_authorized_mac'?forwarding:command.endsWith(' status')?status:proof));ch.emit('close',0)});callback(undefined,ch);return this});});
+@@ -21,3 +21,15 @@
+  try{await vi.advanceTimersByTimeAsync(1001);expect(failure).toBe('AP observation deadline exceeded');expect(destroy).toHaveBeenCalled();}
+  finally{await vi.advanceTimersByTimeAsync(6000);await pending;vi.useRealTimers();}
+ });
++
++it('checks the requested portal MAC on hostapd and removes a stale mca row',async()=>{
++ proof='FAIL\n';const result:any=await readManagedApSnapshot({...input,stationMac:'aa:bb:cc:dd:ee:ff'});
++ expect(result.vap_table[0].sta_table).toEqual([]);
++ expect(commands).toContain('/usr/sbin/hostapd_cli -i rai1 sta aa:bb:cc:dd:ee:ff');
++});
++it('attests only the requested portal MAC even when many stations precede it',async()=>{
++ snapshot.vap_table[0].sta_table.unshift(...Array.from({length:20},(_,i)=>({mac:`aa:bb:cc:dd:aa:${String(i).padStart(2,'0')}`})));
++ const result:any=await readManagedApSnapshot({...input,stationMac:'aa:bb:cc:dd:ee:ff'});
++ expect(result.vap_table[0].sta_table).toEqual([expect.objectContaining({mac:'aa:bb:cc:dd:ee:ff'})]);
++ expect(commands.filter(c=>c.includes(' sta '))).toHaveLength(1);
++});
+--- a/tests/campaign-hotspot-portal.test.ts
++++ b/tests/campaign-hotspot-portal.test.ts
+@@ -194,7 +194,7 @@
+ 
+ it('connects and redirects in one click when the AP sees the client before stat/sta does',async()=>{
+  const initial=m.request.getMockImplementation()!;
+- m.request.mockImplementation(async(path:string)=>path==='stat/sta'?{data:[]}:path==='stat/device'?{data:[{type:'uap',state:1,mac:ap,ip:'192.168.0.80'}]}:path==='get/setting'?{data:[...(await initial(path)).data,{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]}:initial(path));
++ m.request.mockImplementation(async(path:string)=>path==='stat/sta'?{data:[]}:path==='stat/device'?{data:[{type:'uap',state:1,mac:ap,ip:'192.168.0.80'}]}:initial(path));
+  m.apRead.mockImplementation(async()=>({mac:ap,guestAuthorizedMacs:authorized?[mac]:[],vap_table:[{id:'w1',essid:'Open',up:true,state:'RUN',sta_table:[{mac,authorized}]}]}));
+  const token=await session();
+  const response=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`));
+@@ -258,3 +258,30 @@
+   expect(response.status).toBe(409);expect((await response.json()).code).toBe('UNIFI_CLIENT_PENDING');
+  });
+ });
++
++describe('a popup kept open during a same-WLAN roam',()=>{
++ function roam(next:string){
++  client.ap_mac=next;client.wlanconf_id='w1';const prior=m.request.getMockImplementation()!;
++  m.request.mockImplementation(async(path:string)=>path==='stat/device'?{data:[{type:'uap',state:1,mac:ap,ip:'192.168.0.80'},{type:'uap',state:1,mac:next,ip:'192.168.0.81'}]}:prior(path));
++  m.apRead.mockImplementation(async(input:any)=>({mac:input.apMac,guestAuthorizedMacs:authorized?[mac]:[],vap_table:[{id:'w1',essid:'Open',up:true,state:'RUN',sta_table:input.apMac===next?[{mac,authorized}]:[]}]}));
++ }
++ it('grants on the freshly proven destination AP without needing Forget Network or a new click',async()=>{
++  const token=await session(),next='22:33:44:55:66:77';roam(next);
++  const response=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`));
++  expect(response.status).toBe(302);expect(m.authorize).toHaveBeenCalledWith(mac,expect.any(Number),next);
++  const writes=m.db.systemSetting.upsert.mock.calls.map(([v])=>v.update.value);expect(writes.at(-1)).toMatchObject({state:'active',apMac:next});
++ });
++ it('persists the actual AP when roaming occurs between dispatch and confirmation',async()=>{
++  const token=await session(),next='22:33:44:55:66:77';
++  m.authorize.mockImplementation(async(_mac:string,minutes:number)=>{nativeEnd=Date.now()+minutes*60000;authorized=true;roam(next);return true;});
++  const response=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`));expect(response.status).toBe(302);
++  const writes=m.db.systemSetting.upsert.mock.calls.map(([v])=>v.update.value);expect(writes.at(-1)).toMatchObject({state:'active',apMac:next});
++ });
++ it('never transfers old consent across different AP-scoped attendance rules',async()=>{
++  const token=await session(),next='22:33:44:55:66:77';roam(next);
++  const time=new Date();m.db.attendanceSession.findMany.mockResolvedValue([{id:'new-room',ssid:'Open',unifiSite:'s1',status:'ACTIVE',startTime:campaign.startTime,endTime:campaign.endTime,targetApMacs:[next],campaignId:'c1',templateId:'t1',createdAt:time,updatedAt:time}]);m.db.campaign.findUnique.mockResolvedValue(campaign);
++  const req=request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`);req.headers.set('accept','application/json');
++  const response=await connect(req);expect(response.status).toBe(409);const body=await response.json();expect(body.code).toBe('PORTAL_SESSION_REFRESH');expect(new URL(body.portalUrl,'https://portal.example').searchParams.get('apMac')).toBe(next);
++  expect(m.authorize).not.toHaveBeenCalled();
++ });
++});
+--- a/tests/campaign-sessions.test.ts
++++ b/tests/campaign-sessions.test.ts
+@@ -484,10 +484,10 @@
+  workPolicy();client.authorizeGuest.mockRejectedValueOnce(Error('timeout'));await grant().catch(()=>{});const original=structuredClone(m.rows.get(sessionKey(scope)).value);
+  vi.setSystemTime(now.getTime()+10001);await grant();expect(client.authorizeGuest).toHaveBeenCalledTimes(2);expect(m.rows.get(sessionKey(scope)).value).toMatchObject({state:'active',authorizedAt:original.authorizedAt,expiresAt:original.expiresAt});
+ });
+-it('does not resend a pending grant before the retry cooldown or after its original confirmation window',async()=>{
++it('keeps the cooldown and allows another bounded attempt after the original confirmation window',async()=>{
+  workPolicy();client.authorizeGuest.mockResolvedValue(true);await grant().catch(()=>{});
+  vi.setSystemTime(now.getTime()+9999);await grant().catch(()=>{});expect(client.authorizeGuest).toHaveBeenCalledTimes(1);
+- vi.setSystemTime(now.getTime()+45001);await expect(grant()).rejects.toMatchObject({status:408});expect(client.authorizeGuest).toHaveBeenCalledTimes(1);
++ const original=structuredClone(m.rows.get(sessionKey(scope)).value);vi.setSystemTime(now.getTime()+45001);await expect(grant()).rejects.toMatchObject({status:409});expect(client.authorizeGuest).toHaveBeenCalledTimes(2);expect(m.rows.get(sessionKey(scope)).value).toMatchObject({authorizedAt:original.authorizedAt,expiresAt:original.expiresAt});
+ });
+ it('never reuses pending authorization across a reset epoch',async()=>{
+  workPolicy();client.authorizeGuest.mockResolvedValue(true);await grant().catch(()=>{});const pending=m.rows.get(sessionKey(scope)).value;
+@@ -521,3 +521,27 @@
+  expect(await expireTimedGuest(key,client,morning)).toBe('not-due');expect(await expireTimedGuest(key,client,queued)).toBe('not-due');
+  expect(client.unauthorizeGuest).not.toHaveBeenCalled();expect(client.reconnectGuest).not.toHaveBeenCalled();expect(client.kickClient).not.toHaveBeenCalled();expect(m.rows.get(key).value).toEqual(afternoon);
+ });
++
++it('allows another explicit connection after an exhausted pending window without extending its consent deadline',async()=>{
++ const original={...scope,version:1,state:'pending',authorizedAt:Date.now()-60000,expiresAt:Date.now()+29*60000,authorizationPendingUntil:Date.now()-1,authorizationAttempts:3,authorizationLastSentAt:Date.now()-30000,authorizationResetEpoch:'',nativeExpiresAt:Date.now()+29*60000};
++ m.rows.set(sessionKey(scope),{key:sessionKey(scope),value:original});
++ await grant();
++ expect(client.authorizeGuest).toHaveBeenCalledTimes(1);
++ const next=m.rows.get(sessionKey(scope)).value;
++ expect(next).toMatchObject({state:'active',authorizedAt:original.authorizedAt,expiresAt:original.expiresAt});
++ expect(next.nativeExpiresAt).toBeLessThanOrEqual(original.expiresAt);
++});
++
++it('recovers an expired relative-grant intent whose native response was never confirmed',async()=>{
++ client.authorizeGuest.mockRejectedValueOnce(Error('offline'));await grant().catch(()=>{});
++ const original=structuredClone(m.rows.get(sessionKey(scope)).value);expect(original.relativeGrantPending).toBe(true);
++ vi.setSystemTime(now.getTime()+45001);client.authorizeGuest.mockImplementation(async()=>{live.authorized=true;return true;});
++ await grant();expect(m.rows.get(sessionKey(scope)).value).toMatchObject({state:'active',authorizedAt:original.authorizedAt,expiresAt:original.expiresAt});
++ expect(client.authorizeGuest).toHaveBeenCalledTimes(2);
++});
++
++it('never reports a legacy pending record as active merely because the AP is already open',async()=>{
++ const value={...scope,version:1,state:'pending',authorizedAt:Date.now()-60000,expiresAt:Date.now()+29*60000,nativeExpiresAt:Date.now()+29*60000};
++ m.rows.set(sessionKey(scope),{key:sessionKey(scope),value});live.authorized=true;
++ await grant();expect(m.rows.get(sessionKey(scope)).value.state).toBe('active');
++});
+--- a/tests/unifi-portal-association.test.ts
++++ b/tests/unifi-portal-association.test.ts
+@@ -69,3 +69,21 @@
+  const d:any=snapshot();delete d.guestAuthorizedMacs;m.read.mockResolvedValue(d);
+  await expect(readUnifiPortalAssociation(controller(),'conn',context,'w1',undefined,true)).rejects.toMatchObject({status:409});
+ });
++
++// A popup may remain open while its client moves to another AP before consenting.
++it('follows a freshly attested same-WLAN AP instead of polling a stale popup AP forever',async()=>{
++ const next='22:33:44:55:66:77';const c=controller([{...station,essid:'Open',ap_mac:next,wlanconf_id:'w1',is_wired:false}]);
++ const base=c.siteRequest;c.siteRequest=async path=>path==='stat/device'?{data:[{type:'uap',state:1,mac:context.apMac,ip:'192.168.0.80'},{type:'uap',state:1,mac:next,ip:'192.168.0.81'}]}:base(path);
++ m.read.mockImplementation(async(input:any)=>{const d=snapshot();d.mac=input.apMac;if(input.apMac===context.apMac)d.vap_table[0].sta_table=[];return d;});
++ const result=await readUnifiPortalAssociation(c,'conn',context,'w1',undefined,true,true);
++ expect(result).toMatchObject({mac:context.mac,ap_mac:next,wlanconf_id:'w1',authorized:false});
++ expect(m.read).toHaveBeenCalledWith(expect.objectContaining({apMac:next,stationMac:context.mac,requirePinned:true,deadlineMs:3000}));
++});
++it('does not follow an unverified, duplicate, wired or different-WLAN roaming hint',async()=>{
++ for(const patch of [{is_wired:true},{essid:'Password'},{wlanconf_id:'other'}]){
++  await expect(readUnifiPortalAssociation(controller([{...station,essid:'Open',ap_mac:'22:33:44:55:66:77',wlanconf_id:'w1',is_wired:false,...patch}]),'conn',context,'w1',undefined,true,true)).rejects.toMatchObject({status:403});
++ }
++ const row={...station,essid:'Open',ap_mac:context.apMac,wlanconf_id:'w1',is_wired:false};
++ await expect(readUnifiPortalAssociation(controller([row,row]),'conn',context,'w1',undefined,true,true)).rejects.toMatchObject({status:403});
++ expect(m.read).not.toHaveBeenCalled();
++});

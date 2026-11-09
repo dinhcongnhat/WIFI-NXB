@@ -17,6 +17,9 @@ export function createPortalEntryServer(publicOrigin) {
       if (incoming.pathname === '/health') {
         response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); response.end('ok'); return;
       }
+      if (['/', '/portal', '/hotspot-detect.html', '/generate_204', '/connecttest.txt', '/ncsi.txt'].includes(incoming.pathname)) {
+        response.writeHead(302, { Location: new URL('/wifi', origin).toString(), 'Referrer-Policy': 'no-referrer' }); response.end(); return;
+      }
       if (!/^\/guest\/s\/[A-Za-z0-9_-]{1,100}\/?$/.test(incoming.pathname)) {
         response.writeHead(404); response.end(); return;
       }
@@ -33,7 +36,7 @@ export function createPortalEntryServer(publicOrigin) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const server = createPortalEntryServer(process.env.PORTAL_PUBLIC_URL || 'https://solutionai.com.vn');
+  const server = createPortalEntryServer(process.env.PORTAL_PUBLIC_URL || 'https://wifi.nxbctqg.net');
   server.listen(Number(process.env.PORTAL_ENTRY_PORT || 80), process.env.PORTAL_ENTRY_HOST || '192.168.1.253', () => {
     console.log('[hotspot-entry] Ready');
   });

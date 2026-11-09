@@ -1,0 +1,264 @@
+{
+  "image": "wifimarketing:portal-arrival-20261109",
+  "imageDigest": "sha256:714a09dc6c6c7b840552e506133bfe570e54626caa9b61fc58c073209e7c2383",
+  "containers": [
+    {
+      "name": "/wifi-marketing-backend",
+      "startedAt": "2026-11-09T05:27:31.147212434Z",
+      "status": "running"
+    },
+    {
+      "name": "/wifi-marketing-frontend",
+      "startedAt": "2026-11-09T05:27:31.272327924Z",
+      "status": "running"
+    }
+  ],
+  "rollbackImage": "wifimarketing:portal-radio-roam-20261109",
+  "validation": {
+    "testFiles": 65,
+    "testsPassed": 812,
+    "typecheck": "passed",
+    "productionBuild": "passed",
+    "sourceHashMatches": 8,
+    "browser": {
+      "portalRequests": 3,
+      "wakeReload": true,
+      "onlineRestoredCoalesced": true,
+      "discoveryRequests": 5,
+      "discoveryWakeReload": true,
+      "authorizationRequests": 0,
+      "pageErrors": []
+    },
+    "liveDelayedArrivalHttp": {
+      "at": "2026-11-09T05:28:03.827Z",
+      "candidates": 10,
+      "results": [
+        {
+          "mac": "8c:8d:28:be:92:a9",
+          "ip": "192.168.0.113",
+          "actualAp": "T3 - 303",
+          "suppliedOldAp": "PHÒNG HỌP 906",
+          "capportStatus": 200,
+          "captive": true,
+          "portalStatus": 200,
+          "resolvedApMac": "a4:f8:ff:30:67:2f",
+          "expectedApMac": "a4:f8:ff:30:67:2f",
+          "connectionPending": false,
+          "hasSignedSession": true,
+          "bypass": false,
+          "ledgerUnchanged": true,
+          "nativeStillUnauthenticated": true,
+          "ms": 6951
+        },
+        {
+          "mac": "c8:34:8e:66:eb:8e",
+          "ip": "192.168.1.216",
+          "actualAp": "T6 - 601",
+          "suppliedOldAp": "PHÒNG HỌP 906",
+          "capportStatus": 200,
+          "captive": true,
+          "portalStatus": 200,
+          "resolvedApMac": "a4:f8:ff:32:d0:56",
+          "expectedApMac": "a4:f8:ff:32:d0:56",
+          "connectionPending": false,
+          "hasSignedSession": true,
+          "bypass": false,
+          "ledgerUnchanged": true,
+          "nativeStillUnauthenticated": true,
+          "ms": 4540
+        }
+      ]
+    },
+    "activeClientsHttp": [
+      {
+        "mac": "d2:e1:98:68:82:de",
+        "ip": "192.168.3.91",
+        "status": 200,
+        "ms": 3095,
+        "contentType": "application/captive+json",
+        "cacheControl": "private, no-store, no-cache, max-age=0, must-revalidate",
+        "body": {
+          "captive": false,
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=d2%3Ae1%3A98%3A68%3A82%3Ade&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3A7d%3A85&unifiSite=default",
+          "seconds-remaining": 1905
+        }
+      },
+      {
+        "mac": "b4:8c:9d:17:60:8f",
+        "ip": "192.168.0.128",
+        "status": 200,
+        "ms": 682,
+        "contentType": "application/captive+json",
+        "cacheControl": "private, no-store, no-cache, max-age=0, must-revalidate",
+        "body": {
+          "captive": false,
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=b4%3A8c%3A9d%3A17%3A60%3A8f&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3Ab8%3Ab0&unifiSite=default",
+          "seconds-remaining": 1900
+        }
+      }
+    ],
+    "fleet": {
+      "at": "2026-11-09T05:30:23.334Z",
+      "guestApCount": 72,
+      "targets": [
+        {
+          "name": "T4 - 404",
+          "mac": "a4:f8:ff:30:67:e0",
+          "ip": "192.168.0.52"
+        },
+        {
+          "name": "T2 - 204",
+          "mac": "a4:f8:ff:30:62:c1",
+          "ip": "192.168.0.34"
+        }
+      ],
+      "duplicateAPIPs": [],
+      "guestSettings": {
+        "portal_enabled": true,
+        "auth": "custom",
+        "custom_ip": "192.168.1.253",
+        "portal_customized": false,
+        "redirect_https": false
+      },
+      "guestWlans": [
+        {
+          "id": "6ae84d437fbffde43fb9b435",
+          "name": "NXBST-2026",
+          "enabled": true,
+          "security": "open"
+        },
+        {
+          "id": "6ae9c775e730b18fb03b6ee0",
+          "name": "WIFI PHÒNG HỌP",
+          "enabled": true,
+          "security": "open"
+        }
+      ],
+      "policies": [
+        {
+          "key": "campaignHotspot:sessionPolicy:41f1f839-de83-46e5-a8d5-048fc29c2a40",
+          "version": 1,
+          "sessionMinutes": 240,
+          "workSessionEnabled": false
+        },
+        {
+          "key": "campaignHotspot:sessionPolicy:4a5db2db-5f09-4622-9171-e0575870fe39",
+          "version": 1,
+          "sessionMinutes": 240,
+          "workSessionEnabled": true,
+          "workSessionEnabledAt": 1793748943870
+        }
+      ],
+      "nextBoundary": "2026-11-09T06:00:00.000Z",
+      "dhcpOptions": [
+        {
+          "name": "nxb-unifi-controller-43",
+          "code": "43",
+          "value": "0x0104c0a801fd",
+          "force": "true"
+        },
+        {
+          "name": "nxb-capport-114",
+          "code": "114",
+          "value": "0x68747470733a2f2f776966692e6e7862637471672e6e65742f6170692f63617074697665",
+          "force": "true"
+        }
+      ],
+      "dhcpNetworks": [
+        {
+          "address": "192.168.0.0/22",
+          "gateway": "192.168.0.1",
+          "dhcpOption": "nxb-capport-114"
+        }
+      ],
+      "status": [
+        {
+          "key": "campaign-roaming:status",
+          "value": {
+            "status": "healthy",
+            "lastRunAt": "2026-11-09T05:30:13.284Z",
+            "considered": 10,
+            "audited": 8,
+            "restored": 9,
+            "pending": 1,
+            "failed": 0,
+            "observerReads": 72,
+            "observerFailed": 0,
+            "observedStations": 100,
+            "durationMs": 10653
+          }
+        },
+        {
+          "key": "campaign-session:status",
+          "value": {
+            "status": "needs-attention",
+            "lastRunAt": "2026-11-09T05:30:21.288Z",
+            "revoked": 0,
+            "released": 0,
+            "waiting": 6,
+            "blocked": 11,
+            "failed": 0,
+            "authorizing": 0,
+            "deferred": 264,
+            "failureStages": {
+              "policy": 0,
+              "retarget": 0,
+              "release": 0,
+              "expire": 0,
+              "native-revoke": 0,
+              "native-readback": 0,
+              "cache-cleanup": 0,
+              "reconnect": 0
+            },
+            "failureReasons": {
+              "unknown-station": 0,
+              "ap-timeout": 0,
+              "controller-timeout": 0,
+              "revoke-readback": 0,
+              "controller-refused": 0,
+              "other": 0
+            }
+          }
+        },
+        {
+          "key": "campaign-prewarm:status",
+          "value": {
+            "status": "healthy",
+            "lastRunAt": "2026-11-09T05:30:21.419Z",
+            "apReads": 72,
+            "apFailed": 0,
+            "considered": 0,
+            "queued": 0,
+            "confirmed": 8960,
+            "pending": 0,
+            "failed": 0,
+            "remaining": 0,
+            "durationMs": 127
+          }
+        }
+      ]
+    }
+  },
+  "limits": [
+    "Physical phone T1 to T5/T2-204 and wake-after-13:00 acceptance remains unobserved in this run.",
+    "Browser wake checks simulate visibility/online events; these do not prove iOS or Android opened a popup.",
+    "The existing reset worker still reports 11 blocked records from historical WLAN/session scopes; no ownership checks were bypassed."
+  ],
+  "legacyAudit": {
+    "totalSessionRecords": 466,
+    "invalidSessionRecords": 0,
+    "historicalScopeMismatchRecords": 23,
+    "historicalScopeMismatchWithMacCurrentlySeen": 1
+  },
+  "operations": {
+    "rfChanges": false,
+    "dhcpChanges": false,
+    "ssidBounce": false,
+    "manualClientDisconnects": false,
+    "resetBoundaryVietnam": "2026-11-09 13:00:00+07:00"
+  },
+  "references": [
+    "https://developer.apple.com/news/?id=q78sq5rv",
+    "https://developer.android.com/about/versions/11/features/captive-portal"
+  ]
+}

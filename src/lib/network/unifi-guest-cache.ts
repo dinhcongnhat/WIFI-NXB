@@ -1,3 +1,5 @@
+import {normalizeSsid} from './campaign-hotspot-policy';
+import {controllerWlanId} from './unifi-vap-identity';
 import {canonicalDeviceMac} from './unifi-exempt-policy';
 import {purgeApGuestMac} from './ap-ssh';
 import type {CampaignSessionScope} from './campaign-sessions';
@@ -7,7 +9,7 @@ const rows=(r:unknown)=>{const data=(r as {data?:unknown})?.data;if(!Array.isArr
 export async function clearUniFiGuestCache(client:Controller,scope:CampaignSessionScope,pending?:string[],assertLease?:()=>Promise<void>):Promise<string[]>{
  const mac=canonicalDeviceMac(scope.mac);if(pending&&pending.length===0)return [];
  const [devices,settings]=await Promise.all([client.siteRequest('stat/device').then(rows),client.siteRequest('get/setting').then(rows)]);const mgmt=settings.find(s=>s.key==='mgmt');
- const targets=devices.filter(d=>d.type==='uap'&&(!pending||pending.includes(String(d.mac).toLowerCase()))&&Array.isArray(d.vap_table)&&d.vap_table.some((v:any)=>(v.id??v.wlanconf_id)===scope.wlanId&&v.essid===scope.ssid&&v.is_guest===true));
+ const targets=devices.filter(d=>d.type==='uap'&&(!pending||pending.includes(String(d.mac).toLowerCase()))&&Array.isArray(d.vap_table)&&d.vap_table.some((v:any)=>controllerWlanId(v)===scope.wlanId&&normalizeSsid(v.essid)===normalizeSsid(scope.ssid)&&v.is_guest===true));
  if(targets.length&&(!mgmt||typeof(mgmt.x_ssh_username??mgmt.ssh_username)!=='string'||typeof(mgmt.x_ssh_password??mgmt.ssh_password)!=='string'))throw Error('AP cache verification requires configured device SSH credentials');
  const offline=new Set<string>(pending??[]);
  // Offline APs may omit vap_table entirely. Retain their MAC until their target WLAN can be verified.

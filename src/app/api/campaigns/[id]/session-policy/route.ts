@@ -3,27 +3,30 @@ import {NextRequest,NextResponse} from 'next/server';
 import {prisma} from '@/lib/prisma';
 import {getIdentity,withPermission} from '@/lib/api-access';
 import {CampaignHotspotError} from '@/lib/network/campaign-hotspot-policy';
-import {readSessionPolicy,sessionPolicyKey,validateSessionMinutes} from '@/lib/network/campaign-session-policy';
+import {readSessionPolicyConfig,sessionPolicyKey,validateSessionMinutes,validateWorkSessionEnabled} from '@/lib/network/campaign-session-policy';
 import {queueCampaignDisconnect} from '@/lib/network/campaign-session-management';
 export const dynamic='force-dynamic';
-type Context={params:{id:string}};
+type Context={params:Promise<{id:string}>};
 const fail=(error:unknown)=>NextResponse.json({success:false,error:error instanceof CampaignHotspotError?error.message:'Không thể cập nhật thời hạn phiên WiFi.'},{status:error instanceof CampaignHotspotError?error.status:500});
 async function existing(id:string){if(!await prisma.campaign.findUnique({where:{id}}))throw new CampaignHotspotError('Không tìm thấy chiến dịch.',404);}
-export const GET=withPermission('read',async(_req:NextRequest,{params}:Context)=>{
- try{const key=sessionPolicyKey(params.id);await existing(params.id);const row=await prisma.systemSetting.findUnique({where:{key}});return NextResponse.json({success:true,data:{sessionMinutes:readSessionPolicy(row?.value),minMinutes:1,maxMinutes:1440}},{headers:{'Cache-Control':'no-store'}});}catch(error){return fail(error);}
+export const GET=withPermission('read',async(_req:NextRequest,{params: routeParams}:Context)=>{
+  const params = await routeParams;
+ try{const key=sessionPolicyKey(params.id);await existing(params.id);const row=await prisma.systemSetting.findUnique({where:{key}});return NextResponse.json({success:true,data:{...readSessionPolicyConfig(row?.value),minMinutes:1,maxMinutes:1440,timeZone:'Asia/Ho_Chi_Minh',resetTimes:['00:59','13:00']}},{headers:{'Cache-Control':'no-store'}});}catch(error){return fail(error);}
 });
-export const PUT=withPermission('operate',async(req:NextRequest,{params}:Context)=>{
+export const PUT=withPermission('operate',async(req:NextRequest,{params: routeParams}:Context)=>{
+  const params = await routeParams;
  try{
-  const body=await req.json().catch(()=>null);const minutes=validateSessionMinutes(body?.sessionMinutes);const key=sessionPolicyKey(params.id);await existing(params.id);const actor=await getIdentity(req);
-  await prisma.$transaction(async tx=>{
-   const before=await tx.systemSetting.findUnique({where:{key}});const value={version:1,sessionMinutes:minutes};
+  const body=await req.json().catch(()=>null);const minutes=validateSessionMinutes(body?.sessionMinutes);const requestedMode=body?.workSessionEnabled===undefined?undefined:validateWorkSessionEnabled(body.workSessionEnabled);const key=sessionPolicyKey(params.id);await existing(params.id);const actor=await getIdentity(req);
+  const value=await prisma.$transaction(async tx=>{
+   const before=await tx.systemSetting.findUnique({where:{key}});const previous=readSessionPolicyConfig(before?.value);const workSessionEnabled=requestedMode??previous.workSessionEnabled;const value={version:1,sessionMinutes:minutes,workSessionEnabled,...(workSessionEnabled?{workSessionEnabledAt:previous.workSessionEnabled?previous.workSessionEnabledAt!:Date.now()}:{})};
    await tx.systemSetting.upsert({where:{key},create:{key,value},update:{value}});
-   await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.username,action:'campaign.session-policy.update',deviceId:params.id,before:(before?.value??Prisma.JsonNull) as Prisma.InputJsonValue,after:value,status:'verified'}});
+   await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.username,action:'campaign.session-policy.update',deviceId:params.id,before:(before?.value??Prisma.JsonNull) as Prisma.InputJsonValue,after:value,status:'verified'}});return value;
   });
-  return NextResponse.json({success:true,data:{sessionMinutes:minutes}});
+  return NextResponse.json({success:true,data:value});
  }catch(error){return fail(error);}
 });
-export const POST=withPermission('admin',async(req:NextRequest,{params}:Context)=>{
+export const POST=withPermission('admin',async(req:NextRequest,{params: routeParams}:Context)=>{
+  const params = await routeParams;
  let auditId:string|undefined;
  try{
   sessionPolicyKey(params.id);await existing(params.id);const actor=await getIdentity(req);

@@ -1,0 +1,194 @@
+[
+  {
+    "group": "Laptop Windows",
+    "title": "Mở danh sách WiFi trên toàn màn hình Windows",
+    "note": "Bấm Wi-Fi / mũi tên cạnh Wi-Fi",
+    "body": "Nhấp biểu tượng mạng ở góc dưới bên phải thanh tác vụ; trong Cài đặt nhanh, bật WiFi và mở danh sách mạng.",
+    "pc": true,
+    "image": "01-buoc-huong-dan.png"
+  },
+  {
+    "group": "Laptop Windows",
+    "title": "Chọn đúng mạng và bật kết nối tự động",
+    "note": "Tích Kết nối tự động, rồi bấm Kết nối",
+    "body": "Chọn NXBST-2026. Tích Kết nối tự động để máy nhớ mạng, sau đó bấm Kết nối.",
+    "pc": true,
+    "image": "02-buoc-huong-dan.png"
+  },
+  {
+    "group": "Laptop Windows",
+    "title": "Mở thông báo cần đăng nhập",
+    "note": "Bấm thông báo để mở portal",
+    "body": "Chọn Mở trình duyệt và kết nối / Action needed. Nếu chưa có thông báo, tắt WiFi rồi bật lại hoặc mở một trang HTTP để gọi trang đăng nhập.",
+    "pc": true,
+    "image": "03-buoc-huong-dan.png"
+  },
+  {
+    "group": "Laptop Windows",
+    "title": "Bấm KẾT NỐI NGAY trong trình duyệt",
+    "note": "Nhấn KẾT NỐI NGAY và chờ xử lý",
+    "body": "Kiểm tra đang mở wifi.nxbctqg.net, cuộn xuống nếu cần và bấm KẾT NỐI NGAY một lần. Chờ hệ thống cấp quyền Internet.",
+    "pc": true,
+    "image": "04-buoc-huong-dan.png"
+  },
+  {
+    "group": "iPhone / iPad",
+    "title": "Chọn mạng NXBST-2026",
+    "note": "Chạm đúng tên mạng NXBST-2026",
+    "body": "Vào Cài đặt → Wi-Fi, bật Wi-Fi rồi chạm NXBST-2026. Chờ điện thoại mở cửa sổ đăng nhập.",
+    "pc": false,
+    "image": "05-buoc-huong-dan.png"
+  },
+  {
+    "group": "iPhone / iPad",
+    "title": "Nhận biết dấu chấm than và mở thông tin mạng",
+    "note": "Dấu ! báo đang cần kiểm tra Internet",
+    "body": "Dấu chấm than / cảnh báo không có Internet có thể xuất hiện trước khi xác thực. Biểu tượng ⓘ là nút thông tin mạng; chạm nút này để xem tùy chọn tự động kết nối. Hình cảnh báo có thể khác theo phiên bản iOS.",
+    "pc": false,
+    "image": "06-buoc-huong-dan.png"
+  },
+  {
+    "group": "iPhone / iPad",
+    "title": "Chạm nút thông tin cạnh tên mạng",
+    "note": "Chạm nút (i) màu xanh",
+    "body": "Chạm nút thông tin (i) ở bên phải NXBST-2026 để mở chi tiết mạng. Nút này khác với dấu chấm than cảnh báo Internet.",
+    "pc": false,
+    "image": "07-buoc-huong-dan.png"
+  },
+  {
+    "group": "iPhone / iPad",
+    "title": "Bật Tự động kết nối",
+    "note": "Bật Tự động kết nối sang màu xanh",
+    "body": "Trong chi tiết mạng NXBST-2026, bật Tự động kết nối / Auto-Join. Bật thêm Tự động đăng nhập / Auto-Login nếu máy có mục này.",
+    "pc": false,
+    "image": "08-buoc-huong-dan.png"
+  },
+  {
+    "group": "iPhone / iPad",
+    "title": "Xác thực trên cửa sổ đăng nhập WiFi",
+    "note": "Nhấn KẾT NỐI NGAY",
+    "body": "Khi cửa sổ đăng nhập mở, nhấn KẾT NỐI NGAY và chờ xử lý. Cửa sổ có thể tự đóng hoặc chuyển website khi thành công.",
+    "pc": false,
+    "image": "09-buoc-huong-dan.png"
+  },
+  {
+    "group": "Android",
+    "title": "Chọn mạng NXBST-2026",
+    "note": "Chạm NXBST-2026",
+    "body": "Mở Cài đặt → Kết nối / Mạng và Internet → Wi-Fi. Bật WiFi và chọn NXBST-2026. Tên menu thay đổi theo hãng máy.",
+    "pc": false,
+    "image": "10-buoc-huong-dan.png"
+  },
+  {
+    "group": "Android",
+    "title": "Nhấn nút Đăng nhập vào mạng",
+    "note": "Nhấn Đăng nhập vào mạng",
+    "body": "Nếu máy báo Cần đăng nhập / Không có Internet, chạm nút Đăng nhập vào mạng hoặc Sign in để mở portal.",
+    "pc": false,
+    "image": "11-buoc-huong-dan.png"
+  },
+  {
+    "group": "Android",
+    "title": "Hoặc mở đăng nhập từ thanh thông báo",
+    "note": "Chạm thông báo đăng nhập WiFi",
+    "body": "Kéo thanh thông báo xuống và chạm Đăng nhập vào mạng Wi-Fi NXBST-2026. Đây là cách thay thế nếu chưa thấy nút đăng nhập trong Cài đặt.",
+    "pc": false,
+    "image": "12-buoc-huong-dan.png"
+  },
+  {
+    "group": "Android",
+    "title": "Bật Tự động kết nối lại",
+    "note": "Bật Tự động kết nối lại",
+    "body": "Mở bánh răng / chi tiết cạnh NXBST-2026, bật Tự động kết nối lại hoặc Auto reconnect. Tên tùy chọn có thể khác trên Samsung, OPPO, Xiaomi…",
+    "pc": false,
+    "image": "13-buoc-huong-dan.png"
+  },
+  {
+    "group": "Android",
+    "title": "Bấm KẾT NỐI NGAY trên portal",
+    "note": "Chạm KẾT NỐI NGAY",
+    "body": "Giữ kết nối NXBST-2026 và chạm KẾT NỐI NGAY. Chờ xử lý; nếu máy hỏi có giữ kết nối WiFi chưa có Internet, chọn giữ kết nối để hoàn tất xác thực.",
+    "pc": false,
+    "image": "14-buoc-huong-dan.png"
+  },
+  {
+    "group": "Sau 13:00",
+    "title": "Mở yêu cầu xác thực lại",
+    "note": "Mở thông báo đăng nhập lại",
+    "body": "Từ mốc 13:00 giờ Việt Nam, phiên Internet thông thường trên NXBST-2026 được làm mới. Mở thông báo đăng nhập (Android), cửa sổ WiFi (iPhone) hoặc thông báo mạng (laptop).",
+    "pc": false,
+    "image": "15-buoc-huong-dan.png"
+  },
+  {
+    "group": "Sau 13:00",
+    "title": "Xác thực phiên Internet mới",
+    "note": "Nhấn KẾT NỐI NGAY để có lại Internet",
+    "body": "Sau khi portal mở lại, nhấn KẾT NỐI NGAY. Tự động kết nối chỉ nối lại WiFi; không thay thế xác thực Internet. Máy được quản trị viên miễn xác thực có thể có chính sách riêng.",
+    "pc": false,
+    "image": "16-buoc-huong-dan.png"
+  },
+  {
+    "group": "Khắc phục sự cố",
+    "title": "Tắt WiFi trong Cài đặt",
+    "note": "Tắt WiFi và chờ vài giây",
+    "body": "Khi không có Internet hoặc portal không mở, tắt WiFi trong Cài đặt rồi chờ vài giây. Trên iPhone nên thao tác trong Cài đặt; nút ở Trung tâm điều khiển có thể chỉ ngắt tạm kết nối.",
+    "pc": false,
+    "image": "17-buoc-huong-dan.png"
+  },
+  {
+    "group": "Khắc phục sự cố",
+    "title": "Bật WiFi và chọn lại đúng mạng",
+    "note": "Bật WiFi, chọn lại NXBST-2026",
+    "body": "Bật lại WiFi, chọn đúng NXBST-2026 và mở yêu cầu đăng nhập. Android nhớ nhấn Đăng nhập vào mạng. Người dự họp chọn WIFI PHÒNG HỌP thay cho mạng thường.",
+    "pc": false,
+    "image": "18-buoc-huong-dan.png"
+  },
+  {
+    "group": "Khắc phục sự cố",
+    "title": "Quên mạng khi tắt / bật chưa khắc phục",
+    "note": "Chọn Quên mạng này rồi kết nối lại",
+    "body": "Nếu vẫn lỗi, vào chi tiết mạng và chọn Quên mạng / Forget network. Chọn lại WiFi, bật tự động kết nối và đăng nhập. Nếu chưa được, gửi ảnh lỗi, SSID, loại máy, thời gian và vị trí cho quản trị viên.",
+    "pc": false,
+    "image": "19-buoc-huong-dan.png"
+  },
+  {
+    "group": "Điểm danh họp",
+    "title": "Chọn WIFI PHÒNG HỌP",
+    "note": "Chọn đúng WIFI PHÒNG HỌP",
+    "body": "Tại khu vực tổ chức họp, chọn WIFI PHÒNG HỌP. Laptop và Android dùng cùng cách chọn mạng trong phần hướng dẫn tương ứng. Android cần nhấn Đăng nhập vào mạng.",
+    "pc": false,
+    "image": "20-buoc-huong-dan.png"
+  },
+  {
+    "group": "Điểm danh họp",
+    "title": "Nhập Họ và tên",
+    "note": "Nhập đầy đủ họ và tên của bạn",
+    "body": "Khi phiên họp đang mở, trang điểm danh hiển thị. Nhập họ tên chính người tham dự, ví dụ Nguyễn Văn An. Không nhập tên người khác.",
+    "pc": false,
+    "image": "21-buoc-huong-dan.png"
+  },
+  {
+    "group": "Điểm danh họp",
+    "title": "Nhập Phòng ban / Đơn vị",
+    "note": "Điền đơn vị công tác",
+    "body": "Nhập phòng ban hoặc đơn vị của người tham dự, ví dụ Phòng Hành chính. Kiểm tra lại thông tin trước khi gửi.",
+    "pc": false,
+    "image": "22-buoc-huong-dan.png"
+  },
+  {
+    "group": "Điểm danh họp",
+    "title": "Xác nhận điểm danh",
+    "note": "Nhấn Xác nhận Điểm danh",
+    "body": "Chạm Xác nhận Điểm danh và chờ chuyển bước. Không chọn Tiếp tục với tư cách khách mời nếu cần ghi nhận điểm danh. Nếu có lỗi, sửa thông tin theo thông báo rồi gửi lại.",
+    "pc": false,
+    "image": "23-buoc-huong-dan.png"
+  },
+  {
+    "group": "Điểm danh họp",
+    "title": "Kết nối Internet sau điểm danh",
+    "note": "Nhấn KẾT NỐI NGAY",
+    "body": "Sau khi điểm danh được chấp nhận và trang kết nối xuất hiện, chạm KẾT NỐI NGAY để sử dụng Internet. Chỉ nối WiFi không đồng nghĩa đã điểm danh; phải gửi biểu mẫu thành công.",
+    "pc": false,
+    "image": "24-buoc-huong-dan.png"
+  }
+]

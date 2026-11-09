@@ -8,11 +8,14 @@ export interface TrafficSample {
   perspective?: "user" | "interface";
   source: string;
   sampledAt: string;
+  scope?: "ap-uplink" | "ap-wireless";
+  collectedAt?: string;
   sessionId?: string;
   reason?:
     "first-sample" | "counter-reset" | "missing-counters" | "stale-sample";
 }
 export interface TrafficCounters {
+  maxIntervalSeconds?: number;
   perspective?: "user" | "interface";
   downloadBytes?: unknown;
   uploadBytes?: unknown;
@@ -58,7 +61,7 @@ export function sampleTraffic(
   else if (downloadBytes === null && uploadBytes === null)
     reason = "missing-counters";
   else if (!previous || elapsed <= 0) reason = "first-sample";
-  else if (elapsed > 30) reason = "stale-sample";
+  else if (elapsed > (counters.maxIntervalSeconds ?? 30)) reason = "stale-sample";
   const rate = (
     now: number | null,
     before: number | null | undefined,
@@ -70,7 +73,7 @@ export function sampleTraffic(
     if (
       !previous ||
       elapsed <= 0 ||
-      elapsed > 30 ||
+      elapsed > (counters.maxIntervalSeconds ?? 30) ||
       now === null ||
       before === null ||
       before === undefined

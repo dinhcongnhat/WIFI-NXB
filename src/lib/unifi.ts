@@ -58,6 +58,8 @@ export function registerUnifiConfigResolver(resolver: () => Partial<UnifiClientC
 }
 
 export interface UnifiClientConfig {
+  /** Optional caller deadline shared by reads, authentication and response bodies. */
+  requestSignal?: AbortSignal;
   controllerUrl: string;
   username: string;
   password: string;
@@ -81,6 +83,7 @@ export class UnifiClient {
   public static clearSessionCache(): void {
     UnifiClient.sessionCache.clear();
   }
+  private requestSignal?: AbortSignal;
   private baseUrl: string;
   private username: string;
   private password: string;
@@ -98,6 +101,7 @@ export class UnifiClient {
 
   constructor(config: Partial<UnifiClientConfig> = {}) {
     const dynamic = dynamicUnifiResolver ? dynamicUnifiResolver() : {};
+    this.requestSignal = config.requestSignal;
     let rawUrl = (config.controllerUrl || dynamic.controllerUrl || DEFAULT_CONTROLLER_URL).trim();
     if (!/^https?:\/\//i.test(rawUrl)) {
       rawUrl = `https://${rawUrl}`;
@@ -233,8 +237,8 @@ export class UnifiClient {
       rxBytes: this.toOptionalNumber(device?.rxBytes ?? device?.rx_bytes),
       txPackets: this.toOptionalNumber(device?.txPackets ?? device?.tx_packets),
       rxPackets: this.toOptionalNumber(device?.rxPackets ?? device?.rx_packets),
-      cpuUsage: this.toOptionalNumber(device?.cpuUsage ?? device?.cpu_usage ?? device?.system_stats?.cpu),
-      memUsage: this.toOptionalNumber(device?.memUsage ?? device?.mem_usage ?? device?.system_stats?.mem),
+      cpuUsage: this.toOptionalNumber(device?.cpuUsage ?? device?.cpu_usage ?? device?.["system-stats"]?.cpu ?? device?.system_stats?.cpu),
+      memUsage: this.toOptionalNumber(device?.memUsage ?? device?.mem_usage ?? device?.["system-stats"]?.mem ?? device?.system_stats?.mem),
     };
   }
 
@@ -452,6 +456,7 @@ export class UnifiClient {
   // ============================================
 
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    this.requestSignal?.throwIfAborted();
     const { validateRelativePath } = await import('@/lib/network/paths');
     validateRelativePath(endpoint);
     if (this.isOfficialApi() && !endpoint.startsWith(this.apiPrefix)) throw new Error('Endpoint này cần kết nối phiên đăng nhập cũ; không được hỗ trợ trong chế độ API chính thức');
@@ -459,14 +464,16 @@ export class UnifiClient {
     const candidates = read ? this.getEndpointCandidates(endpoint) : [this.legacyPrefix && endpoint.startsWith('/api/s/') ? `${this.legacyPrefix}${endpoint}` : endpoint];
     let lastError: Error | undefined;
     for (const candidate of candidates) {
+      this.requestSignal?.throwIfAborted();
       const response = await deviceFetch(`${this.baseUrl}${candidate}`, {
-        ...options, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000),
+        ...options, redirect: 'error', cache: 'no-store', signal: this.requestSignal ? AbortSignal.any([this.requestSignal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
         headers: { Accept: 'application/json', 'Content-Type': 'application/json',
           ...(this.apiKey ? { 'X-API-Key': this.apiKey } : {}),
           ...(this.cookie ? { Cookie: this.cookie } : {}),
           ...(this.csrfToken ? { 'X-CSRF-Token': this.csrfToken } : {}), ...(options.headers || {}) },
       }, !this.rejectUnauthorized);
       const text = await response.text();
+      this.requestSignal?.throwIfAborted();
       let payload: any = {};
       let isJson = false;
       try {
@@ -492,6 +499,7 @@ export class UnifiClient {
             await this.login();
             return await this.request<T>(endpoint, { ...(options || {}), _retried: true } as RequestInit);
           } catch {
+            this.requestSignal?.throwIfAborted();
             // If re-login fails, throw original error
           }
         }
@@ -542,6 +550,7 @@ export class UnifiClient {
   // ============================================
 
   async login(credentials?: UnifiLoginRequest): Promise<UnifiLoginResponse> {
+    this.requestSignal?.throwIfAborted();
     if (this.apiKey) {
       const info = await this.officialGet('/info') as {applicationVersion?:string};
       if (!info.applicationVersion) throw new Error('API chính thức không trả về phiên bản ứng dụng');
@@ -571,6 +580,7 @@ export class UnifiClient {
     let lastError: Error | null = null;
 
     for (const endpoint of endpoints) {
+      this.requestSignal?.throwIfAborted();
       try {
         const response = await this.post<any>(endpoint, {
           username: loginData.username,
@@ -612,6 +622,7 @@ export class UnifiClient {
           return response;
         }
       } catch (error) {
+        this.requestSignal?.throwIfAborted();
         lastError = error as Error;
       }
     }
@@ -693,7 +704,7 @@ export class UnifiClient {
   async getDevices(): Promise<UnifiDevice[]> {
     const rows = this.isOfficialApi() ? await this.officialList(`/sites/${this.site}/devices`) : (await this.get<UnifiListResponse<UnifiDevice>>(`/api/s/${this.site}/stat/device`)).data;
     if (!Array.isArray(rows)) throw new Error('Phản hồi danh sách thiết bị không hợp lệ');
-    return rows.map((d:any) => this.normalizeDevice({ ...d, status: d.state?.toLowerCase?.() || d.status }));
+    return rows.filter((d:any)=>d.adopted!==false).map((d:any) => this.normalizeDevice({ ...d, status: d.state?.toLowerCase?.() || d.status }));
   }
 
   async getDevice(deviceId: string): Promise<UnifiDevice | null> {

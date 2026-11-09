@@ -1,0 +1,157 @@
+--- /dev/null
++++ b/src/lib/portal-images.ts
+@@ -0,0 +1,26 @@
++import type {SyntheticEvent} from 'react';
++
++// Only public, local raster media: do not introduce a proxy for arbitrary URLs,
++// signed requests, SVG, video, or animated GIFs.
++function optimizable(src:string):boolean {
++  return !src.includes('..') && (/^\/nxb-templates\/[a-zA-Z0-9_/-]+\.(?:jpe?g|png|webp|avif)$/i.test(src)
++    || /^\/api\/media\/images\/[a-zA-Z0-9_/-]+\.(?:jpe?g|png|webp|avif)$/i.test(src));
++}
++function optimized(src:string,width:number):string {return `/_next/image?url=${encodeURIComponent(src)}&w=${width}&q=75`;}
++export function portalImageSource(src:string,desktop=false):string {
++  return optimizable(src)?optimized(src,desktop?1920:750):src;
++}
++export function portalImageProps(src:string,desktop=false,logo=false) {
++  const local=optimizable(src);
++  return {
++    src:portalImageSource(src,desktop),
++    srcSet:local?[384,640,750,1080,1920].map(width=>`${optimized(src,width)} ${width}w`).join(', '):undefined,
++    sizes:local?(logo?'320px':'(min-width: 1024px) 1200px, 100vw'):undefined,
++    decoding:'async' as const,
++    onError:(event:SyntheticEvent<HTMLImageElement>)=>{
++      const image=event.currentTarget;
++      if(image.getAttribute('src')===src)return;
++      image.removeAttribute('srcset');image.removeAttribute('sizes');image.setAttribute('src',src);
++    },
++  };
++}
+--- a/src/lib/network/campaign-hotspot.ts
++++ b/src/lib/network/campaign-hotspot.ts
+@@ -22,7 +22,17 @@
+   if (!connection.isDefault || !configuredHotspotSites(connection).includes(site)) throw new CampaignHotspotError('Unknown UniFi portal site');
+   const client=new UnifiClient({ controllerUrl: connection.baseUrl, username: connection.username || '', password: connection.credentials.password || '', site,
+     requestSignal, rejectUnauthorized: connection.config.allowInsecure !== true, apiMode: 'legacy', apiPrefix: connection.config.apiPrefix as string | undefined, version: connection.version });
+-  return Object.assign(client,{reconnectGuest:(scope:CampaignSessionScope,assertLease?:()=>Promise<void>)=>reconnectUniFiGuest(client,scope,assertLease),clearGuestCache:(scope:CampaignSessionScope,pending?:string[],assertLease?:()=>Promise<void>)=>clearUniFiGuestCache(client,scope,pending,assertLease)});
++  // Share one session preparation across the parallel WLAN/client/settings reads.
++  // Authentication state is never cached here: only the controller login handshake.
++  const siteRequest=client.siteRequest.bind(client);
++  let ready:Promise<unknown>|undefined;
++  const preparedSiteRequest:typeof client.siteRequest=async(...args)=>{
++    ready??=client.login();
++    await ready;
++    requestSignal?.throwIfAborted();
++    return siteRequest(...args);
++  };
++  return Object.assign(client,{siteRequest:preparedSiteRequest,reconnectGuest:(scope:CampaignSessionScope,assertLease?:()=>Promise<void>)=>reconnectUniFiGuest(client,scope,assertLease),clearGuestCache:(scope:CampaignSessionScope,pending?:string[],assertLease?:()=>Promise<void>)=>clearUniFiGuestCache(client,scope,pending,assertLease)});
+ }
+ export function controllerRows(response: unknown): Record<string, unknown>[] {
+   const rows = (response as { data?: unknown })?.data;
+--- a/src/components/renderer/PortalRenderer.tsx
++++ b/src/components/renderer/PortalRenderer.tsx
+@@ -1,4 +1,6 @@
+ 'use client';
++
++import {portalImageProps} from '@/lib/portal-images';
+ 
+ import React, { useState, useEffect, useRef } from 'react';
+ import DocumentRenderer from './DocumentRenderer';
+@@ -198,7 +200,7 @@
+             : undefined
+         }
+       >
+-        <img src={el.src} alt="Logo" style={{ width: el.width, height: 'auto', objectFit: 'contain', display: 'block' }} />
++        <img {...portalImageProps(el.src,false,true)} alt="Logo" style={{ width: el.width, height: 'auto', objectFit: 'contain', display: 'block' }} />
+       </div>
+     </div>
+   );
+@@ -328,7 +330,7 @@
+         }}
+       >
+         <img
+-          src={imgSrc}
++          {...portalImageProps(imgSrc,!!isDesktop)}
+           alt={el.alt || 'Hình ảnh'}
+           style={{
+             width: '100%',
+@@ -379,6 +381,8 @@
+ 
+ function ImageSliderRenderer({ el, isDesktop }: { el: ImageSliderElement; isDesktop?: boolean }) {
+   const [current, setCurrent] = useState(0);
++  const [visited,setVisited]=useState<number[]>([0]);
++  useEffect(()=>{setVisited(previous=>previous.includes(current)?previous:[...previous,current]);},[current]);
+   const images = isDesktop && el.imagesDesktop && el.imagesDesktop.length > 0 ? el.imagesDesktop : (el.images || []);
+   const height = isDesktop && el.heightDesktop ? el.heightDesktop : (el.height || '220px');
+   const touchStartX = useRef(0);
+@@ -452,7 +456,7 @@
+         {images.map((img, i) => (
+           <img
+             key={i}
+-            src={img.src}
++            {...((i===current||visited.includes(i))?portalImageProps(img.src,!!isDesktop):{decoding:'async' as const})}
+             alt={img.alt || ''}
+             style={{
+               position: 'absolute',
+@@ -651,6 +655,7 @@
+           muted={el.muted}
+           loop={el.loop}
+           playsInline
++          preload="metadata"
+           poster={el.poster || undefined}
+           controls={el.controls}
+           style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', background: '#000' }}
+--- a/src/components/renderer/DocumentRenderer.tsx
++++ b/src/components/renderer/DocumentRenderer.tsx
+@@ -1,5 +1,6 @@
+ 'use client';
+ 
++import {portalImageSource} from '@/lib/portal-images';
+ import React, { useEffect, useMemo, useRef, useState } from 'react';
+ import { materializeElement, mediaUrl, variantForWidth, screenSurface, flowNode, toDocument, type TemplateDocumentV2, type DeviceVariant, type Viewport, type RenderMode, type DesignNode, type DesignSection, type ScreenId, type PreviewTarget, type GateScreenId, type DecorationElement } from '@/lib/template-document';
+ import type { PortalParams, TemplateElement, VideoGateElement, AttendanceGateElement, AnnouncementElement } from '@/types';
+@@ -186,7 +187,7 @@
+       {node.children?.map(child=>nodeView(child,section,true,true))}
+     </div>;
+   }
+-  const bg=surface.background;const storedImage=mediaUrl(surface.backgroundMedia.image);const bundledBackground=presetBackground(storedImage,device);const image=bundledBackground||storedImage;const video=mediaUrl(surface.backgroundMedia.video);
++  const bg=surface.background;const storedImage=mediaUrl(surface.backgroundMedia.image);const bundledBackground=presetBackground(storedImage,device);const image=portalImageSource(bundledBackground||storedImage||'',device==='desktop');const video=mediaUrl(surface.backgroundMedia.video);
+   const surfaceGradient = bg.bgMode === 'gradient'
+     ? (bg.gradient || (bg.gradientFrom || bg.gradientTo
+         ? `linear-gradient(${bg.gradientAngle ?? 135}deg, ${bg.gradientFrom || bg.color || '#0f172a'} 0%, ${bg.gradientVia ? `${bg.gradientVia} 50%, ` : ''}${bg.gradientTo || '#2563eb'} 100%)`
+--- a/src/components/renderer/FlowGate.tsx
++++ b/src/components/renderer/FlowGate.tsx
+@@ -1,4 +1,5 @@
+ 'use client';
++import {portalImageProps,portalImageSource} from '@/lib/portal-images';
+ import React, { useEffect, useRef, useState } from 'react';
+ import type { AnnouncementElement, AttendanceGateElement, PortalParams, VideoGateElement } from '@/types';
+ import type { FormFieldDefinition } from '@/types/attendance';
+@@ -103,7 +104,7 @@
+       </div>}
+       {element.type==='video_gate' && <>
+         <div style={{margin:'0 auto 12px',width:element.aspectRatio==='9:16'?'min(100%, 240px, 30.9375vh)':isDesktop?element.frameWidthDesktop||element.frameWidth:element.frameWidth,maxWidth:'100%',aspectRatio:element.aspectRatio==='9:16'?'9/16':element.aspectRatio==='4:3'?'4/3':'16/9',maxHeight:'min(440px, 55vh)',background:'#000',borderRadius:12,overflow:'hidden'}}>
+-          {element.videoUrl?<video ref={videoRef} src={element.videoUrl} poster={element.poster||undefined} autoPlay={mode!=='edit'} muted={muted} playsInline controls={mode!=='edit'} preload="auto" onPlaying={()=>{setPlaybackBlocked(false);setVideoWaiting(false);}} onWaiting={()=>setVideoWaiting(true)} onTimeUpdate={event=>{const v=event.currentTarget;if(Number.isFinite(v.duration)&&v.duration>0)setVideoProgress(Math.min(100,Math.floor(v.currentTime/v.duration*100)));}} onVolumeChange={event=>setMuted(event.currentTarget.muted)} onError={()=>{setVideoWaiting(false);setPlaybackBlocked(true);setError('Không tải được video. Hãy kiểm tra kết nối WiFi rồi thử phát lại.');}} style={{width:'100%',height:'100%',objectFit:'contain'}} />:<div style={{padding:20,color:'#fff'}}>Chưa có video</div>}
++          {element.videoUrl?<video ref={videoRef} src={element.videoUrl} poster={element.poster?portalImageSource(element.poster,isDesktop):undefined} autoPlay={mode!=='edit'} muted={muted} playsInline controls={mode!=='edit'} preload="auto" onPlaying={()=>{setPlaybackBlocked(false);setVideoWaiting(false);}} onWaiting={()=>setVideoWaiting(true)} onTimeUpdate={event=>{const v=event.currentTarget;if(Number.isFinite(v.duration)&&v.duration>0)setVideoProgress(Math.min(100,Math.floor(v.currentTime/v.duration*100)));}} onVolumeChange={event=>setMuted(event.currentTarget.muted)} onError={()=>{setVideoWaiting(false);setPlaybackBlocked(true);setError('Không tải được video. Hãy kiểm tra kết nối WiFi rồi thử phát lại.');}} style={{width:'100%',height:'100%',objectFit:'contain'}} />:<div style={{padding:20,color:'#fff'}}>Chưa có video</div>}
+         </div>
+         {element.videoUrl && mode!=='edit' && <div style={{marginBottom:14}}>
+           <div style={{display:'flex',justifyContent:'space-between',gap:12,fontSize:12,marginBottom:6,opacity:.8}}><span>{videoWaiting?'Đang tải video…':'Tiến trình xem video'}</span><span>{videoProgress}%</span></div>
+@@ -113,7 +114,7 @@
+ 
+       </>}
+       {element.type==='announcement' && <>
+-        {element.imageUrl && <img src={element.imageUrl} alt={element.title} style={{width:'100%',maxHeight:300,objectFit:'contain',marginBottom:12}} />}
++        {element.imageUrl && <img {...portalImageProps(element.imageUrl,isDesktop)} alt={element.title} style={{width:'100%',maxHeight:300,objectFit:'contain',marginBottom:12}} />}
+         {element.videoUrl && <video src={element.videoUrl} autoPlay={mode!=='edit'&&element.autoPlayVideo!==false} muted playsInline controls={mode!=='edit'} style={{width:'100%',maxHeight:300,objectFit:'contain'}} />}
+       </>}
+       {error && <p role="alert" style={{padding:12,borderRadius:8,background:'#fff1f2',color:'#9f1239'}}>{error}</p>}
+--- a/deploy/Caddyfile.wifi-domain
++++ b/deploy/Caddyfile.wifi-domain
+@@ -4,6 +4,7 @@
+ }
+ 
+ https://wifi.nxbctqg.net {
++	encode zstd gzip
+ 	# Static wildcard certificate; renewal is managed by the operator.
+ 	tls /etc/caddy/certs/wifi.nxbctqg.net.fullchain.crt /etc/caddy/certs/wifi.nxbctqg.net.key
+ 

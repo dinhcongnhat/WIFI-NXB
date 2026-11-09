@@ -1,0 +1,24 @@
+services:
+  wifi-domain-proxy:
+    image: ${WIFI_DOMAIN_CADDY_IMAGE:-caddy@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5}
+    container_name: wifi-marketing-domain-proxy
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      CAPPORT_PROXY_TOKEN: ${CAPPORT_PROXY_TOKEN:-}
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./deploy/Caddyfile.wifi-domain:/etc/caddy/Caddyfile:ro
+      - ./deploy/certs:/etc/caddy/certs:ro
+      - wifi_domain_caddy_data:/data
+      - wifi_domain_caddy_config:/config
+
+volumes:
+  wifi_domain_caddy_data:
+  wifi_domain_caddy_config:

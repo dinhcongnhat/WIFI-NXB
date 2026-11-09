@@ -1,11 +1,16 @@
+import {isMeetingCampaignId} from '@/lib/attendance/meeting-campaign';
+import {hasAttendanceGuestSkip} from '@/lib/attendance/guest-skip';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { isVideoWatched } from '@/lib/redis';
 import { hasPublishedGate, parseDevice, PortalContextError, requiresSignedPortalSession, resolvePortalAccess } from '@/lib/attendance/runtime';
 import { normalizeRedirectUrl, resolvePortalFallbackUrl } from '@/lib/redirect-url';
 
-import {GuestClientPendingError} from '@/lib/network/campaign-hotspot-policy';
+import {GuestClientPendingError,GuestPortalChangedError} from '@/lib/network/campaign-hotspot-policy';
+import {changedPortalResponse} from '@/lib/network/portal-connection-pending';
 import { authorizeUnifiPortal, CampaignHotspotError, isUnifiPortalRequest } from '@/lib/network/campaign-hotspot';
+import {assertPortalRequestSource} from '@/lib/network/portal-source';
+import {createPortalRequestTiming} from '@/lib/portal-request-timing';
 
 export const dynamic = 'force-dynamic';
 
@@ -121,6 +126,7 @@ function buildHotspotLoginRedirect(
 }
 
 export async function POST(req: NextRequest) {
+  const timing=createPortalRequestTiming('login');
   try {
     const body = await req.json();
     const firstString = (...values: unknown[]) => {
@@ -155,6 +161,7 @@ export async function POST(req: NextRequest) {
     const unifiSite = firstString(body?.unifiSite, body?.site);
     const unifiRequest = isUnifiPortalRequest(portalSessionId, unifiSite);
     if (unifiRequest && (!portalSessionId || !mac)) throw new CampaignHotspotError('Signed UniFi portal session required');
+    if(unifiRequest)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
     const requestRedirectUrl = normalizeRedirectUrl(firstString(body?.redirectUrl));
 
     if (!mac && !trial && !linkLogin) {
@@ -169,7 +176,7 @@ export async function POST(req: NextRequest) {
 
     if (!portalSessionId && !ssid) return NextResponse.json({ success: false, error: 'Signed portal session required' }, { status: 403 });
     const device = body?.device ? parseDevice(body.device) : undefined;
-    const runtime = await resolvePortalAccess(prisma, { ssid, mac, device, unifiSite, apMac: firstString(body?.apMac, body?.['ap-mac']), campaignId }, portalSessionId);
+    const runtime = await timing.measure('context',()=>resolvePortalAccess(prisma, { ssid, mac, device, unifiSite, apMac: firstString(body?.apMac, body?.['ap-mac']), campaignId }, portalSessionId));
     if (!runtime) return NextResponse.json({ success: false, error: 'Invalid or expired portal session' }, { status: 400 });
     if (!runtime.effectiveTemplateId) return NextResponse.json({ success: false, error: 'No published portal is configured for this network' }, { status: 403 });
     if (runtime.attendanceAmbiguous) return NextResponse.json({ success: false, error: 'Attendance network context is ambiguous' }, { status: 403 });
@@ -180,14 +187,12 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: false, error: 'Video not watched' }, { status: 403 });
       }
     }
-    if (unifiRequest && hasPublishedGate(runtime.layout, 'attendance_gate', runtime.device) && !runtime.attendanceSession) {
-      return NextResponse.json({ success: false, error: 'Effective attendance session required' }, { status: 403 });
-    }
-    if (runtime.attendanceSession && hasPublishedGate(runtime.layout, 'attendance_gate', runtime.device) && !runtime.isAlreadyRegistered) {
+    if (runtime.attendanceSession && hasPublishedGate(runtime.layout, 'attendance_gate', runtime.device) && !runtime.isAlreadyRegistered && !(await hasAttendanceGuestSkip(runtime.portalSessionId))) {
       return NextResponse.json({ success: false, error: 'Attendance registration required' }, { status: 403 });
     }
 
-    const unifiAuthorization = unifiRequest ? await authorizeUnifiPortal(portalSessionId) : null;
+    if(unifiRequest)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
+    const unifiAuthorization = unifiRequest ? await timing.measure('authorization',()=>authorizeUnifiPortal(portalSessionId)) : null;
 
     // Upsert wifi user
     if (mac) {
@@ -199,7 +204,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Log the login
-    if (campaign && mac) {
+    if (campaign && !isMeetingCampaignId(campaign.id) && mac) {
       await prisma.log.create({
         data: {
           mac,
@@ -246,6 +251,7 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   } catch (error) {
+    if(error instanceof GuestPortalChangedError)return changedPortalResponse(req,error.context);
     if(error instanceof GuestClientPendingError)return NextResponse.json({success:false,pending:true,code:'UNIFI_AUTHORIZING',error:error.message},{status:202,headers:{'Cache-Control':'no-store','Retry-After':'2'}});
     if (error instanceof CampaignHotspotError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     if (error instanceof PortalContextError) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
@@ -254,5 +260,5 @@ export async function POST(req: NextRequest) {
       { success: false, error: 'Login failed' },
       { status: 500 }
     );
-  }
+  } finally {timing.finish();}
 }

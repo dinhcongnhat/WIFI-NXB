@@ -1,0 +1,300 @@
+--- a/src/lib/network/campaign-sessions.ts
++++ b/src/lib/network/campaign-sessions.ts
+@@ -18,7 +18,7 @@
+  return 'other';
+ }
+ export interface CampaignSessionScope {campaignId:string;connectionId:string;site:string;wlanId:string;ssid:string;mac:string;apMac:string}
+-export interface CampaignGuestSession extends CampaignSessionScope {version:1;state:'pending'|'active'|'waiting'|'revoked'|'released';authorizedAt:number;expiresAt:number;revokedAt?:number;accessMode?:'exempt';resetRequired?:boolean;cachePending?:string[];authorizationPendingUntil?:number;nativeExpiresAt?:number;authorizationResetEpoch?:string;relativeGrantPending?:boolean;relativeGrantMinutes?:number;resetQueuedAt?:number;retryAttempts?:number;retryAt?:number;lastFailureReason?:SessionFailureReason}
++export interface CampaignGuestSession extends CampaignSessionScope {version:1;state:'pending'|'active'|'waiting'|'revoked'|'released';authorizedAt:number;expiresAt:number;revokedAt?:number;accessMode?:'exempt';resetRequired?:boolean;cachePending?:string[];authorizationPendingUntil?:number;authorizationAttempts?:number;authorizationLastSentAt?:number;nativeExpiresAt?:number;authorizationResetEpoch?:string;relativeGrantPending?:boolean;relativeGrantMinutes?:number;resetQueuedAt?:number;retryAttempts?:number;retryAt?:number;lastFailureReason?:SessionFailureReason}
+ export interface SessionController {
+  authorizeGuest(mac:string,minutes:number,apMac?:string):Promise<boolean>;
+  unauthorizeGuest(mac:string):Promise<boolean>;
+@@ -36,7 +36,7 @@
+ }
+ export function parseGuestSession(value:unknown):CampaignGuestSession {
+  const s=value as CampaignGuestSession;
+- if(!s||(s.relativeGrantMinutes!==undefined&&(!Number.isInteger(s.relativeGrantMinutes)||s.relativeGrantMinutes<1||s.relativeGrantMinutes>1440))||(s.relativeGrantPending!==undefined&&typeof s.relativeGrantPending!=='boolean')||(s.resetQueuedAt!==undefined&&(!Number.isFinite(s.resetQueuedAt)||s.resetQueuedAt<0))||(s.lastFailureReason!==undefined&&!['unknown-station','ap-timeout','controller-timeout','revoke-readback','controller-refused','other'].includes(s.lastFailureReason))||(s.retryAttempts!==undefined&&(!Number.isInteger(s.retryAttempts)||s.retryAttempts<0||s.retryAttempts>1000))||(s.retryAt!==undefined&&(!Number.isFinite(s.retryAt)||s.retryAt<0))||(s.authorizationResetEpoch!==undefined&&(typeof s.authorizationResetEpoch!=='string'||s.authorizationResetEpoch.length>300))||(s.nativeExpiresAt!==undefined&&(!Number.isFinite(s.nativeExpiresAt)||s.nativeExpiresAt<0))||(s.authorizationPendingUntil!==undefined&&(!Number.isFinite(s.authorizationPendingUntil)||s.authorizationPendingUntil<0))||(s.cachePending!==undefined&&(!Array.isArray(s.cachePending)||s.cachePending.length>500||s.cachePending.some(mac=>!validMac(mac))))||(s.resetRequired!==undefined&&typeof s.resetRequired!=='boolean')||(s.accessMode!==undefined&&s.accessMode!=='exempt')||s.version!==1||!['pending','active','waiting','revoked','released'].includes(s.state)||!Number.isFinite(s.authorizedAt)||!Number.isFinite(s.expiresAt)||![s.campaignId,s.wlanId].every(id=>typeof id==='string'&&/^[a-zA-Z\d_-]{1,100}$/.test(id))||typeof s.ssid!=='string'||!s.ssid||!validMac(normalizeMac(s.apMac)))throw new CampaignHotspotError('Dữ liệu phiên WiFi không hợp lệ.',503);
++ if(!s||(s.authorizationAttempts!==undefined&&(!Number.isInteger(s.authorizationAttempts)||s.authorizationAttempts<1||s.authorizationAttempts>3))||(s.authorizationLastSentAt!==undefined&&(!Number.isFinite(s.authorizationLastSentAt)||s.authorizationLastSentAt<0))||(s.relativeGrantMinutes!==undefined&&(!Number.isInteger(s.relativeGrantMinutes)||s.relativeGrantMinutes<1||s.relativeGrantMinutes>1440))||(s.relativeGrantPending!==undefined&&typeof s.relativeGrantPending!=='boolean')||(s.resetQueuedAt!==undefined&&(!Number.isFinite(s.resetQueuedAt)||s.resetQueuedAt<0))||(s.lastFailureReason!==undefined&&!['unknown-station','ap-timeout','controller-timeout','revoke-readback','controller-refused','other'].includes(s.lastFailureReason))||(s.retryAttempts!==undefined&&(!Number.isInteger(s.retryAttempts)||s.retryAttempts<0||s.retryAttempts>1000))||(s.retryAt!==undefined&&(!Number.isFinite(s.retryAt)||s.retryAt<0))||(s.authorizationResetEpoch!==undefined&&(typeof s.authorizationResetEpoch!=='string'||s.authorizationResetEpoch.length>300))||(s.nativeExpiresAt!==undefined&&(!Number.isFinite(s.nativeExpiresAt)||s.nativeExpiresAt<0))||(s.authorizationPendingUntil!==undefined&&(!Number.isFinite(s.authorizationPendingUntil)||s.authorizationPendingUntil<0))||(s.cachePending!==undefined&&(!Array.isArray(s.cachePending)||s.cachePending.length>500||s.cachePending.some(mac=>!validMac(mac))))||(s.resetRequired!==undefined&&typeof s.resetRequired!=='boolean')||(s.accessMode!==undefined&&s.accessMode!=='exempt')||s.version!==1||!['pending','active','waiting','revoked','released'].includes(s.state)||!Number.isFinite(s.authorizedAt)||!Number.isFinite(s.expiresAt)||![s.campaignId,s.wlanId].every(id=>typeof id==='string'&&/^[a-zA-Z\d_-]{1,100}$/.test(id))||typeof s.ssid!=='string'||!s.ssid||!validMac(normalizeMac(s.apMac)))throw new CampaignHotspotError('Dữ liệu phiên WiFi không hợp lệ.',503);
+  sessionKey(s);return s;
+ }
+ export async function withGuestLease<T>(key:string,work:(assertLease:()=>Promise<void>)=>Promise<T>):Promise<T> {
+@@ -84,7 +84,7 @@
+   if(expectedResetEpoch!==undefined&&startingEpoch!==expectedResetEpoch)throw new CampaignHotspotError('Phiên portal đã bị Reset. Vui lòng mở lại trang WiFi.',403);
+   // Every success path, including an existing active grant, must confirm the
+   // current AP's enforcement rather than trusting a lagging controller inform.
+-  const current=await readLive(true);
++  let current=await readLive(true);
+   const exempt=await readDeviceExemption(scope);
+   const assertWorkSessionCurrent=async(deadline:number)=>{
+    if(exempt)return;
+@@ -97,9 +97,30 @@
+   if(requireExempt&&!exempt)throw new CampaignHotspotError('Thiết bị không còn được miễn xác thực.',409);
+   let resuming=prior?.state==='pending'&&prior.authorizationPendingUntil!==undefined&&prior.campaignId===scope.campaignId&&prior.wlanId===scope.wlanId&&prior.ssid===scope.ssid&&prior.expiresAt>Date.now()&&Boolean(prior.accessMode==='exempt')===Boolean(exempt)&&!prior.resetRequired?prior:null;
+   if(resuming){
++   // Retry a lost native delivery, not the consent. Persist the attempt before RPC
++   // so simultaneous requests/restarts cannot renew the window or flood the AP.
++   const attempts=resuming.authorizationAttempts??1,lastSent=resuming.authorizationLastSentAt??resuming.authorizedAt;
++   if(current.authorized!==true&&(resuming.authorizationPendingUntil??0)>Date.now()&&attempts<3&&Date.now()-lastSent>=10000){
++    const retryDeadline=Math.min(resuming.expiresAt,campaignEnd.getTime()),sentAt=Date.now();
++    const minutes=exempt?1440:nativeGrantMinutes(retryDeadline,sentAt);
++    if(minutes<1)throw workSessionEndingError(retryDeadline);
++    await check();await assertWorkSessionCurrent(retryDeadline);
++    resuming={...resuming,authorizationAttempts:attempts+1,authorizationLastSentAt:sentAt,apMac:normalizeMac(current.ap_mac??scope.apMac)};
++    await saveGuestSession(key,resuming);await check();await assertWorkSessionCurrent(retryDeadline);
++    let accepted=false;try{accepted=await client.authorizeGuest(resuming.mac,minutes,resuming.apMac);}catch{}
++    if(!exempt){
++     await assertNativeGrantBudget(client,resuming,sentAt,check);
++     if(Date.now()>=retryDeadline||await campaignResetEpoch(prisma,scope.campaignId)!==startingEpoch){await check();await client.unauthorizeGuest(resuming.mac);await assertWorkSessionCurrent(retryDeadline);}
++    }
++    if(!accepted)throw new GuestAuthorizationPendingError();
++    if(!exempt)await verifyNativeDeadline(client,resuming,retryDeadline,check);
++    resuming={...resuming,...(!exempt?{nativeExpiresAt:sentAt+NATIVE_GRANT_BUDGET_MS+minutes*60000}:{})};
++    await check();await assertWorkSessionCurrent(retryDeadline);await saveGuestSession(key,resuming);
++    current=await readLive(true);
++   }
+    if(resuming.relativeGrantPending){
+     const end=await initialRelativeNativeEnd(client,resuming,campaignEnd.getTime(),check);if(end===null)throw new GuestAuthorizationPendingError();
+-    resuming={...resuming,authorizedAt:end-(resuming.relativeGrantMinutes??policy.sessionMinutes)*60000,expiresAt:Math.min(end,workSessionDeadline(resuming,policy)),nativeExpiresAt:end,relativeGrantPending:false};await check();await assertWorkSessionCurrent(end);await saveGuestSession(key,resuming);
++    resuming={...resuming,authorizedAt:(resuming.authorizationAttempts??1)>1?resuming.authorizedAt:end-(resuming.relativeGrantMinutes??policy.sessionMinutes)*60000,expiresAt:Math.min(end,resuming.expiresAt,workSessionDeadline(resuming,policy)),nativeExpiresAt:end,relativeGrantPending:false};await check();await assertWorkSessionCurrent(end);await saveGuestSession(key,resuming);
+    }
+    if(current.authorized===true){
+     if(!policy.workSessionEnabled||exempt||hasWorkSessionNativeCap(resuming,resuming.expiresAt)){if(!exempt)await verifyNativeDeadline(client,resuming,resuming.expiresAt,check);await check();await assertWorkSessionCurrent(resuming.expiresAt);await saveGuestSession(key,{...resuming,apMac:scope.apMac,state:'active',authorizationPendingUntil:0});await assertWorkSessionCurrent(resuming.expiresAt);return;}
+@@ -111,7 +132,7 @@
+   }
+   if(exempt){
+    if(prior?.accessMode==='exempt'&&prior.state==='active'&&prior.campaignId===scope.campaignId&&prior.wlanId===scope.wlanId&&prior.expiresAt>Date.now()+12*60*60000&&current.authorized===true){if(prior.authorizationPendingUntil){await check();await saveGuestSession(key,{...prior,authorizationPendingUntil:0});}return;}
+-   const value:CampaignGuestSession={...scope,mac:normalizeMac(scope.mac),version:1,state:'pending',authorizationResetEpoch:startingEpoch,accessMode:'exempt',authorizedAt:Date.now(),expiresAt:Date.now()+1440*60000,authorizationPendingUntil:Date.now()+45000};
++   const value:CampaignGuestSession={...scope,mac:normalizeMac(scope.mac),version:1,state:'pending',authorizationResetEpoch:startingEpoch,accessMode:'exempt',authorizationAttempts:1,authorizationLastSentAt:Date.now(),authorizedAt:Date.now(),expiresAt:Date.now()+1440*60000,authorizationPendingUntil:Date.now()+45000};
+    await check();await saveGuestSession(key,value);
+    await check();let accepted:boolean;try{accepted=await client.authorizeGuest(value.mac,1440,normalizeMac(current.ap_mac??scope.apMac));}catch{throw new GuestAuthorizationPendingError();}if(!accepted){await check();await saveGuestSession(key,{...value,expiresAt:0,authorizationPendingUntil:0});throw new CampaignHotspotError('UniFi từ chối miễn xác thực WiFi.',502);}
+    if(await confirmGuestAuthorization(readLive)){await check();await saveGuestSession(key,{...value,state:'active',authorizationPendingUntil:0});return;}
+@@ -125,7 +146,7 @@
+   const minutes=policy.workSessionEnabled?nativeGrantMinutes(deadline!,Date.now()):Math.min(deadline?nativeGrantMinutes(deadline,Date.now()):policy.sessionMinutes,nativeGrantMinutes(campaignEnd.getTime(),Date.now()));
+   if(minutes<1)throw policy.workSessionEnabled?workSessionEndingError(deadline!):new CampaignHotspotError('Chiến dịch sắp kết thúc. Vui lòng thử lại sau.');
+   const started=continuing?.authorizedAt??Date.now();const initialRelative=!continuing&&!policy.workSessionEnabled;
+-  let value:CampaignGuestSession={...scope,mac:normalizeMac(scope.mac),version:1,state:'pending',authorizationResetEpoch:startingEpoch,authorizedAt:started,expiresAt:deadline??(started+minutes*60000+NATIVE_GRANT_BUDGET_MS),...(initialRelative?{relativeGrantPending:true,relativeGrantMinutes:minutes}:{}),authorizationPendingUntil:Math.min(deadline??(started+minutes*60000),Date.now()+45000)};
++  let value:CampaignGuestSession={...scope,mac:normalizeMac(scope.mac),version:1,state:'pending',authorizationResetEpoch:startingEpoch,authorizationAttempts:1,authorizationLastSentAt:Date.now(),authorizedAt:started,expiresAt:deadline??(started+minutes*60000+NATIVE_GRANT_BUDGET_MS),...(initialRelative?{relativeGrantPending:true,relativeGrantMinutes:minutes}:{}),authorizationPendingUntil:Math.min(deadline??(started+minutes*60000),Date.now()+45000)};
+   await check();await saveGuestSession(key,value); // durable intent before any grant, including ambiguous timeouts
+   await check();await assertWorkSessionCurrent(value.expiresAt);const grantAt=Date.now();const grantMinutes=initialRelative?Math.min(minutes,nativeGrantMinutes(campaignEnd.getTime(),grantAt)):nativeGrantMinutes(value.expiresAt,grantAt);
+   if(grantMinutes<1){await check();await saveGuestSession(key,{...value,expiresAt:0,authorizationPendingUntil:0});throw workSessionEndingError(value.expiresAt);}
+--- a/src/lib/portal-connect-client.ts
++++ b/src/lib/portal-connect-client.ts
+@@ -1,31 +1,47 @@
+-/** Fetch only our authorization endpoint. The configured website is navigated to after confirmation. */
++/** Fetch only our authorization endpoint. The website is navigated to after AP confirmation. */
+ export class PortalConnectionError extends Error {constructor(message:string,public portalUrl?:string){super(message);}}
+ export async function connectPortalInline(url:string,signal:AbortSignal,onPending:()=>void):Promise<string>{
+  const started=Date.now();let failures=0;
++ const origin=window.location.origin,requestUrl=new URL(url,origin),fallback=new URL('/portal',origin);
++ for(const key of ['mac','ssid','apMac','unifiSite']){const value=requestUrl.searchParams.get(key);if(value)fallback.searchParams.set(key,value);}
++ let portalUrl=fallback.pathname+fallback.search;
++ const recovery=(value:unknown)=>{if(typeof value!=='string')return;try{const next=new URL(value,origin);if(next.origin===origin&&next.pathname==='/portal')portalUrl=next.pathname+next.search;}catch{}};
+  const pause=(ms:number)=>new Promise<void>((resolve,reject)=>{const cancel=()=>{clearTimeout(timer);reject(new DOMException('Aborted','AbortError'));};const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve();},ms);signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)cancel();});
+  while(Date.now()-started<45000&&!signal.aborted){
+-  const abort=new AbortController();const cancel=()=>abort.abort();signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)cancel();
+-  const timer=setTimeout(cancel,Math.min(8000,45000-(Date.now()-started)));
++  const abort=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined,cancel=()=>{};
+   let response:Response,result:any;
+   try{
+-   response=await fetch(url,{headers:{Accept:'application/json'},cache:'no-store',redirect:'error',signal:abort.signal});
+-   if(response.status>=500||response.status===429)throw Error('temporary');
+-   result=await response.json();failures=0;
++   // AbortSignal is advisory to the browser transport. Race both headers and
++   // response body against a real deadline, including an unresponsive CNA fetch.
++   const deadline=new Promise<never>((_,reject)=>{
++    cancel=()=>{reject(new DOMException('Aborted','AbortError'));abort.abort();};
++    signal.addEventListener('abort',cancel,{once:true});
++    timer=setTimeout(()=>{reject(new Error('WiFi request timeout'));abort.abort();},Math.min(8000,45000-(Date.now()-started)));
++    if(signal.aborted)cancel();
++   });
++   [response,result]=await Promise.race([ (async()=>{
++    const r=await fetch(url,{headers:{Accept:'application/json'},cache:'no-store',redirect:'error',signal:abort.signal});
++    if(r.status>=500||r.status===429)throw Error('temporary');
++    return [r,await r.json()] as const;
++   })(),deadline]);
++   failures=0;
+   }catch{
+    if(signal.aborted)throw new DOMException('Aborted','AbortError');
+-   if(++failures>=3)throw new PortalConnectionError('Kết nối đang gián đoạn. Hãy giữ WiFi và bấm Thử lại.');
++   if(++failures>=3)throw new PortalConnectionError('Kết nối đang gián đoạn. Hãy giữ WiFi và bấm Thử lại.',portalUrl);
+    onPending();await pause(750);continue;
+-  }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel);}
+-  if(response.ok&&result.success===true&&result.data?.authorized===true){
+-   if(typeof result.data.redirectUrl!=='string'||!result.data.redirectUrl)throw new PortalConnectionError('Chưa có địa chỉ chuyển hướng hợp lệ.');
+-   const target=new URL(result.data.redirectUrl,window.location.origin);
+-   if(!['http:','https:'].includes(target.protocol)||target.username||target.password)throw new PortalConnectionError('Địa chỉ chuyển hướng chưa hợp lệ.');
++  }finally{if(timer)clearTimeout(timer);signal.removeEventListener('abort',cancel);}
++  recovery(result?.portalUrl);
++  if(response.ok&&result?.success===true&&result.data?.authorized===true){
++   if(typeof result.data.redirectUrl!=='string'||!result.data.redirectUrl)throw new PortalConnectionError('Chưa có địa chỉ chuyển hướng hợp lệ.',portalUrl);
++   const target=new URL(result.data.redirectUrl,origin);
++   if(!['http:','https:'].includes(target.protocol)||target.username||target.password)throw new PortalConnectionError('Địa chỉ chuyển hướng chưa hợp lệ.',portalUrl);
+    return target.href;
+   }
+-  if(response.status===202&&result.code==='UNIFI_AUTHORIZATION_PENDING'){
+-   onPending();await pause(Math.min(2000,Math.max(500,(Number(response.headers.get('Retry-After'))||1)*1000)));continue;
++  if(response.status===202&&result?.code==='UNIFI_AUTHORIZATION_PENDING'){
++   onPending();await pause(Math.min(2000,Math.max(500,(Number(response.headers.get('Retry-After'))||1)*1000),Math.max(0,45000-(Date.now()-started))));continue;
+   }
+-  throw new PortalConnectionError(typeof result.error==='string'?result.error:'Phiên WiFi đã thay đổi. Hãy mở lại trang kết nối.',typeof result.portalUrl==='string'&&result.portalUrl.startsWith('/portal?')?result.portalUrl:undefined);
++  throw new PortalConnectionError(typeof result?.error==='string'?result.error:'Phiên WiFi đã thay đổi. Hãy mở lại trang kết nối.',portalUrl);
+  }
+- throw new PortalConnectionError('Điểm phát chưa xác nhận Internet. Hãy bấm Thử lại hoặc mở lại trang WiFi.');
++ if(signal.aborted)throw new DOMException('Aborted','AbortError');
++ throw new PortalConnectionError('Điểm phát chưa xác nhận Internet. Hãy bấm Thử lại hoặc mở lại trang WiFi.',portalUrl);
+ }
+--- a/src/components/renderer/PortalRenderer.tsx
++++ b/src/components/renderer/PortalRenderer.tsx
+@@ -1187,6 +1187,8 @@
+   const [connectPercent,setConnectPercent]=useState(35);
+   const [connectStatus,setConnectStatus]=useState('Đang xác thực kết nối WiFi…');
+   const [freshPortal,setFreshPortal]=useState('');
++  const [canRetryConnect,setCanRetryConnect]=useState(false);
++  useEffect(()=>{setCanRetryConnect(false);if(!submitting||submitted)return;const timer=setTimeout(()=>setCanRetryConnect(true),12000);return()=>clearTimeout(timer);},[submitting,submitted]);
+   useEffect(()=>()=>connectionAbort.current?.abort(),[]);
+   useEffect(()=>{if(!submitting||submitted)return;const start=Date.now();setConnectPercent(35);const timer=setInterval(()=>setConnectPercent(Math.min(94,Math.floor(35+59*(1-Math.exp(-(Date.now()-start)/2500))))),150);return()=>clearInterval(timer);},[submitting,submitted]);
+   const handleConnect = async () => {
+@@ -1197,6 +1199,7 @@
+ 
+     setErrorMessage('');
+     setSubmitting(true);
++    let attemptAbort:AbortController|undefined;
+ 
+     try {
+       const rawParams = params as Record<string, string | undefined>;
+@@ -1233,12 +1236,12 @@
+ 
+       onConnectionStart?.();
+       if(params.unifiSite){
+-        const abort=new AbortController();connectionAbort.current=abort;setFreshPortal('');setConnectStatus('Đang xác thực kết nối WiFi…');
++        const abort=new AbortController();attemptAbort=abort;connectionAbort.current=abort;setFreshPortal('');setConnectStatus('Đang xác thực kết nối WiFi…');
+         const target=await connectPortalInline(connectUrl.toString(),abort.signal,()=>setConnectStatus('Đang chờ điểm phát xác nhận Internet…'));
+         if(abort.signal.aborted)return;setSubmitted(true);setConnectPercent(100);setConnectStatus('Đã kết nối. Đang chuyển hướng…');window.location.replace(target);
+       }else{window.location.href=connectUrl.toString();}
+     } catch (err) {
+-      if(connectionAbort.current?.signal.aborted)return;
++      if(attemptAbort?.signal.aborted)return;
+       setErrorMessage(err instanceof Error?err.message:'Không thể kết nối. Vui lòng thử lại.');
+       if(err instanceof PortalConnectionError&&err.portalUrl)setFreshPortal(err.portalUrl);
+       pendingConnect.current = false;
+@@ -1409,6 +1412,7 @@
+             </span>
+           </span>}
+         </button>
++        {submitting&&canRetryConnect&&<button type="button" onClick={()=>{connectionAbort.current?.abort();pendingConnect.current=false;setSubmitting(false);setErrorMessage('Bạn có thể thử lại ngay, không cần tắt WiFi hoặc Quên mạng.');}} style={{display:'block',margin:'10px auto 0',padding:'8px 12px',minHeight:44,border:'1px solid currentColor',borderRadius:8,background:'transparent',color:'inherit',fontSize:14,cursor:'pointer'}}>Thử lại kết nối</button>}
+         {el.requireConfirm && <label style={{display:'flex', gap:8, alignItems:'flex-start', marginTop:12, fontSize:13, lineHeight:1.5, color:'inherit', cursor:'pointer'}}>
+           <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} style={{marginTop:3, width:16, height:16, flexShrink:0}} />
+           <span>Tôi đồng ý với {el.termsText || 'điều khoản truy cập WiFi.'}</span>
+--- a/src/app/api/connect/route.ts
++++ b/src/app/api/connect/route.ts
+@@ -7,7 +7,7 @@
+ import { normalizeRedirectUrl, resolvePortalFallbackUrl } from '@/lib/redirect-url';
+ 
+ import { authorizeUnifiPortal, CampaignHotspotError, isUnifiPortalRequest } from '@/lib/network/campaign-hotspot';
+-import {GuestClientPendingError} from '@/lib/network/campaign-hotspot-policy';
++import {GuestClientPendingError,GuestAuthorizationPendingError} from '@/lib/network/campaign-hotspot-policy';
+ import {portalConnectionFailure,portalConnectionPending,refreshedPortalUrl} from '@/lib/network/portal-connection-pending';
+ import { wifiConnectionSuccess } from '@/lib/network/portal-success';
+ 
+@@ -177,7 +177,7 @@
+     console.warn(`[connect] ⚠️ No valid trial/link-login URL for MAC=${mac} IP=${ip}, redirecting directly to ${finalRedirect}`);
+     return NextResponse.redirect(finalRedirect, 302);
+   } catch (error) {
+-    if(error instanceof GuestClientPendingError||error instanceof CampaignHotspotError&&error.status===409){console.info('[portal-connect]',{outcome:'pending',durationMs:Date.now()-startedAt});return portalConnectionPending(req);}
++    if(error instanceof GuestClientPendingError||error instanceof CampaignHotspotError&&error.status===409){console.info('[portal-connect]',{outcome:'pending',reason:error instanceof GuestAuthorizationPendingError?'grant-propagation':error instanceof GuestClientPendingError?'association':'session-busy',durationMs:Date.now()-startedAt});return portalConnectionPending(req);}
+     if(error instanceof CampaignHotspotError&&(error.status>=500||error.status===408)){console.warn('[portal-connect]',{outcome:'unavailable',status:error.status,durationMs:Date.now()-startedAt});return portalConnectionFailure(req,error.status);}
+     if (error instanceof CampaignHotspotError) return portalConnectionFailure(req,error.status,error.message.startsWith('Phiên làm việc ')?error.message:'Thông tin kết nối WiFi đã thay đổi hoặc phiên đăng nhập đã hết hạn. Hãy mở lại trang WiFi để xác thực phiên mới.');
+     if (error instanceof PortalContextError) return portalConnectionFailure(req,400,'Phiên kết nối WiFi đã thay đổi. Hãy mở lại trang WiFi để xác thực lại.');
+--- a/tests/campaign-sessions.test.ts
++++ b/tests/campaign-sessions.test.ts
+@@ -468,3 +468,45 @@
+  client.siteRequest.mockImplementation(async(path:string)=>{if(path==='stat/guest'&&client.unauthorizeGuest.mock.calls.length&&lag-->0)return {data:[{mac:scope.mac,expired:false}]};return original(path);});
+  client.reconnectGuest=vi.fn().mockResolvedValue('reconnected');expect(await expireTimedGuest(sessionKey(scope),client)).toBe('revoked');expect(client.unauthorizeGuest).toHaveBeenCalledTimes(1);
+ });
++
++it('retries an accepted but unapplied post-reset grant within the original consent deadline',async()=>{
++ workPolicy();client.authorizeGuest.mockResolvedValue(true);await grant().catch(()=>{});const original=structuredClone(m.rows.get(sessionKey(scope)).value);
++ vi.setSystemTime(now.getTime()+10001);client.authorizeGuest.mockImplementation(async()=>{live.authorized=true;return true;});
++ await grant();expect(client.authorizeGuest).toHaveBeenCalledTimes(2);expect(m.rows.get(sessionKey(scope)).value).toMatchObject({state:'active',authorizedAt:original.authorizedAt,expiresAt:original.expiresAt,authorizationPendingUntil:0});
++ expect(client.authorizeGuest.mock.calls[1][1]).toBeLessThanOrEqual(client.authorizeGuest.mock.calls[0][1]);
++});
++it('bounds unapplied native authorization retries across repeated requests and process restarts',async()=>{
++ workPolicy();client.authorizeGuest.mockResolvedValue(true);await grant().catch(()=>{});const original=structuredClone(m.rows.get(sessionKey(scope)).value);
++ for(const ms of [10001,10002,20002,30003,40004]){vi.setSystemTime(now.getTime()+ms);await grant().catch(()=>{});}
++ expect(client.authorizeGuest).toHaveBeenCalledTimes(3);expect(m.rows.get(sessionKey(scope)).value.expiresAt).toBe(original.expiresAt);expect(m.rows.get(sessionKey(scope)).value.authorizationPendingUntil).toBe(original.authorizationPendingUntil);
++});
++it('retries an ambiguous native timeout without creating a new consent or extending its pending window',async()=>{
++ workPolicy();client.authorizeGuest.mockRejectedValueOnce(Error('timeout'));await grant().catch(()=>{});const original=structuredClone(m.rows.get(sessionKey(scope)).value);
++ vi.setSystemTime(now.getTime()+10001);await grant();expect(client.authorizeGuest).toHaveBeenCalledTimes(2);expect(m.rows.get(sessionKey(scope)).value).toMatchObject({state:'active',authorizedAt:original.authorizedAt,expiresAt:original.expiresAt});
++});
++it('does not resend a pending grant before the retry cooldown or after its original confirmation window',async()=>{
++ workPolicy();client.authorizeGuest.mockResolvedValue(true);await grant().catch(()=>{});
++ vi.setSystemTime(now.getTime()+9999);await grant().catch(()=>{});expect(client.authorizeGuest).toHaveBeenCalledTimes(1);
++ vi.setSystemTime(now.getTime()+45001);await expect(grant()).rejects.toMatchObject({status:408});expect(client.authorizeGuest).toHaveBeenCalledTimes(1);
++});
++it('never reuses pending authorization across a reset epoch',async()=>{
++ workPolicy();client.authorizeGuest.mockResolvedValue(true);await grant().catch(()=>{});const pending=m.rows.get(sessionKey(scope)).value;
++ vi.setSystemTime(now.getTime()+10001);
++ await expect(authorizeTimedGuest(scope,client,end,async()=>live,false,'stale-epoch')).rejects.toMatchObject({status:403});
++ expect(client.authorizeGuest).toHaveBeenCalledTimes(1);expect(m.rows.get(sessionKey(scope)).value.authorizedAt).toBe(pending.authorizedAt);
++});
++it('revokes an overlong native grant returned during a retry',async()=>{
++ workPolicy();client.authorizeGuest.mockResolvedValue(true);await grant().catch(()=>{});const expires=m.rows.get(sessionKey(scope)).value.expiresAt;
++ vi.setSystemTime(now.getTime()+10001);client.siteRequest.mockResolvedValue({data:[{mac:scope.mac,expired:false,end:(expires+60000)/1000}]});
++ await expect(grant()).rejects.toMatchObject({status:502});expect(client.unauthorizeGuest).toHaveBeenCalledWith(scope.mac);expect(m.rows.get(sessionKey(scope)).value.state).toBe('pending');
++});
++it('preserves the original consent when retrying a relative-duration native delivery',async()=>{
++ client.authorizeGuest.mockResolvedValue(true);await grant().catch(()=>{});const original=structuredClone(m.rows.get(sessionKey(scope)).value);
++ vi.setSystemTime(now.getTime()+10001);client.authorizeGuest.mockImplementation(async()=>{live.authorized=true;return true;});await grant();
++ expect(m.rows.get(sessionKey(scope)).value).toMatchObject({state:'active',authorizedAt:original.authorizedAt});expect(m.rows.get(sessionKey(scope)).value.expiresAt).toBeLessThanOrEqual(original.expiresAt);
++});
++it('undoes a retry grant if a reset starts while UniFi is handling it',async()=>{
++ workPolicy();client.authorizeGuest.mockResolvedValue(true);await grant().catch(()=>{});vi.setSystemTime(now.getTime()+10001);
++ client.authorizeGuest.mockImplementation(async()=>{m.rows.set('campaignHotspot:reset:c1',{value:{version:1,epoch:'reset-during-retry'}});return true;});
++ await expect(grant()).rejects.toMatchObject({status:403});expect(client.unauthorizeGuest).toHaveBeenCalledWith(scope.mac);expect(m.rows.get(sessionKey(scope)).value.state).toBe('pending');
++});
+--- a/tests/e2e/portal-connect.spec.ts
++++ b/tests/e2e/portal-connect.spec.ts
+@@ -115,3 +115,13 @@
+  await expect(page.getByText('Powered by NXBCTQGST')).toBeVisible();await expect(page.getByRole('progressbar')).toBeVisible();
+  await context.close();
+ });
++
++test('an unresponsive captive transport offers retry without forgetting or disabling WiFi',async({page})=>{
++ const layout=createPresetDocument('trien-lam');for(const variant of Object.values(layout.variants))for(const node of Object.values(variant.flow))if(node)node.element.enabled=false;
++ await page.route('**/api/portal?**',r=>r.fulfill({json:{success:true,data:{layout,params:{mac:'aa:bb:cc:dd:ee:ff',apMac:'11:22:33:44:55:66',ssid:'Open',unifiSite:'s1',device:'mobile'},campaignId:'c1',portalSessionId:'signed-test'}}}));
++ await page.addInitScript(()=>{const original=window.fetch;window.fetch=(...args)=>String(args[0]).includes('/api/connect')?new Promise(()=>{}):original(...args);});
++ await page.goto('/portal?mac=aa:bb:cc:dd:ee:ff&apMac=11:22:33:44:55:66&ssid=Open&unifiSite=s1');await expect(page.locator('button.portal-connect-button')).toBeVisible();
++ await page.clock.install();await page.locator('button.portal-connect-button').click();await page.clock.runFor(12001);
++ await expect(page.getByRole('button',{name:'Thử lại kết nối',exact:true})).toBeVisible();
++ await page.getByRole('button',{name:'Thử lại kết nối',exact:true}).click();await expect(page.locator('button.portal-connect-button')).toBeEnabled();
++});
+--- /dev/null
++++ b/tests/portal-connect-client.test.ts
+@@ -0,0 +1,26 @@
++import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
++import {connectPortalInline,PortalConnectionError} from '../src/lib/portal-connect-client';
++const url='https://wifi.nxbctqg.net/api/connect?mac=aa%3Abb%3Acc%3Add%3Aee%3Aff&ssid=NXBST-2026&apMac=11%3A22%3A33%3A44%3A55%3A66&unifiSite=default';
++const pending=()=>new Response(JSON.stringify({code:'UNIFI_AUTHORIZATION_PENDING',portalUrl:'/portal?ssid=NXBST-2026'}),{status:202,headers:{'Retry-After':'2'}});
++beforeEach(()=>{vi.useFakeTimers();vi.stubGlobal('window',{location:{origin:'https://wifi.nxbctqg.net'}});});
++afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
++describe('captive browser request recovery',()=>{
++ it.each(['fetch','body'])('exits with a recovery URL when %s ignores AbortSignal indefinitely',async where=>{
++  vi.stubGlobal('fetch',vi.fn(()=>where==='fetch'?new Promise(()=>{}):Promise.resolve({status:200,ok:true,json:()=>new Promise(()=>{})})));
++  const outcome=connectPortalInline(url,new AbortController().signal,vi.fn()).catch(e=>e);
++  await vi.advanceTimersByTimeAsync(45001);const settled=await Promise.race([outcome,Promise.resolve('still-hanging')]);
++  expect(settled).toBeInstanceOf(PortalConnectionError);expect(settled.portalUrl).toMatch(/^\/portal\?/);
++ });
++ it('cancels even if the browser fetch ignores abort',async()=>{
++  vi.stubGlobal('fetch',vi.fn(()=>new Promise(()=>{})));const abort=new AbortController();const outcome=connectPortalInline(url,abort.signal,vi.fn()).catch(e=>e);abort.abort();await vi.advanceTimersByTimeAsync(1);
++  const settled=await Promise.race([outcome,Promise.resolve('still-hanging')]);expect(settled.name).toBe('AbortError');
++ });
++ it('retains the server recovery URL after a bounded pending window',async()=>{
++  vi.stubGlobal('fetch',vi.fn(async()=>pending()));const outcome=connectPortalInline(url,new AbortController().signal,vi.fn()).catch(e=>e);await vi.advanceTimersByTimeAsync(46000);
++  expect(await outcome).toMatchObject({portalUrl:'/portal?ssid=NXBST-2026'});
++ });
++ it('only completes after the server confirms AP authorization',async()=>{
++  const fetcher=vi.fn().mockResolvedValueOnce(pending()).mockResolvedValueOnce(new Response(JSON.stringify({success:true,data:{authorized:true,redirectUrl:'https://stbook.vn/'}})));vi.stubGlobal('fetch',fetcher);
++  const outcome=connectPortalInline(url,new AbortController().signal,vi.fn());await vi.advanceTimersByTimeAsync(2000);expect(await outcome).toBe('https://stbook.vn/');expect(fetcher).toHaveBeenCalledTimes(2);
++ });
++});

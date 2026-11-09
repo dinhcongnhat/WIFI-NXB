@@ -316,9 +316,10 @@ export const events = withPermission("read", async (req: NextRequest) => {
             }),
           ]);
           return {
-            problems: Array.isArray(problems) ? problems : [],
-            history: Array.isArray(history) ? history : [],
+            problems: Array.isArray(problems) ? problems.filter(e => Number.isFinite(Number(e.clock)) && Number(e.clock) * 1000 <= windowEnd) : [],
+            history: Array.isArray(history) ? history.filter(e => Number.isFinite(Number(e.clock)) && Number(e.clock) * 1000 >= windowStart && Number(e.clock) * 1000 <= windowEnd) : [],
             stateAsOf: "current",
+            stateNote: "Trạng thái hiện tại, không phải ảnh chụp lịch sử của khoảng thời gian đã chọn.",
           };
         },
         15,
@@ -358,7 +359,7 @@ export const events = withPermission("read", async (req: NextRequest) => {
     }
 
     const cpu = meta?.metrics?.["cpu.percent"];
-    if (typeof cpu === "number" && cpu > 80) {
+    if (typeof cpu === "number" && cpu > 80 && now >= windowStart && now <= windowEnd) {
       const clock = Math.floor(now / 1000);
       syntheticProblems.push({
         eventid: `cpu_${t.id}`,
@@ -373,7 +374,7 @@ export const events = withPermission("read", async (req: NextRequest) => {
     }
 
     const mem = meta?.metrics?.["memory.percent"];
-    if (typeof mem === "number" && mem > 85) {
+    if (typeof mem === "number" && mem > 85 && now >= windowStart && now <= windowEnd) {
       const clock = Math.floor(now / 1000);
       syntheticProblems.push({
         eventid: `mem_${t.id}`,
@@ -419,6 +420,7 @@ export const events = withPermission("read", async (req: NextRequest) => {
       problems: syntheticProblems,
       history: [...syntheticProblems, ...syntheticHistory],
       stateAsOf: "current",
+            stateNote: "Trạng thái hiện tại, không phải ảnh chụp lịch sử của khoảng thời gian đã chọn.",
     },
     quality: "fresh",
     source: "direct",

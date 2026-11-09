@@ -8,8 +8,9 @@ import { expectedVersion, normalizeDraft, publishDraft, PublishingError, saveDra
 
 async function handleGET(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params: routeParams }: { params: Promise<{ id: string }> }
 ) {
+  const params = await routeParams;
   if (!authenticateRequest(req)) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   try {
     const template = await prisma.template.findUnique({
@@ -36,8 +37,9 @@ async function handleGET(
 
 async function handlePUT(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params: routeParams }: { params: Promise<{ id: string }> }
 ) {
+  const params = await routeParams;
   const user = authenticateRequest(req);
   if (!user) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
@@ -93,8 +95,9 @@ async function handlePUT(
 
 async function handleDELETE(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params: routeParams }: { params: Promise<{ id: string }> }
 ) {
+  const params = await routeParams;
   const user = authenticateRequest(req);
   if (!user) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });

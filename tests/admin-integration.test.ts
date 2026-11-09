@@ -62,7 +62,7 @@ suite('administrative API and migration integration with isolated PostgreSQL',()
   const controller=await prisma.networkConnection.findFirstOrThrow({where:{provider:'UNIFI'}});
   const updated=await saveConnection(req('/api/network/connections','verify-admin',{id:controller.id,provider:'UNIFI',name:controller.name,baseUrl:controller.baseUrl,username:controller.username,config:{site:'default',sites:['default','branch','branch']}}));expect(updated.status).toBe(200);
   expect((await resolveConnection('UNIFI',undefined,controller.id)).config.sites).toEqual(['default','branch']);
-  const removed=await deleteConnection(req(`/api/network/connections/${controller.id}`,'verify-admin',{}),{params:{id:controller.id}});expect(removed.status).toBe(200);
+  const removed=await deleteConnection(req(`/api/network/connections/${controller.id}`,'verify-admin',{}),{params:Promise.resolve({id:controller.id})});expect(removed.status).toBe(200);
   const previous=process.env.UNIFI_CONTROLLER_URL;process.env.UNIFI_CONTROLLER_URL='https://legacy.example.invalid';
   try{const listed=await listConnections(req('/api/network/connections?provider=UNIFI','verify-viewer'));expect((await listed.json()).data).toEqual([]);await expect(resolveConnection('UNIFI')).rejects.toMatchObject({status:503});}
   finally{if(previous===undefined)delete process.env.UNIFI_CONTROLLER_URL;else process.env.UNIFI_CONTROLLER_URL=previous;}

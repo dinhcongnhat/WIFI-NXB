@@ -1,0 +1,5 @@
+import {it,expect} from 'vitest';
+import {discoveredPortalUrl} from '@/lib/network/portal-discovery';
+it('uses only a same-origin portal URL from the captive API',()=>{expect(discoveredPortalUrl({captive:true,'user-portal-url':'https://wifi.nxbctqg.net/portal?mac=aa%3Abb'},'https://wifi.nxbctqg.net')).toBe('/portal?mac=aa%3Abb');});
+it.each([null,{}, {captive:true,'user-portal-url':'http://wifi.nxbctqg.net/portal'}, {captive:true,'user-portal-url':'https://evil.test/portal'}, {captive:true,'user-portal-url':'https://wifi.nxbctqg.net/admin'}, {captive:true,'user-portal-url':'https://a:b@wifi.nxbctqg.net/portal'}, {captive:'false','user-portal-url':'https://wifi.nxbctqg.net/portal'}])('does not navigate on invalid or foreign discovery data %j',payload=>{expect(discoveredPortalUrl(payload,'https://wifi.nxbctqg.net')).toBe(null);});
+it('keeps the portal accessible to an already authenticated client without trusting request query identity',()=>{expect(discoveredPortalUrl({captive:false,'user-portal-url':'https://wifi.nxbctqg.net/portal?ssid=NXBST-2026'},'https://wifi.nxbctqg.net')).toBe('/portal?ssid=NXBST-2026');});

@@ -1,7 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';
 import {DEFAULT_FORM_FIELDS} from '../../src/lib/attendance/constants';
 function fixture(){
- const make=(id:string,name:string,status:string,startTime:string)=>({id,name,status,startTime,endTime:status==='ACTIVE'?'2099-10-29T03:00:00Z':startTime,createdAt:startTime,updatedAt:startTime,endedAt:status==='ENDED'?startTime:null,location:'Hội trường tầng 11',templateId:'template',templateName:'Mẫu hội nghị',effectiveTemplateId:'template',templateReadiness:{published:true,attendanceReady:true},campaignId:null,ssid:'Meeting',unifiSite:'default',wlanConfId:'ssid',targetApMacs:['aa:bb:cc:dd:ee:01'],targetAps:[{mac:'aa:bb:cc:dd:ee:01',name:'AP hội trường',status:'online'}],formSchema:DEFAULT_FORM_FIELDS,nameFieldKey:'fullname',idFieldKey:'fullname',dialogTitle:'Điểm danh',confirmButtonText:'Xác nhận',successMessage:'Đã điểm danh',warningThresholdMinutes:5,stats:{totalRegistered:1,presentCount:1,temporaryAbsentCount:0,alertAbsentCount:0,unknownCount:0,totalWarnings:0,unregisteredCount:0,syncHealth:'healthy',lastSyncTime:new Date().toISOString(),syncMessage:'Đã nhận dữ liệu từ UniFi Controller.'},registrations:[{id:'reg',sessionId:id,displayName:'Nguyễn Văn An',identityValue:'NV001',primaryMac:'aa:bb:cc:dd:ee:ff',currentApMac:'aa:bb:cc:dd:ee:01',status:'PRESENT',currentRssi:-54,formAnswers:{fullname:'Nguyễn Văn An',department:'Ban Biên tập'},totalPresentSeconds:1800,totalAbsentSeconds:0,totalUnknownSeconds:0,warningCount:0,firstSeenAt:startTime,lastSeenAt:new Date().toISOString(),createdAt:startTime,intervals:[{id:'interval',status:'PRESENT',joinedAt:startTime,leftAt:null}]}],logs:[{id:'log',message:'Đại biểu đã hoàn tất điểm danh.',createdAt:startTime,type:'REGISTER'}],unregisteredClients:[]});
+ const make=(id:string,name:string,status:string,startTime:string)=>({id,name,status,startTime,endTime:status==='ACTIVE'?'2099-10-29T03:00:00Z':startTime,createdAt:startTime,updatedAt:startTime,endedAt:status==='ENDED'?startTime:null,location:'Hội trường tầng 11',templateId:'template',templateName:'Mẫu hội nghị',effectiveTemplateId:'template',templateReadiness:{published:true,attendanceReady:true},campaignId:null,attendanceEnabled:true,manageRoomWifi:false,ssid:'Meeting',unifiSite:'default',wlanConfId:'ssid',targetApMacs:['aa:bb:cc:dd:ee:01'],targetAps:[{mac:'aa:bb:cc:dd:ee:01',name:'AP hội trường',status:'online'}],formSchema:DEFAULT_FORM_FIELDS,nameFieldKey:'fullname',idFieldKey:'fullname',dialogTitle:'Điểm danh',confirmButtonText:'Xác nhận',successMessage:'Đã điểm danh',warningThresholdMinutes:5,stats:{totalRegistered:1,presentCount:1,temporaryAbsentCount:0,alertAbsentCount:0,unknownCount:0,totalWarnings:0,unregisteredCount:0,syncHealth:'healthy',lastSyncTime:new Date().toISOString(),syncMessage:'Đã nhận dữ liệu từ UniFi Controller.'},registrations:[{id:'reg',sessionId:id,displayName:'Nguyễn Văn An',identityValue:'NV001',primaryMac:'aa:bb:cc:dd:ee:ff',currentApMac:'aa:bb:cc:dd:ee:01',status:'PRESENT',currentRssi:-54,formAnswers:{fullname:'Nguyễn Văn An',department:'Ban Biên tập'},totalPresentSeconds:1800,totalAbsentSeconds:0,totalUnknownSeconds:0,warningCount:0,firstSeenAt:startTime,lastSeenAt:new Date().toISOString(),createdAt:startTime,intervals:[{id:'interval',status:'PRESENT',joinedAt:startTime,leftAt:null}]}],logs:[{id:'log',message:'Đại biểu đã hoàn tất điểm danh.',createdAt:startTime,type:'REGISTER'}],unregisteredClients:[]});
  return [make('oct','Hội nghị giao ban tháng 10','ENDED','2026-10-20T01:00:00Z'),make('sep','Họp chuyên đề tháng 9','ENDED','2026-09-15T01:00:00Z'),make('live','Hội nghị đang diễn ra','ACTIVE','2026-10-28T01:00:00Z')];
 }
 async function setup(page:Page,role='ADMIN'){
@@ -20,10 +20,11 @@ async function setup(page:Page,role='ADMIN'){
    if(session)Object.assign(session,body);
    return route.fulfill({json:{success:true,data:session || {}}});
   }
+  if(path==='/api/attendance/meeting-wifi-status')return route.fulfill({json:{success:true,data:{status:'idle',sites:[]}}});
   if(path==='/api/attendance/templates')return route.fulfill({json:{success:true,data:[{id:'template',name:'Mẫu hội nghị',publishedRevisionId:'rev',attendanceReady:true}]}});
   if(path==='/api/campaigns')return route.fulfill({json:{success:true,data:[]}});
-  if(path==='/api/unifi/devices')return route.fulfill({json:{success:true,data:[{mac:'aa:bb:cc:dd:ee:01',name:'AP hội trường',model:'U6'}]}});
-  if(path==='/api/unifi/ssids')return route.fulfill({json:{success:true,data:[{_id:'ssid',name:'Meeting'}]}});
+  if(path==='/api/unifi/devices')return route.fulfill({json:{success:true,data:[{mac:'a4:f8:ff:32:b4:b7',name:'PHÒNG HỌP T11 - 2',model:'U6'},{mac:'a4:f8:ff:32:c5:58',name:'PHÒNG HỌP T11 - 1',model:'U6'}]}});
+  if(path==='/api/unifi/ssids')return route.fulfill({json:{success:true,data:[{_id:'ssid',name:'WIFI PHÒNG HỌP '},{_id:'daily',name:'NXBCTQGST'}]}});
   if(path.endsWith('/export'))return route.fulfill({contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',body:Buffer.from('xlsx')});
   if(path.endsWith('/stream')){
    const session=sessions.find(s=>path.includes('/'+s.id))!;
@@ -78,10 +79,10 @@ test('create validates required inputs and changing the site preserves the form 
  await page.getByLabel('UniFi site',{exact:true}).fill('branch');
  await expect.poll(()=>reads.some(path=>path.includes('/api/unifi/devices?type=ap&siteId=branch'))).toBe(true);
  await expect(page.getByLabel('Tên buổi họp',{exact:true})).toHaveValue('Họp mới');
- await page.getByLabel('SSID',{exact:true}).fill('Meeting');
+ await expect(page.getByLabel('SSID',{exact:true})).toHaveValue('WIFI PHÒNG HỌP');
  await page.getByRole('button',{name:'Lưu nháp',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Họp mới',exact:true})).toBeVisible();
- const create=writes.find(w=>w.method==='POST');expect(create.body.unifiSite).toBe('branch');expect(create.body.startTime).toMatch(/Z$/);
+ const create=writes.find(w=>w.method==='POST');expect(create.body.ssid).toBe('WIFI PHÒNG HỌP');expect(create.body.targetApMacs).toEqual(['a4:f8:ff:32:b4:b7','a4:f8:ff:32:c5:58']);expect(create.body.unifiSite).toBe('branch');expect(create.body.startTime).toMatch(/Z$/);
 });
 test('live attendance consumes authenticated updates, links the exact template and permits participant corrections',async({page})=>{
  const {writes,errors}=await setup(page);await page.goto('/admin/attendance/live');
@@ -110,4 +111,19 @@ test('Excel export sends the current bearer token and downloads through an authe
  await page.goto('/admin/attendance/oct');const downloadPromise=page.waitForEvent('download');
  await page.getByRole('button',{name:'Xuất báo cáo Excel',exact:true}).click();const download=await downloadPromise;
  expect(download.suggestedFilename()).toBe('diem-danh-oct.xlsx');expect(auth).toMatch(/^Bearer /);
+});
+
+test('new meeting defaults to two fixed room APs and saves the attendance toggle without a manual AP picker',async({page})=>{
+ const {writes}=await setup(page);await page.goto('/admin/attendance/new');
+ const toggle=page.getByRole('switch',{name:'Bật điểm danh họp',exact:true});
+ await expect(toggle).toBeChecked();
+ await expect(page.getByText('PHÒNG HỌP T11 - 2',{exact:false})).toBeVisible();
+ await expect(page.getByText('PHÒNG HỌP T11 - 1',{exact:false})).toBeVisible();
+ await expect(page.getByRole('group',{name:'Chọn AP',exact:true})).toHaveCount(0);
+ await expect(page.getByLabel('MAC AP',{exact:true})).toHaveCount(0);
+ await expect(page.getByLabel('SSID',{exact:true})).toHaveValue('WIFI PHÒNG HỌP');
+ await toggle.uncheck();await page.getByLabel('Tên buổi họp',{exact:true}).fill('Họp khi cần điểm danh');
+ await page.getByRole('button',{name:'Lưu nháp',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Họp khi cần điểm danh',exact:true})).toBeVisible();
+ const created=writes.find(write=>write.method==='POST');expect(created.body.attendanceEnabled).toBe(false);expect(created.body.targetApMacs).toEqual(['a4:f8:ff:32:b4:b7','a4:f8:ff:32:c5:58']);
 });

@@ -28,7 +28,7 @@ async function main() {
         endTime: thirtyDaysLater,
         active: true,
         portalEnabled: true,
-        redirectUrl: 'https://solutionai.com.vn',
+        redirectUrl: 'https://wifi.nxbctqg.net',
         unifiSite: 'm5npy6bn',
       },
     });
@@ -42,7 +42,7 @@ async function main() {
         endTime: thirtyDaysLater,
         active: true,
         portalEnabled: true,
-        redirectUrl: 'https://solutionai.com.vn/vip',
+        redirectUrl: 'https://wifi.nxbctqg.net/vip',
         unifiSite: 'm5npy6bn',
       },
     });

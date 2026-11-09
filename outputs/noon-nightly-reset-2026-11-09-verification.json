@@ -1,0 +1,60 @@
+{
+  "runtime": {
+    "backendImage": "wifimarketing:noon-rolling-night-full-20261109-v2",
+    "imageId": "sha256:1a359cc21393e9d4b181cf2eaaf20455e7c9840ca1227eeed6e9611625a8f279",
+    "startedAt": "2026-11-09T14:06:20.418Z"
+  },
+  "resetPolicy": {
+    "timezone": "Asia/Ho_Chi_Minh",
+    "13:00": "Durable per-MAC rolling queue; no fixed 13:21 deadline; clients keep Internet until their turn.",
+    "00:59": "Common cutoff for prior work-session consent; old epochs rotate together and durable cleanup revokes old AP grants.",
+    "newConsentAfter00:59": "Preserved while the prior-period sweep catches up.",
+    "ssidOrDhcpReset": false
+  },
+  "readOnlySnapshot": {
+    "observedAt": "2026-11-09T14:07:29.683Z",
+    "portalStatus": 200,
+    "onlineAccessPoints": 74,
+    "onlineGuestStations": 8,
+    "captiveProbes": [
+      { "status": 200, "captive": false, "durationMs": 10381 },
+      { "status": 200, "captive": false, "durationMs": 514 },
+      { "status": 200, "captive": false, "durationMs": 555 }
+    ],
+    "sourceBinding": {
+      "validSourceAccepted": true,
+      "wrongMacStatus": 403,
+      "unsealedRequestStatus": 403
+    }
+  },
+  "workerSnapshot": {
+    "observedAt": "2026-11-09T14:11:30Z",
+    "session": {
+      "status": "needs-attention",
+      "blocked": 10,
+      "failed": 0,
+      "queuePending": 0,
+      "waiting": 5,
+      "deferred": 265,
+      "adoptionPending": 143,
+      "adoptionPresentPending": 0
+    },
+    "roaming": {
+      "status": "healthy",
+      "observerReads": 73,
+      "observerFailed": 0,
+      "observedStations": 8
+    },
+    "prewarm": {
+      "status": "healthy",
+      "apReads": 73,
+      "apFailed": 0,
+      "remaining": 0
+    }
+  },
+  "limits": [
+    "The 00:59 sweep is scheduled by the running worker but has not yet occurred in this observation window.",
+    "CAPPORT timings are API checks, not end-to-end phone portal completion; the first sample had a 10.381 second outlier.",
+    "Automatic popup behavior has not been verified on physical devices in this rollout."
+  ]
+}

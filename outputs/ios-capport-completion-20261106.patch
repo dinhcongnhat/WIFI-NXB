@@ -1,0 +1,49 @@
+--- a/src/lib/network/campaign-sessions.ts
++++ b/src/lib/network/campaign-sessions.ts
+@@ -101,7 +101,7 @@
+     resuming={...resuming,authorizedAt:end-(resuming.relativeGrantMinutes??policy.sessionMinutes)*60000,expiresAt:Math.min(end,workSessionDeadline(resuming,policy)),nativeExpiresAt:end,relativeGrantPending:false};await check();await assertWorkSessionCurrent(end);await saveGuestSession(key,resuming);
+    }
+    if(current.authorized===true){
+-    if(!policy.workSessionEnabled||exempt||hasWorkSessionNativeCap(resuming,resuming.expiresAt)){if(!exempt)await verifyNativeDeadline(client,resuming,resuming.expiresAt,check);await check();await assertWorkSessionCurrent(resuming.expiresAt);await saveGuestSession(key,{...resuming,apMac:scope.apMac,state:'active'});await assertWorkSessionCurrent(resuming.expiresAt);return;}
++    if(!policy.workSessionEnabled||exempt||hasWorkSessionNativeCap(resuming,resuming.expiresAt)){if(!exempt)await verifyNativeDeadline(client,resuming,resuming.expiresAt,check);await check();await assertWorkSessionCurrent(resuming.expiresAt);await saveGuestSession(key,{...resuming,apMac:scope.apMac,state:'active',authorizationPendingUntil:0});await assertWorkSessionCurrent(resuming.expiresAt);return;}
+     prior={...resuming,state:'active'};
+    }else {
+     if((resuming.authorizationPendingUntil??0)>Date.now())throw new GuestAuthorizationPendingError();
+@@ -109,16 +109,16 @@
+    }
+   }
+   if(exempt){
+-   if(prior?.accessMode==='exempt'&&prior.state==='active'&&prior.campaignId===scope.campaignId&&prior.wlanId===scope.wlanId&&prior.expiresAt>Date.now()+12*60*60000&&current.authorized===true)return;
++   if(prior?.accessMode==='exempt'&&prior.state==='active'&&prior.campaignId===scope.campaignId&&prior.wlanId===scope.wlanId&&prior.expiresAt>Date.now()+12*60*60000&&current.authorized===true){if(prior.authorizationPendingUntil){await check();await saveGuestSession(key,{...prior,authorizationPendingUntil:0});}return;}
+    const value:CampaignGuestSession={...scope,mac:normalizeMac(scope.mac),version:1,state:'pending',authorizationResetEpoch:startingEpoch,accessMode:'exempt',authorizedAt:Date.now(),expiresAt:Date.now()+1440*60000,authorizationPendingUntil:Date.now()+45000};
+    await check();await saveGuestSession(key,value);
+    await check();let accepted:boolean;try{accepted=await client.authorizeGuest(value.mac,1440,normalizeMac(current.ap_mac??scope.apMac));}catch{throw new GuestAuthorizationPendingError();}if(!accepted){await check();await saveGuestSession(key,{...value,expiresAt:0,authorizationPendingUntil:0});throw new CampaignHotspotError('UniFi từ chối miễn xác thực WiFi.',502);}
+-   if(await confirmGuestAuthorization(readLive)){await check();await saveGuestSession(key,{...value,state:'active'});return;}
++   if(await confirmGuestAuthorization(readLive)){await check();await saveGuestSession(key,{...value,state:'active',authorizationPendingUntil:0});return;}
+    throw new GuestAuthorizationPendingError();
+   }
+   // Repeated clicks and reconnecting with an active grant do not reset the deadline.
+   const continuing=prior?.accessMode!=='exempt'&&prior?.state==='active'&&prior.campaignId===scope.campaignId&&prior.wlanId===scope.wlanId&&prior.expiresAt>Date.now()?prior:null;
+-  if(continuing&&current.authorized===true&&(!policy.workSessionEnabled||hasWorkSessionNativeCap(continuing,continuing.expiresAt))){await verifyNativeDeadline(client,continuing,continuing.expiresAt,check);await assertWorkSessionCurrent(continuing.expiresAt);return;}
++  if(continuing&&current.authorized===true&&(!policy.workSessionEnabled||hasWorkSessionNativeCap(continuing,continuing.expiresAt))){await verifyNativeDeadline(client,continuing,continuing.expiresAt,check);await assertWorkSessionCurrent(continuing.expiresAt);if(continuing.authorizationPendingUntil){await check();await saveGuestSession(key,{...continuing,authorizationPendingUntil:0});await assertWorkSessionCurrent(continuing.expiresAt);}return;}
+   const deadline=continuing?Math.min(continuing.expiresAt,campaignEnd.getTime()):policy.workSessionEnabled?Math.min(nextWorkSessionBoundary(Date.now()),campaignEnd.getTime()):null;
+   // Native minute precision ends access early rather than crossing the Portal cutoff.
+   const minutes=policy.workSessionEnabled?nativeGrantMinutes(deadline!,Date.now()):Math.min(deadline?nativeGrantMinutes(deadline,Date.now()):policy.sessionMinutes,nativeGrantMinutes(campaignEnd.getTime(),Date.now()));
+@@ -141,7 +141,7 @@
+    await check();await assertWorkSessionCurrent(value.expiresAt);await saveGuestSession(key,value);await assertWorkSessionCurrent(value.expiresAt);
+   }
+   const confirmed=await confirmGuestAuthorization(readLive);await assertWorkSessionCurrent(value.expiresAt);
+-  if(confirmed){await verifyNativeDeadline(client,value,value.expiresAt,check);await check();await assertWorkSessionCurrent(value.expiresAt);await saveGuestSession(key,{...value,state:'active'});await assertWorkSessionCurrent(value.expiresAt);return;}
++  if(confirmed){await verifyNativeDeadline(client,value,value.expiresAt,check);await check();await assertWorkSessionCurrent(value.expiresAt);await saveGuestSession(key,{...value,state:'active',authorizationPendingUntil:0});await assertWorkSessionCurrent(value.expiresAt);return;}
+   throw new GuestAuthorizationPendingError();
+  });
+ }
+@@ -198,7 +198,7 @@
+     const end=await initialRelativeNativeEnd(client,value,value.expiresAt,check);
+     if(end===null)confirmed=false;else{value={...value,authorizedAt:end-(value.relativeGrantMinutes??policy.sessionMinutes)*60000,expiresAt:Math.min(end,workSessionDeadline(value,policy)),nativeExpiresAt:end,relativeGrantPending:false};await check();await saveGuestSession(key,value);}
+    }
+-   if(confirmed&&(!policy.workSessionEnabled||hasWorkSessionNativeCap(value,value.expiresAt))){await verifyNativeDeadline(client,value,value.expiresAt,check);await check();if(value.expiresAt>Date.now()){await saveGuestSession(key,{...cacheScope,state:'active'});return 'not-due';}}
++   if(confirmed&&(!policy.workSessionEnabled||hasWorkSessionNativeCap(value,value.expiresAt))){await verifyNativeDeadline(client,value,value.expiresAt,check);await check();if(value.expiresAt>Date.now()){await saveGuestSession(key,{...cacheScope,state:'active',authorizationPendingUntil:0});return 'not-due';}}
+   }
+   // A non-guest association must not retain this old campaign's site-wide guest grant. Never kick it.
+   if(outside&&live.is_guest!==false)return 'skipped';

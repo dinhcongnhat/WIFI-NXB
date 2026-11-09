@@ -10,12 +10,25 @@ export async function register() {
     if (!process.env.APP_SERVER_MODE || process.env.APP_SERVER_MODE === 'backend') {
       const { startAttendanceWorker } = await import('@/lib/attendance/worker');
       startAttendanceWorker(3000);
+      const {startMeetingWifiWorker}=await import('@/lib/attendance/meeting-wifi-worker');
+      startMeetingWifiWorker(5000);
       const { startMonitorCollectorWorker } = await import('@/lib/monitor/worker');
       startMonitorCollectorWorker(30000);
       const { startCampaignHotspotWorker } = await import('@/lib/network/campaign-hotspot-worker');
       startCampaignHotspotWorker(15000);
       const { startCampaignSessionWorker } = await import('@/lib/network/campaign-session-worker');
       startCampaignSessionWorker(5000);
+      const {startGuestPulseRecovery}=await import('@/lib/network/unifi-guest-pulse');
+      const {resolveConnection}=await import('@/lib/network/connections');
+      const {hotspotClient}=await import('@/lib/network/campaign-hotspot');
+      startGuestPulseRecovery(async(connectionId,site)=>{
+        const connection=await resolveConnection('UNIFI',undefined,connectionId);
+        return hotspotClient(connection,site);
+      });
+      const {startCampaignRoamingWorker}=await import('@/lib/network/campaign-roaming-worker');
+      startCampaignRoamingWorker(2000);
+      const {startCampaignPrewarmWorker}=await import('@/lib/network/campaign-prewarm-worker');
+      startCampaignPrewarmWorker(2000);
       const {startUnifiExemptWorker}=await import('@/lib/network/unifi-exempt-worker');
       startUnifiExemptWorker(3000);
     }

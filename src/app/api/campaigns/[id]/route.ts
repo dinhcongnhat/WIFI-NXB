@@ -1,3 +1,4 @@
+import {runCampaignHotspotTick} from '@/lib/network/campaign-hotspot-worker';
 export const dynamic = 'force-dynamic';
 import { withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
@@ -8,8 +9,9 @@ import { CampaignHotspotError, validateCampaignTarget } from '@/lib/network/camp
 
 async function handleGET(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params: routeParams }: { params: Promise<{ id: string }> }
 ) {
+  const params = await routeParams;
   const user = authenticateRequest(req);
   if (!user) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
@@ -43,8 +45,9 @@ async function handleGET(
 
 async function handlePUT(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params: routeParams }: { params: Promise<{ id: string }> }
 ) {
+  const params = await routeParams;
   const user = authenticateRequest(req);
   if (!user) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
@@ -95,7 +98,9 @@ async function handlePUT(
       include: { template: { select: { id: true, name: true } } },
     });
 
-    return NextResponse.json({ success: true, data: campaign });
+    const sync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?await runCampaignHotspotTick():undefined;
+    const portalSync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?(sync?.siteReady[campaign.unifiSite||'default']?'ready':'pending'):undefined;
+    return NextResponse.json({ success: true, data: campaign, portalSync });
   } catch (error) {
     if (error instanceof CampaignHotspotError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     console.error('Campaign PUT error:', error);
@@ -108,8 +113,9 @@ async function handlePUT(
 
 async function handleDELETE(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params: routeParams }: { params: Promise<{ id: string }> }
 ) {
+  const params = await routeParams;
   const user = authenticateRequest(req);
   if (!user) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });

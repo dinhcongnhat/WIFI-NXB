@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { FolderOpen, Upload, Link2, Trash2 } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { MediaPreview } from './MediaPreview';
@@ -23,6 +23,7 @@ export function MediaUploadField({
   alwaysShowUrlInput = false,
 }: MediaUploadFieldProps) {
   const { token } = useAuth();
+  const customUrlId = useId();
   const [local, setLocal] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
@@ -114,7 +115,7 @@ export function MediaUploadField({
   }
 
   return (
-    <div className="cms-media-field space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+    <div className="cms-media-field min-w-0 max-w-full space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
       <p className="text-xs font-semibold text-slate-800">{label}</p>
       <MediaPreview src={local || value} type={local && file?.type.startsWith('video/') ? 'video' : undefined} />
       {local && (
@@ -182,11 +183,12 @@ export function MediaUploadField({
 
       {(showUrlInput || alwaysShowUrlInput) && (
         <div className="p-2.5 bg-blue-50/70 rounded-xl border border-blue-200 space-y-2">
-          <label className="text-[11px] font-semibold text-blue-900 block">
+          <label htmlFor={customUrlId} className="text-[11px] font-semibold text-blue-900 block">
             Đường dẫn ảnh hoặc video
           </label>
-          <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <input
+              id={customUrlId}
               type="text"
               placeholder="https://... hoặc /nxb-templates/... hoặc /api/media/..."
               value={customUrl}
@@ -199,7 +201,7 @@ export function MediaUploadField({
                   }
                 }
               }}
-              className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 font-mono text-slate-800"
+              className="min-w-0 flex-1 basis-32 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 font-mono text-slate-800"
             />
             <button
               type="button"

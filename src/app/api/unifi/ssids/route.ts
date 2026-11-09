@@ -1,3 +1,6 @@
+import { prisma } from '@/lib/prisma';
+import { resolveConnection } from '@/lib/network/connections';
+import { handlePortalSsidCreate } from '@/lib/network/ssid-portal-route';
 import { legacyMutation } from '@/lib/network/legacy-mutation';
 import { withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
@@ -36,7 +39,7 @@ async function handlePOST(req: NextRequest) {
     await client.login();
 
     const body = await req.json();
-    const { action, id, ...data } = body;
+    const { action, id, portal, ...data } = body;
 
     let result: boolean | UnifiWlanConf | null = null;
 
@@ -83,4 +86,29 @@ async function handlePOST(req: NextRequest) {
 }
 
 export const GET = withPermission('read', handleGET);
-export const POST = withPermission('operate', legacyMutation('UNIFI', handlePOST, handleGET));
+const legacyPOST = legacyMutation('UNIFI', handlePOST, handleGET);
+export const POST = withPermission('operate', async (req: NextRequest) => {
+  const body = await req.clone().json();
+  if (body.portal?.enabled === true) {
+    if (body.action !== 'create') return NextResponse.json({success:false,error:'Chỉ có thể gắn Portal website khi tạo SSID. Hãy sửa chiến dịch để thay đổi Portal hiện có.'},{status:400});
+    return handlePortalSsidCreate(req, body);
+  }
+  if (body.action === 'create' && (body.isGuest === true || body.is_guest === true)) return NextResponse.json({success:false,error:'Để tạo SSID khách, hãy bật Portal và chọn mẫu website đã xuất bản.'},{status:400});
+  if (body.id && (body.action === 'enable' || body.action === 'update')) {
+    const connection = await resolveConnection('UNIFI', req);
+    const client = await getUnifiClientFromRequest(req);
+    const operations = await prisma.systemSetting.findMany({where:{key:{startsWith:`ssidPortal:create:${connection.id}:${client.getSiteId()}:`}}});
+    const operation = operations.map(row => row.value as Record<string, any>).find(value => value.wlanConfId === body.id);
+    if (operation && operation.status !== 'ready' && (body.action === 'enable' || body.enabled === true)) return NextResponse.json({success:false,error:'Portal của SSID này chưa sẵn sàng. Hãy lưu lại yêu cầu tạo SSID với cùng cấu hình để hoàn tất trước khi phát sóng.',portal:{status:operation.status,campaignId:operation.campaignId,wlanConfId:operation.wlanConfId,requestId:operation.requestId}},{status:409});
+    if (operation && body.action === 'update') {
+      await client.login();
+      const current = await client.getSsidById(body.id);
+      const changesTarget = !current || (body.name !== undefined && body.name !== current.name)
+        || (body.security !== undefined && body.security !== current.security)
+        || (body.isGuest !== undefined && body.isGuest !== current.isGuest)
+        || body.wpa3Transition === true || ['passphrase','password','x_passphrase','wpaPsk','radius_secret'].some(key => !!body[key]);
+      if (changesTarget) return NextResponse.json({success:false,error:'SSID này đang được quản lý bởi Portal website. Hãy thay đổi Portal qua Chiến dịch; không thể đổi tên, bảo mật hoặc tắt mạng khách trực tiếp ở đây.'},{status:400});
+    }
+  }
+  return legacyPOST(req);
+});

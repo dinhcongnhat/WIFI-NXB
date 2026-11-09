@@ -4,7 +4,8 @@ import {getIdentity,withPermission} from '@/lib/api-access';
 import {resetCampaignWifi} from '@/lib/network/campaign-session-management';
 import {CampaignHotspotError} from '@/lib/network/campaign-hotspot-policy';
 export const dynamic='force-dynamic';
-export const POST=withPermission('admin',async(req:NextRequest,{params}:{params:{id:string}})=>{
+export const POST=withPermission('admin',async(req:NextRequest,{params: routeParams}:{params:Promise<{id:string}>})=>{
+  const params = await routeParams;
  let auditId:string|undefined;
  try{
   const actor=await getIdentity(req);const audit=await prisma.auditLog.create({data:{actorId:actor.id,actorName:actor.username,deviceId:params.id,action:'campaign.wifi.reset',status:'applying'}});auditId=audit.id;

@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 const m = vi.hoisted(()=>({
-  callbackSsid:vi.fn(), apRead:vi.fn(), resolve:vi.fn(), request:vi.fn(), authorize:vi.fn(), watched:vi.fn(), lockSet:vi.fn(), lockEval:vi.fn(),
+  hints:vi.fn(), callbackSsid:vi.fn(), apRead:vi.fn(), resolve:vi.fn(), request:vi.fn(), authorize:vi.fn(), watched:vi.fn(), lockSet:vi.fn(), lockEval:vi.fn(),
   db:{systemSetting:{findUnique:vi.fn(),upsert:vi.fn()},campaign:{findMany:vi.fn(),findFirst:vi.fn(),findUnique:vi.fn()},attendanceSession:{findMany:vi.fn()},attendanceRegistration:{findFirst:vi.fn()},template:{findFirst:vi.fn(),findUnique:vi.fn()},wifiUser:{upsert:vi.fn()},log:{create:vi.fn()}}
 }));
 vi.mock('@/lib/network/unifi-callback-context',()=>({resolveCallbackSsid:m.callbackSsid}));
+vi.mock('@/lib/network/unifi-association-hints',()=>({readAssociationHints:m.hints}));
 vi.mock('@/lib/network/ap-ssh',()=>({readManagedApSnapshot:m.apRead}));
 vi.mock('@/lib/prisma',()=>({prisma:m.db}));
 vi.mock('@/lib/redis',()=>({isVideoWatched:m.watched,redis:{set:m.lockSet,eval:m.lockEval}}));
 vi.mock('@/lib/network/connections',()=>({resolveConnection:m.resolve}));
-vi.mock('@/lib/unifi',()=>({UnifiClient:class {siteRequest=m.request;authorizeGuest=m.authorize;}}));
+vi.mock('@/lib/unifi',()=>({UnifiClient:class {login=async()=>({});siteRequest=m.request;authorizeGuest=m.authorize;}}));
 import { GET as callback } from '@/app/guest/s/[site]/route';
 import { GET as portal } from '@/app/api/portal/route';
 import { GET as connect } from '@/app/api/connect/route';
@@ -18,38 +19,40 @@ const mac='aa:bb:cc:dd:ee:ff', ap='11:22:33:44:55:66';
 const template={id:'t1',publishedRevisionId:'r1',publishedRevision:{id:'r1',layoutJson:{elements:[{type:'video_gate',enabled:true}]}}};
 const campaign={id:'c1',ssid:'Open',unifiSite:'s1',wlanConfId:'w1',active:true,startTime:new Date(Date.now()-3600000),endTime:new Date(Date.now()+3600000),template,redirectUrl:'https://example.org/thanks'};
 const ownedRecord=()=>({key:'campaignHotspot:owned:conn:s1',value:{version:1,connectionId:'conn',site:'s1',wlans:[{wlanId:'w1',originalGuest:false}]}});
-let authorized=false;
+let authorized=false;let nativeEnd=0;
+const nativeGuest=()=>({mac,expired:false,end:(nativeEnd||Date.now()+(m.authorize.mock.calls.at(-1)?.[1]??1)*60000)/1000});
 let wlan:any;
 let client:any;
 const request=(path:string,body?:any)=>new NextRequest('https://portal.example'+path,body?{method:'POST',body:JSON.stringify(body),headers:{'content-type':'application/json'}}:undefined);
 async function session(){const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));expect(response.status).toBe(200);return (await response.json()).data.portalSessionId;}
 beforeEach(()=>{
   vi.resetAllMocks();process.env.CAMPAIGN_HOTSPOT_ENABLED='true';process.env.UNIFI_PORTAL_SERVER='192.168.1.253';process.env.NEXT_PUBLIC_APP_URL='https://portal.example';
-  authorized=false;wlan={_id:'w1',name:'Open',enabled:true,security:'open',is_guest:true};client={mac,essid:'Open',ap_mac:ap,is_wired:false};
+  m.hints.mockResolvedValue([]);authorized=false;nativeEnd=0;wlan={_id:'w1',name:'Open',enabled:true,security:'open',is_guest:true};client={mac,essid:'Open',ap_mac:ap,is_wired:false};
   m.resolve.mockResolvedValue({id:'conn',baseUrl:'https://controller',username:'u',credentials:{password:'p'},config:{site:'s1'},isDefault:true});
   m.db.campaign.findMany.mockResolvedValue([campaign]);m.db.campaign.findFirst.mockResolvedValue(campaign);m.db.attendanceSession.findMany.mockResolvedValue([]);m.db.template.findUnique.mockResolvedValue(template);
   m.watched.mockResolvedValue(true);
   m.db.systemSetting.findUnique.mockImplementation(async({where}:any)=>where.key==='campaignHotspot:owned:conn:s1'?ownedRecord():null);m.lockSet.mockResolvedValue('OK');m.lockEval.mockResolvedValue(1);
-  m.request.mockImplementation(async(path:string)=>({data:path==='stat/sta'?[{...client,authorized}]:path==='rest/wlanconf'?[wlan]:path==='get/setting'?[{key:'guest_access',portal_enabled:true,auth:'custom',custom_ip:'192.168.1.253'}]:[]}));
-  m.authorize.mockImplementation(async()=>{authorized=true;return true;});
+  m.request.mockImplementation(async(path:string)=>({data:path==='stat/guest'?[nativeGuest()]:path==='stat/sta'?[{...client,authorized}]:path==='rest/wlanconf'?[wlan]:path==='stat/device'?[{type:'uap',state:1,mac:ap,ip:'192.168.0.80'}]:path==='get/setting'?[{key:'guest_access',portal_enabled:true,auth:'custom',custom_ip:'192.168.1.253'},{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]:[]}));
+  m.apRead.mockImplementation(async()=>({mac:ap,guestAuthorizedMacs:authorized?[mac]:[],vap_table:[{id:'w1',essid:'Open',up:true,state:'RUN',sta_table:(await m.request('stat/sta')).data.filter((s:any)=>s.ap_mac===ap&&s.essid==='Open').map((s:any)=>({mac:s.mac,authorized:s.authorized}))}]}));
+  m.authorize.mockImplementation(async(_mac:string,minutes:number)=>{nativeEnd=Date.now()+minutes*60000;authorized=true;return true;});
 });
 afterEach(()=>vi.useRealTimers());
 describe('UniFi external portal and signed authorization',()=>{
   it('normalizes legacy id into MAC and redirects only to configured HTTPS origin',async()=>{
-    const response=await callback(request(`/guest/s/s1/?id=${mac}&ap=${ap}&ssid=Open&url=https://evil.example&idTemplate=evil`),{params:{site:'s1'}});
+    const response=await callback(request(`/guest/s/s1/?id=${mac}&ap=${ap}&ssid=Open&url=https://evil.example&idTemplate=evil`),{params:Promise.resolve({site:'s1'})});
     const target=new URL(response.headers.get('location')!);expect(target.origin).toBe('https://portal.example');expect(target.pathname).toBe('/portal');expect(target.searchParams.get('mac')).toBe(mac);expect(target.searchParams.get('unifiSite')).toBe('s1');expect(target.searchParams.has('id')).toBe(false);expect(target.searchParams.has('templateId')).toBe(false);
-    expect((await callback(request('/guest/s/bad/?id=bad'),{params:{site:'../bad'}})).status).toBe(400);
+    expect((await callback(request('/guest/s/bad/?id=bad'),{params:Promise.resolve({site:'../bad'})})).status).toBe(400);
   });
   it('accepts legacy AP callbacks without ssid only after live identity resolution',async()=>{
     m.callbackSsid.mockResolvedValue('Open');
-    const response=await callback(request(`/guest/s/s1/?id=${mac}&ap=${ap}`),{params:{site:'s1'}});
+    const response=await callback(request(`/guest/s/s1/?id=${mac}&ap=${ap}`),{params:Promise.resolve({site:'s1'})});
     expect(response.status).toBe(302);expect(new URL(response.headers.get('location')!).searchParams.get('ssid')).toBe('Open');expect(m.callbackSsid).toHaveBeenCalledWith('s1',mac,ap);
   });
   it('bounds missing-SSID recovery and never authorizes while waiting for AP association',async()=>{
     const {GuestClientPendingError}=await import('@/lib/network/campaign-hotspot-policy');m.callbackSsid.mockRejectedValue(new GuestClientPendingError());
     const path=`/guest/s/s1/?id=${mac}&ap=${ap}`;
-    const pending=await callback(request(path),{params:{site:'s1'}});expect(pending.status).toBe(202);expect(await pending.text()).toContain('http-equiv="refresh"');expect(m.authorize).not.toHaveBeenCalled();
-    const stopped=await callback(request(path+'&_portalRetry=10'),{params:{site:'s1'}});expect(stopped.status).toBe(408);expect(await stopped.text()).not.toContain('http-equiv="refresh"');
+    const pending=await callback(request(path),{params:Promise.resolve({site:'s1'})});expect(pending.status).toBe(202);expect(await pending.text()).toContain('http-equiv="refresh"');expect(m.authorize).not.toHaveBeenCalled();
+    const stopped=await callback(request(path+'&_portalRetry=10'),{params:Promise.resolve({site:'s1'})});expect(stopped.status).toBe(408);expect(await stopped.text()).not.toContain('http-equiv="refresh"');
   });
   it('rejects unknown site and live client mismatch before issuing a signed portal session',async()=>{
     expect((await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=other`))).status).toBe(403);
@@ -71,9 +74,9 @@ describe('UniFi external portal and signed authorization',()=>{
       const params=new URLSearchParams(Object.entries({...body,trial:'http://192.168.0.1/login'}).filter((entry):entry is [string,string]=>typeof entry[1]==='string'));const get=await connect(request(`/api/connect?${params}`));expect(get.status).toBeGreaterThanOrEqual(400);
     }expect(m.authorize).not.toHaveBeenCalled();
   });
-  it('rejects changed AP, secured WLAN, expired/deleted campaign and failed controller readback',async()=>{
+  it('waits for roaming AP evidence, rejects secured/expired campaigns and failed controller readback',async()=>{
     const token=await session();
-    client.ap_mac='22:22:33:44:55:66';expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(403);
+    client.ap_mac='22:22:33:44:55:66';expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(202);expect(m.authorize).not.toHaveBeenCalled();
     client.ap_mac=ap;wlan.security='wpapsk';expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(403);
     wlan.security='open';m.db.campaign.findMany.mockResolvedValue([]);expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(403);
     m.db.campaign.findMany.mockResolvedValue([{...campaign,endTime:new Date(Date.now()-1)}]);expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(403);
@@ -93,18 +96,19 @@ it('requires a completed attendance registration before authorizing either endpo
  template.publishedRevision.layoutJson.elements=[{type:'video_gate',enabled:true}];
 });
 it('keeps accepted authorization pending without showing a server error or redirecting early',async()=>{
- const token=await session();m.authorize.mockImplementation(async()=>true);
+ const token=await session();m.authorize.mockImplementation(async(_mac:string,minutes:number)=>{nativeEnd=Date.now()+minutes*60000;return true;});
  expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(202);
  const pending=await connect(request(`/api/connect?mac=${mac}&portalSessionId=${token}`));expect(pending.status).toBe(202);expect(pending.headers.get('location')).toBeNull();expect(await pending.text()).toContain('Đang mở quyền truy cập Internet');
- let reads=0;m.request.mockImplementation(async(path:string)=>({data:path==='stat/sta'?[{...client,authorized:++reads>=3}]:path==='rest/wlanconf'?[wlan]:[{key:'guest_access',portal_enabled:true,auth:'custom',custom_ip:'192.168.1.253'}]}));
+ authorized=true;let reads=0;const initial=m.request.getMockImplementation()!;m.request.mockImplementation(async(path:string)=>path==='stat/sta'?{data:[{...client,authorized:++reads>=3}]}:initial(path));
  await login(request('/api/login',{mac,portalSessionId:token}));
  expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(200);
 });
-it('fails closed if an attendance gate has no effective session or a signed UniFi request loses its client MAC',async()=>{
+it('allows daily portal use without an effective meeting and rejects a missing signed client MAC',async()=>{
  template.publishedRevision.layoutJson.elements=[{type:'attendance_gate',enabled:true}];
  const token=await session();
- expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(403);
- expect((await connect(request(`/api/connect?mac=${mac}&portalSessionId=${token}`))).status).toBe(403);
+ expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(200);
+ expect((await connect(request(`/api/connect?mac=${mac}&portalSessionId=${token}`))).status).toBe(302);
+ m.authorize.mockClear();
  expect((await connect(request(`/api/connect?portalSessionId=${token}`))).status).toBeGreaterThanOrEqual(400);
  expect(m.authorize).not.toHaveBeenCalled();
  template.publishedRevision.layoutJson.elements=[{type:'video_gate',enabled:true}];
@@ -132,7 +136,7 @@ describe('durable WLAN ownership boundary',()=>{
   const token=await session();m.db.systemSetting.findUnique.mockImplementation(async({where}:any)=>where.key.startsWith('campaignHotspot:owned:')?record:null);
   const get=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`));
   const post=await login(request('/api/login',{mac,ssid:'Open',portalSessionId:token}));
-  expect(get.status).toBe(403);expect(post.status).toBe(403);expect((await get.json()).success).toBe(false);expect((await post.json()).success).toBe(false);expect(m.authorize).not.toHaveBeenCalled();
+  expect(get.status).toBe(403);expect(post.status).toBe(403);expect(get.headers.get('content-type')).toContain('text/html');expect(await get.text()).toContain('Mở lại trang WiFi');expect((await post.json()).success).toBe(false);expect(m.authorize).not.toHaveBeenCalled();
  });
  it('reads ownership by the exact default connection/site key',async()=>{
   await session();expect(m.db.systemSetting.findUnique).toHaveBeenCalledWith({where:{key:'campaignHotspot:owned:conn:s1'}});
@@ -153,10 +157,10 @@ describe('newly associated clients awaiting controller visibility',()=>{
   const ready=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));
   expect(ready.status).toBe(200);expect((await ready.json()).data.portalSessionId).toEqual(expect.any(String));expect(m.authorize).not.toHaveBeenCalled();
  });
- it('keeps definitive identity mismatches forbidden rather than retrying or authorizing them',async()=>{
+ it('does not authorize an AP mismatch while independent roaming evidence is unavailable',async()=>{
   client.ap_mac='22:22:33:44:55:66';
   const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));
-  expect(response.status).toBe(403);expect((await response.json()).code).not.toBe('UNIFI_CLIENT_PENDING');expect(m.authorize).not.toHaveBeenCalled();
+  expect(response.status).toBe(200);expect((await response.json()).data.connectionPending).toBe(true);expect(m.authorize).not.toHaveBeenCalled();
  });
  it('does not wait for an unknown client on a WLAN without durable campaign ownership',async()=>{
   const initial=m.request.getMockImplementation()!;
@@ -178,7 +182,7 @@ it('cannot request exemption through query parameters or without live network id
  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1&bypass=true`));expect((await response.json()).data.bypass).toBeUndefined();expect(m.authorize).not.toHaveBeenCalled();
 });
 it('renders the published portal immediately while the station is pending, without authorizing it',async()=>{
- m.request.mockImplementation(async(path:string)=>({data:path==='stat/sta'?[]:path==='rest/wlanconf'?[wlan]:[{key:'guest_access',portal_enabled:true,auth:'custom',custom_ip:'192.168.1.253'}]}));
+ m.request.mockImplementation(async(path:string)=>({data:path==='stat/guest'?[nativeGuest()]:path==='stat/sta'?[]:path==='rest/wlanconf'?[wlan]:[{key:'guest_access',portal_enabled:true,auth:'custom',custom_ip:'192.168.1.253'}]}));
  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));expect(response.status).toBe(200);const data=(await response.json()).data;expect(data.layout).toBeTruthy();expect(data.connectionPending).toBe(true);expect(m.authorize).not.toHaveBeenCalled();
 });
 it('invalidates a portal token after Reset WiFi and requires a fresh explicit connect',async()=>{
@@ -191,8 +195,8 @@ it('invalidates a portal token after Reset WiFi and requires a fresh explicit co
 
 it('connects and redirects in one click when the AP sees the client before stat/sta does',async()=>{
  const initial=m.request.getMockImplementation()!;
- m.request.mockImplementation(async(path:string)=>path==='stat/sta'?{data:[]}:path==='stat/device'?{data:[{type:'uap',state:1,mac:ap,ip:'192.168.0.80'}]}:path==='get/setting'?{data:[...(await initial(path)).data,{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]}:initial(path));
- m.apRead.mockImplementation(async()=>({mac:ap,vap_table:[{id:'w1',essid:'Open',up:true,state:'RUN',sta_table:[{mac,authorized}]}]}));
+ m.request.mockImplementation(async(path:string)=>path==='stat/sta'?{data:[]}:path==='stat/device'?{data:[{type:'uap',state:1,mac:ap,ip:'192.168.0.80'}]}:initial(path));
+ m.apRead.mockImplementation(async()=>({mac:ap,guestAuthorizedMacs:authorized?[mac]:[],vap_table:[{id:'w1',essid:'Open',up:true,state:'RUN',sta_table:[{mac,authorized}]}]}));
  const token=await session();
  const response=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`));
  expect(response.status).toBe(302);expect(response.headers.get('location')).toBe('https://example.org/thanks');
@@ -203,7 +207,7 @@ it('resumes the same accepted grant across pending HTTP pages and redirects only
  const store=new Map<string,any>();const original=m.db.systemSetting.findUnique.getMockImplementation()!;
  m.db.systemSetting.findUnique.mockImplementation(async(args:any)=>store.get(args.where.key)||original(args));
  m.db.systemSetting.upsert.mockImplementation(async({where,create,update}:any)=>{store.set(where.key,{key:where.key,value:structuredClone(store.has(where.key)?update.value:create.value)});});
- m.authorize.mockImplementation(async()=>true);
+ m.authorize.mockImplementation(async(_mac:string,minutes:number)=>{nativeEnd=Date.now()+minutes*60000;return true;});
  const token=await session(),url=`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`;
  expect((await connect(request(url))).status).toBe(202);const first=store.get(`campaignHotspot:session:conn:s1:${mac}`).value;
  expect((await connect(request(url+'&_wifiRetry=1'))).status).toBe(202);expect(m.authorize).toHaveBeenCalledTimes(1);
@@ -215,4 +219,110 @@ it('bounds the total pending time and gives a readable recovery screen on a cont
  const timed=await connect(request(`/api/connect?mac=${mac}&portalSessionId=${token}&_wifiStarted=${Date.now()-46000}`));expect(timed.status).toBe(408);expect(await timed.text()).not.toContain('http-equiv="refresh"');
  m.request.mockImplementation(original);m.authorize.mockResolvedValue(false);
  const refused=await connect(request(`/api/connect?mac=${mac}&portalSessionId=${token}`));expect(refused.status).toBe(502);expect(refused.headers.get('content-type')).toContain('text/html');expect(await refused.text()).toContain('Thử lại kết nối');
+});
+
+describe('ordinary active session roaming',()=>{
+ function tracked(patch:Record<string,unknown>={}){
+  client.wlanconf_id='w1';
+  const value={version:1,state:'active',campaignId:'c1',connectionId:'conn',site:'s1',wlanId:'w1',ssid:'Open',mac,apMac:'22:33:44:55:66:77',authorizedAt:Date.now()-60000,expiresAt:Date.now()+25*60000,...patch};
+  m.db.systemSetting.findUnique.mockImplementation(async({where}:any)=>where.key===ownedRecord().key?ownedRecord():where.key===`campaignHotspot:session:conn:s1:${mac}`?{key:where.key,value}:null);
+  return value;
+ }
+ it('restores a valid ordinary MAC session before presenting portal/video/attendance gates',async()=>{
+  const old=tracked();m.watched.mockResolvedValue(false);
+  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));
+  expect(response.status).toBe(200);expect((await response.json()).data).toEqual({bypass:true,redirectUrl:campaign.redirectUrl});
+  expect(m.authorize).toHaveBeenCalledWith(mac,24,ap);expect(m.db.systemSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({update:{value:expect.objectContaining({authorizedAt:old.authorizedAt,expiresAt:old.expiresAt,apMac:ap})}}));
+ });
+ it('resumes a stale controller AP only after the new AP independently confirms the same WLAN',async()=>{
+  tracked();client.ap_mac='22:33:44:55:66:77';m.watched.mockResolvedValue(false);
+  const original=m.request.getMockImplementation()!;
+  m.request.mockImplementation(async(path:string)=>path==='stat/device'?{data:[{mac:ap,type:'uap',state:1,ip:'192.168.0.10',vap_table:[{bssid:'12:22:33:44:55:66',wlanconf_id:'w1',essid:'Open',is_guest:true}]}]}:path==='get/setting'?{data:[{key:'guest_access',portal_enabled:true,auth:'custom',custom_ip:'192.168.1.253'},{key:'mgmt',x_ssh_username:'u',x_ssh_password:'p'}]}:original(path));
+  m.apRead.mockImplementation(async()=>({mac:ap,guestAuthorizedMacs:authorized?[mac]:[],vap_table:[{bssid:'12:22:33:44:55:66',wlanconf_id:'w1',essid:'Open',is_guest:true,up:true,state:'RUN',sta_table:[{mac,authorized}]}]}));
+  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));
+  expect(response.status).toBe(200);expect((await response.json()).data.bypass).toBe(true);expect(m.authorize).toHaveBeenCalledWith(mac,24,ap);
+ });
+ it('terminates native callback redirects at the portal document before resuming an existing session',async()=>{
+  tracked();const response=await callback(request(`/guest/s/s1/?id=${mac}&ap=${ap}&ssid=Open`),{params:Promise.resolve({site:'s1'})});
+  expect(response.status).toBe(302);expect(new URL(response.headers.get('location')!).pathname).toBe('/portal');expect(m.authorize).not.toHaveBeenCalled();
+  const resume=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));expect((await resume.json()).data).toEqual({bypass:true,redirectUrl:campaign.redirectUrl});
+ });
+ it('continues rendering the portal after an expired session, reset or a different WLAN',async()=>{
+  for(const patch of [{expiresAt:Date.now()-1},{resetRequired:true},{wlanId:'other'},{campaignId:'other'}]){
+   tracked(patch);m.authorize.mockClear();const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));
+   expect((await response.json()).data.bypass).toBeUndefined();expect(m.authorize).not.toHaveBeenCalled();
+  }
+ });
+ it('waits for a resumed grant to propagate without asking the user to complete gates again',async()=>{
+  tracked();m.authorize.mockResolvedValue(true);
+  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));
+  expect(response.status).toBe(409);expect((await response.json()).code).toBe('UNIFI_CLIENT_PENDING');
+ });
+});
+
+describe('a popup kept open during a same-WLAN roam',()=>{
+ function roam(next:string){
+  client.ap_mac=next;client.wlanconf_id='w1';const prior=m.request.getMockImplementation()!;
+  m.request.mockImplementation(async(path:string)=>path==='stat/device'?{data:[{type:'uap',state:1,mac:ap,ip:'192.168.0.80'},{type:'uap',state:1,mac:next,ip:'192.168.0.81'}]}:prior(path));
+  m.apRead.mockImplementation(async(input:any)=>({mac:input.apMac,guestAuthorizedMacs:authorized?[mac]:[],vap_table:[{id:'w1',essid:'Open',up:true,state:'RUN',sta_table:input.apMac===next?[{mac,authorized}]:[]}]}));
+ }
+ it('renders the destination AP policy before consent when a T1 popup is opened after moving floors',async()=>{
+  const next='22:33:44:55:66:77';roam(next);
+  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));
+  expect(response.status).toBe(200);const data=(await response.json()).data;
+  expect(data.params.apMac).toBe(next);expect(data.connectionPending).toBe(false);expect(m.authorize).not.toHaveBeenCalled();
+  const result=await connect(request(`/api/connect?mac=${mac}&portalSessionId=${data.portalSessionId}`));expect(result.status).toBe(302);expect(m.authorize).toHaveBeenCalledWith(mac,expect.any(Number),next);
+ });
+ it('resolves a delayed popup at its actual AP even while the Controller omits the unauthenticated arrival',async()=>{
+  const next='22:33:44:55:66:77';roam(next);const prior=m.request.getMockImplementation()!;
+  m.request.mockImplementation(async path=>path==='stat/sta'?{data:[]}:prior(path));m.hints.mockResolvedValue([{mac,apMac:next,ssid:'Open',wlanId:'w1',observedAt:Date.now()}]);
+  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));expect(response.status).toBe(200);const data=(await response.json()).data;
+  expect(data.params.apMac).toBe(next);expect(data.connectionPending).toBe(false);expect(m.authorize).not.toHaveBeenCalled();
+ });
+ it('selects destination attendance requirements when the old floor never received consent',async()=>{
+  const next='22:33:44:55:66:77';roam(next);const time=new Date();
+  m.db.attendanceSession.findMany.mockResolvedValue([{id:'destination-room',ssid:'Open',unifiSite:'s1',status:'ACTIVE',startTime:campaign.startTime,endTime:campaign.endTime,targetApMacs:[next],campaignId:'c1',templateId:'t1',createdAt:time,updatedAt:time}]);m.db.campaign.findUnique.mockResolvedValue(campaign);
+  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));expect(response.status).toBe(200);const data=(await response.json()).data;
+  expect(data.params.apMac).toBe(next);expect(data.attendanceSession.id).toBe('destination-room');expect(m.authorize).not.toHaveBeenCalled();
+ });
+ it('refreshes a sleeping pre-13:00 page at the new AP with the post-reset epoch before explicit consent',async()=>{
+  vi.useFakeTimers({toFake:['Date']});vi.setSystemTime('2026-11-09T05:55:00Z');
+  const daily={...campaign,startTime:new Date('2026-11-09T00:00:00Z'),endTime:new Date('2026-11-09T23:00:00Z')};
+  m.db.campaign.findMany.mockResolvedValue([daily]);m.db.campaign.findFirst.mockResolvedValue(daily);
+  const initial=m.db.systemSetting.findUnique.getMockImplementation()!;
+  m.db.systemSetting.findUnique.mockImplementation(async(args:any)=>args.where.key==='campaignHotspot:sessionPolicy:c1'?{value:{version:1,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:Date.parse('2026-11-08T00:00:00Z')}}:initial(args));
+  const old=await session(),next='22:33:44:55:66:77';vi.setSystemTime('2026-11-09T06:02:00Z');roam(next);
+  const stale=await connect(request(`/api/connect?mac=${mac}&portalSessionId=${old}`));expect(stale.status).toBe(303);expect(new URL(stale.headers.get('location')!,'https://portal.example').pathname).toBe('/portal');expect(m.authorize).not.toHaveBeenCalled();
+  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));expect(response.status).toBe(200);const data=(await response.json()).data;
+  expect(data.portalSessionId).not.toBe(old);expect(data.params.apMac).toBe(next);expect(data.bypass).not.toBe(true);expect(m.authorize).not.toHaveBeenCalled();
+  expect((await connect(request(`/api/connect?mac=${mac}&portalSessionId=${data.portalSessionId}`))).status).toBe(302);expect(m.authorize).toHaveBeenCalledWith(mac,expect.any(Number),next);
+ });
+ it('grants on the freshly proven destination AP without needing Forget Network or a new click',async()=>{
+  const token=await session(),next='22:33:44:55:66:77';roam(next);
+  const response=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`));
+  expect(response.status).toBe(302);expect(m.authorize).toHaveBeenCalledWith(mac,expect.any(Number),next);
+  const writes=m.db.systemSetting.upsert.mock.calls.map(([v])=>v.update.value);expect(writes.at(-1)).toMatchObject({state:'active',apMac:next});
+ });
+ it('finishes explicit consent when Controller omits a reset arrival and only fleet hints locate its actual AP',async()=>{
+  const token=await session(),next='22:33:44:55:66:77';roam(next);
+  const prior=m.request.getMockImplementation()!;m.request.mockImplementation(async path=>path==='stat/sta'?{data:[]}:prior(path));
+  m.hints.mockResolvedValue([{mac,apMac:next,ssid:'Open',wlanId:'w1',observedAt:Date.now()}]);
+  expect(m.authorize).not.toHaveBeenCalled();
+  const response=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`));
+  expect(response.status).toBe(302);expect(m.authorize).toHaveBeenCalledWith(mac,expect.any(Number),next);
+  expect(m.db.systemSetting.upsert.mock.calls.at(-1)?.[0].update.value).toMatchObject({state:'active',apMac:next});
+ });
+ it('persists the actual AP when roaming occurs between dispatch and confirmation',async()=>{
+  const token=await session(),next='22:33:44:55:66:77';
+  m.authorize.mockImplementation(async(_mac:string,minutes:number)=>{nativeEnd=Date.now()+minutes*60000;authorized=true;roam(next);return true;});
+  const response=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`));expect(response.status).toBe(302);
+  const writes=m.db.systemSetting.upsert.mock.calls.map(([v])=>v.update.value);expect(writes.at(-1)).toMatchObject({state:'active',apMac:next});
+ });
+ it('never transfers old consent across different AP-scoped attendance rules',async()=>{
+  const token=await session(),next='22:33:44:55:66:77';roam(next);
+  const time=new Date();m.db.attendanceSession.findMany.mockResolvedValue([{id:'new-room',ssid:'Open',unifiSite:'s1',status:'ACTIVE',startTime:campaign.startTime,endTime:campaign.endTime,targetApMacs:[next],campaignId:'c1',templateId:'t1',createdAt:time,updatedAt:time}]);m.db.campaign.findUnique.mockResolvedValue(campaign);
+  const req=request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`);req.headers.set('accept','application/json');
+  const response=await connect(req);expect(response.status).toBe(409);const body=await response.json();expect(body.code).toBe('PORTAL_SESSION_REFRESH');expect(new URL(body.portalUrl,'https://portal.example').searchParams.get('apMac')).toBe(next);
+  expect(m.authorize).not.toHaveBeenCalled();
+ });
 });

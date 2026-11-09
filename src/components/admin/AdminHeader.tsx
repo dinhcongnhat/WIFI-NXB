@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { LogOut, Menu, Settings, Sun, Moon } from 'lucide-react';
+import { usePwa } from '@/components/providers/PwaProvider';
+import { Download, LogOut, Menu, Settings, Sun, Moon } from 'lucide-react';
 import { currentAdminPage, roleLabels } from './navigation';
 import { useEffect, useState } from 'react';
 
@@ -11,6 +12,7 @@ interface Props { onMenuClick: () => void; sidebarOpen: boolean }
 
 export default function AdminHeader({ onMenuClick, sidebarOpen }: Props) {
   const { username, role, canAdmin, logout } = useAuth();
+  const { isStandalone, installApp } = usePwa();
   const pathname = usePathname();
   const [isDark, setIsDark] = useState(false);
 
@@ -59,6 +61,16 @@ export default function AdminHeader({ onMenuClick, sidebarOpen }: Props) {
         <strong>{currentAdminPage(pathname)}</strong>
       </div>
       <div className="admin-header-actions">
+        {!isStandalone && (
+          <button
+            onClick={() => void installApp()}
+            className="admin-icon-button"
+            aria-label="Cài đặt ứng dụng PWA"
+            title="Tải về / Cài đặt ứng dụng WiFi Marketing"
+          >
+            <Download />
+          </button>
+        )}
         <button
           onClick={toggleTheme}
           className="admin-icon-button"

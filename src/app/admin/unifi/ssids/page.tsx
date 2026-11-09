@@ -1,7 +1,7 @@
 "use client";
 import { networkFetch } from "@/components/network/client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Wifi,
@@ -101,6 +101,7 @@ function SsidModal({
       className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
     >
       <motion.div
+        role="dialog" aria-modal="true" aria-label={title}
         initial={{ scale: 0.95 }}
         animate={{ scale: 1 }}
         exit={{ scale: 0.95 }}
@@ -111,6 +112,7 @@ function SsidModal({
           <button
             type="button"
             onClick={onClose}
+            disabled={loading}
             className="p-2 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-600 transition-colors"
           >
             <X className="w-5 h-5" />
@@ -121,6 +123,7 @@ function SsidModal({
           <button
             type="button"
             onClick={onClose}
+            disabled={loading}
             className="px-4 py-2 text-slate-700 hover:bg-slate-100 rounded-lg transition-colors font-medium text-sm"
           >
             Hủy
@@ -155,7 +158,13 @@ export default function UnifiSsidsPage() {
   }>({ open: false, ssid: null });
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState<string | null>(null);
-
+  const [portalEnabled, setPortalEnabled] = useState(false);
+  const [portalError, setPortalError] = useState('');
+  const [portalNotice, setPortalNotice] = useState('');
+  const [createdPortalCampaignId, setCreatedPortalCampaignId] = useState('');
+  const [portalOperation, setPortalOperation] = useState<{campaignId?:string;wlanConfId?:string;message?:string}|null>(null);
+  const portalSubmission = useRef<Record<string,unknown>|null>(null);
+  const portalRequestId = useRef('');
   const [formData, setFormData] = useState({
     name: "",
     security: "open",
@@ -239,6 +248,7 @@ export default function UnifiSsidsPage() {
     }
 
     try {
+      setPortalError('');setPortalNotice('');setCreatedPortalCampaignId('');
       setActionLoading("creating");
       const payload = {
         name: formData.name.trim(),
@@ -246,7 +256,7 @@ export default function UnifiSsidsPage() {
         passphrase:
           formData.security === "open" ? undefined : formData.passphrase,
         hideSsid: formData.hiddenSSID,
-        isGuest: formData.isGuest,
+        isGuest: false,
         enabled: formData.enabled,
         vlanId:
           formData.vlanEnabled && formData.vlanId
@@ -269,22 +279,27 @@ export default function UnifiSsidsPage() {
         wpa3Transition: formData.wpa3Transition,
       };
 
+      if(portalEnabled&&!portalRequestId.current)portalRequestId.current=crypto.randomUUID();
+      const submission=portalSubmission.current||{action:'create',...payload,...(portalEnabled?{portal:{enabled:true,requestId:portalRequestId.current}}:{})};
       const res = await networkFetch("/api/unifi/ssids", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "create", ...payload }),
+        body: JSON.stringify(submission),
       });
       const json = await res.json();
 
       if (json.success) {
+        if(portalEnabled&&json.portal?.status!=='ready'){setPortalError('Controller chưa xác nhận Portal sẵn sàng.');return;}
         await fetchSsids();
+        if(portalEnabled){setPortalNotice('Đã tạo SSID và chiến dịch Portal bằng mẫu của web.');setCreatedPortalCampaignId(json.portal?.campaignId||'');}
         setCreateModal(false);
         resetForm();
       } else {
-        alert(json.error || "Không thể tạo SSID");
+        if(json.portal?.wlanConfId||json.portal?.campaignId){portalSubmission.current=submission;setPortalOperation(json.portal);}
+        setPortalError(json.portal?.message||json.error||'Không thể tạo SSID.');
       }
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Không thể tạo SSID");
+      setPortalError(err instanceof Error?err.message:'Không thể tạo SSID. Hãy thử lại với cùng thông tin.');
     } finally {
       setActionLoading(null);
     }
@@ -359,6 +374,7 @@ export default function UnifiSsidsPage() {
   };
 
   const resetForm = () => {
+    setPortalEnabled(false);setPortalError('');setPortalOperation(null);portalSubmission.current=null;portalRequestId.current='';
     setFormData({
       name: "",
       security: "open",
@@ -488,6 +504,7 @@ export default function UnifiSsidsPage() {
         </div>
       </div>
 
+      {portalNotice&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">{portalNotice}{createdPortalCampaignId&&<> <a href={`/admin/campaigns/${createdPortalCampaignId}`} className="font-medium underline">Mở chiến dịch</a></>}</p>}
       {/* SSID List */}
       <div className="space-y-4">
         {filteredSsids.map((ssid) => (
@@ -746,7 +763,7 @@ export default function UnifiSsidsPage() {
             }}
             onSubmit={handleCreateSsid}
             submitLabel={
-              actionLoading === "creating" ? "Đang tạo..." : "Tạo SSID"
+              actionLoading === "creating" ? "Đang cấu hình..." : portalOperation ? "Thử hoàn tất cấu hình" : "Tạo SSID"
             }
             submitDisabled={
               !formData.name.trim() ||
@@ -756,7 +773,9 @@ export default function UnifiSsidsPage() {
             }
             loading={actionLoading === "creating"}
           >
-            <div className="space-y-6">
+            {portalError&&<p role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{portalError}{portalOperation&&<span className="mt-2 block">Cấu hình đã được lưu để tiếp tục. Bấm “Thử hoàn tất cấu hình” để kiểm tra lại cùng SSID.</span>}</p>}
+            {portalOperation?.campaignId&&<a className="mb-4 block text-sm text-blue-600 underline" href={`/admin/campaigns/${portalOperation.campaignId}`}>Xem chiến dịch Portal</a>}
+            <fieldset disabled={!!portalOperation||actionLoading==='creating'} className="space-y-6 min-w-0">
               {/* Basic Info */}
               <div className="space-y-4">
                 <h4 className="text-sm font-semibold text-slate-700 uppercase tracking-wide">
@@ -769,6 +788,7 @@ export default function UnifiSsidsPage() {
                   </label>
                   <input
                     type="text"
+                    aria-label="Tên SSID"
                     value={formData.name}
                     onChange={(e) =>
                       setFormData({ ...formData, name: e.target.value })
@@ -784,6 +804,8 @@ export default function UnifiSsidsPage() {
                       Bảo mật
                     </label>
                     <select
+                      aria-label="Bảo mật"
+                      disabled={portalEnabled}
                       value={formData.security}
                       onChange={(e) =>
                         setFormData({ ...formData, security: e.target.value })
@@ -854,17 +876,11 @@ export default function UnifiSsidsPage() {
 
                 <div className="grid grid-cols-2 gap-4">
                   <label className="flex items-center gap-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.isGuest}
-                      onChange={(e) =>
-                        setFormData({ ...formData, isGuest: e.target.checked })
-                      }
-                      className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500"
-                    />
-                    <span className="text-sm text-slate-700">
-                      Guest Network
-                    </span>
+                    <input type="checkbox" checked={portalEnabled} onChange={event=>{
+                      setPortalEnabled(event.target.checked);setPortalError('');
+                      if(event.target.checked)setFormData({...formData,security:'open',passphrase:'',isGuest:false,wpa3Transition:false});
+                    }} className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500"/>
+                    <span className="text-sm text-slate-700">Sử dụng Portal của web</span>
                   </label>
                   <label className="flex items-center gap-3 cursor-pointer">
                     <input
@@ -883,6 +899,11 @@ export default function UnifiSsidsPage() {
                 </div>
               </div>
 
+              {portalEnabled&&<p className="text-sm leading-6 text-slate-600">Mẫu và trang đích được tự động áp dụng theo cấu hình Portal hiện tại. Bạn có thể đổi sau trong Chiến dịch.</p>}
+
+              <details className="rounded-lg border border-slate-200 p-4">
+                <summary className="cursor-pointer text-sm font-medium text-slate-700">Cấu hình nâng cao (tùy chọn)</summary>
+                <div className="mt-4 space-y-6">
               {/* VLAN */}
               <div className="space-y-4">
                 <h4 className="text-sm font-semibold text-slate-700 uppercase tracking-wide">
@@ -1057,7 +1078,9 @@ export default function UnifiSsidsPage() {
                   </label>
                 )}
               </div>
-            </div>
+                </div>
+              </details>
+            </fieldset>
           </SsidModal>
         )}
       </AnimatePresence>

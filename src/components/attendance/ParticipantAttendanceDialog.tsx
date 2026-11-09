@@ -56,9 +56,32 @@ export default function ParticipantAttendanceDialog({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successInfo, setSuccessInfo] = useState<{ message: string; redirectUrl: string } | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const effectiveTheme = theme || gateElement?.dialogTheme || 'luxury_gold';
   const themeStyles = getDialogThemeStyles(effectiveTheme);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const startMs = session?.startTime ? Date.parse(session.startTime) : NaN;
+    if (!Number.isFinite(startMs) || startMs <= Date.now()) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [isOpen, session?.startTime]);
+
+  const sessionStartMs = session?.startTime ? Date.parse(session.startTime) : NaN;
+  const preStartRemainingSeconds =
+    Number.isFinite(sessionStartMs) && sessionStartMs > nowMs
+      ? Math.max(0, Math.ceil((sessionStartMs - nowMs) / 1000))
+      : 0;
+  const formatPreStartCountdown = (secs: number) => {
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    return h > 0
+      ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+      : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
 
   // 3-second countdown after submission: auto-close dialog and let user click "Kết nối ngay"
   useEffect(() => {
@@ -264,6 +287,17 @@ export default function ParticipantAttendanceDialog({
                 <span>Thiết bị: <strong className="font-mono" style={{ color: themeStyles.titleColor }}>{clientMac || 'WiFi'}</strong></span>
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               </div>
+
+              {preStartRemainingSeconds > 0 && (
+                <div
+                  role="status"
+                  className="mt-3 p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200 text-[11px] leading-relaxed"
+                >
+                  <strong>Điểm danh sớm:</strong> Hệ thống sẽ bắt đầu tính giờ chính thức sau{' '}
+                  <strong>{formatPreStartCountdown(preStartRemainingSeconds)}</strong> (lúc{' '}
+                  {new Date(sessionStartMs).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}) mà bạn không cần điểm danh lại.
+                </div>
+              )}
             </div>
 
             {/* Error Banner */}

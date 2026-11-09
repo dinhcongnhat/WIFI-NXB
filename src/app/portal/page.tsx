@@ -8,12 +8,13 @@ import { createPresetDocument } from '@/lib/template-presets';
 import type { PortalParams } from '@/types';
 import { isTemplateConfig } from '@/types';
 import type { AttendanceSessionDto } from '@/types/attendance';
+import {observePortalWake} from '@/lib/portal-wake';
 
 interface PortalData {
   layout:unknown;params:Partial<PortalParams>;templateId?:string;campaignId?:string;redirectUrl?:string;
   attendanceSession?:AttendanceSessionDto|null;isAlreadyRegistered?:boolean;portalSessionId?:string;
 }
-const loadingView = <div className="min-h-screen flex items-center justify-center bg-white"><div className="w-10 h-10 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" /></div>;
+const loadingView = null;
 export default function PortalPage() {return <Suspense fallback={loadingView}><PortalContent /></Suspense>;}
 function PortalContent() {
   const searchParams=useSearchParams();const [data,setData]=useState<PortalData|null>(null);
@@ -21,6 +22,7 @@ function PortalContent() {
   const pollingAbort=useRef<AbortController|null>(null);
   const stopPolling=useCallback(()=>{pollingAbort.current?.abort();},[]);
   const [pendingMessage,setPendingMessage]=useState('');const [retry,setRetry]=useState(0);
+  useEffect(()=>observePortalWake(()=>setRetry(n=>n+1),window,window.document),[]);
   useEffect(()=>{
     const params=new URLSearchParams();const abort=new AbortController();pollingAbort.current=abort;setLoading(true);setError('');setData(null);setPendingMessage('');
     const aliases:Record<string,string[]>={
@@ -108,7 +110,7 @@ function PortalContent() {
       try { return createPresetDocument('van-hoa-doc'); } catch { return null; }
     }
   },[data]);
-  if(loading)return <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-white p-6"><div aria-hidden="true" className="w-10 h-10 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" /><p role="status" className="max-w-sm text-center text-slate-600">{pendingMessage||'Đang tải trang kết nối WiFi…'}</p></div>;
+  if(loading)return <p role="status" className="sr-only">{pendingMessage||'Đang mở trang WiFi…'}</p>;
   if(error)return <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6"><div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 text-center"><h1 className="text-xl font-semibold text-slate-900">Chưa thể kết nối WiFi</h1><p role="alert" className="mt-3 text-slate-600">{error}</p><button type="button" onClick={()=>setRetry(value=>value+1)} className="mt-6 min-h-12 w-full rounded-lg bg-blue-600 px-4 py-3 font-semibold text-white">Thử lại</button></div></div>;
   if(!data)return null;
   if(!document)return <div className="min-h-screen flex items-center justify-center p-4"><p role="alert">Định dạng mẫu không được hỗ trợ. Vui lòng liên hệ quản trị viên.</p></div>;

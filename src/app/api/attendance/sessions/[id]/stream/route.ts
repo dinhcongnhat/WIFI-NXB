@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { attendanceSessionView } from '@/lib/attendance/session-view';
 import Redis from 'ioredis';
 export const dynamic='force-dynamic';
-async function handleGET(req:NextRequest,{params}:{params:{id:string}}) {
+async function handleGET(req:NextRequest,{params: routeParams}:{params:Promise<{id:string}>}) {
+  const params = await routeParams;
   const initial=await attendanceSessionView(params.id);
   if(!initial)return NextResponse.json({success:false,error:'Không tìm thấy buổi điểm danh.'},{status:404});
   let abort=()=>{};

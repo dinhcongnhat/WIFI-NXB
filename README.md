@@ -6,7 +6,7 @@ A fullstack WiFi marketing system with visual drag-and-drop page builder and cap
 
 ## Runtime Topology
 
-- Public domain (no port): `https://solutionai.com.vn`
+- Public domain (no port): `https://wifi.nxbctqg.net`
 - Docker Compose frontend published port: `3000`
 - Internal frontend process: `127.0.0.1:3000`
 - Internal backend process: `127.0.0.1:3001`
@@ -27,19 +27,23 @@ A fullstack WiFi marketing system with visual drag-and-drop page builder and cap
 Use `.env` (already configured in this project):
 
 ```env
-APP_DOMAIN=solutionai.com.vn
+APP_DOMAIN=wifi.nxbctqg.net
 FRONTEND_PORT=3000
 BACKEND_PORT=3001
 BACKEND_URL=http://127.0.0.1:3001
 
-NEXT_PUBLIC_APP_URL=https://solutionai.com.vn
-NEXT_PUBLIC_API_URL=https://solutionai.com.vn
+NEXT_PUBLIC_APP_URL=https://wifi.nxbctqg.net
+NEXT_PUBLIC_API_URL=https://wifi.nxbctqg.net
+PORTAL_PUBLIC_URL=https://wifi.nxbctqg.net
 ```
 
-To access from outside without `:3000`, you must put a reverse proxy (Nginx/Cloudflare Tunnel/LB) in front:
+Production HTTPS uses Caddy on port443. It proxies all paths to frontend3000; frontend forwards `/api/*` to backend3001. Start the complete production topology with:
 
-- `https://solutionai.com.vn/*` -> `http://127.0.0.1:3000/*`
-- `https://solutionai.com.vn/api/*` -> `http://127.0.0.1:3001/api/*`
+```bash
+docker compose -f docker-compose.yml -f compose.wifi-domain.yml up -d
+```
+
+UniFi entry remains on `192.168.1.253:80` and redirects authentication to the public HTTPS origin.
 
 ## Quick Start (Development)
 
@@ -89,7 +93,7 @@ npm run dev:frontend
 
 Open `http://127.0.0.1:3000`
 
-If reverse proxy is configured, open `https://solutionai.com.vn`.
+If reverse proxy is configured, open `https://wifi.nxbctqg.net`.
 
 ## Build and Run (Production)
 
@@ -228,4 +232,4 @@ npm run start:backend
 npm run start:frontend
 ```
 
-Cấu hình domain đang vận hành và Cloudflare Tunnel: [solutionai.com.vn](docs/solutionai-domain-deployment.md).
+Cấu hình domain HTTPS đang vận hành: [wifi.nxbctqg.net](docs/ssid-portal-domain-2026-11-03.md).

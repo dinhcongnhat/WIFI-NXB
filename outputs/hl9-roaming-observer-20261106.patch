@@ -1,0 +1,188 @@
+--- a/src/lib/network/ap-ssh.ts
++++ b/src/lib/network/ap-ssh.ts
+@@ -4,7 +4,7 @@
+ import {prisma} from '@/lib/prisma';
+ import {canonicalDeviceMac} from './unifi-exempt-policy';
+ import {normalizeMac,normalizeSsid,validMac} from './campaign-hotspot-policy';
+-import {matchesGuestVap} from './unifi-vap-identity';
++import {matchesGuestVap,mappedGuestWlan} from './unifi-vap-identity';
+ interface Channel extends Duplex {stderr:Readable}
+ interface Ssh extends EventEmitter {connect(options:Record<string,unknown>):void;exec(command:string,callback:(error:Error|undefined,stream:Channel)=>void):void;end():void;destroy():void}
+ const {Client}=require('ssh2') as {Client:new()=>Ssh};
+@@ -47,6 +47,31 @@
+ export async function readManagedApSnapshot(input:ManagedApConnection):Promise<unknown>{
+  return withManagedAp(input,async(run,identity)=>({...JSON.parse(identity),guestAuthorizedMacs:parseGuestAuthorizedMacs(await run('ipset list guest_authorized_mac'))}),'mca-dump');
+ }
++/** Bounded discovery independent of Controller informs; stale mca rows need hostapd proof. */
++export async function readManagedApRoamingStations(input:ManagedApConnection&{controllerVaps:unknown}):Promise<Record<string,any>[]>{
++ return withManagedAp({...input,requirePinned:true},async(run,identity)=>{
++  const snapshot=JSON.parse(identity);if(!Array.isArray(snapshot.vap_table))throw Error('Invalid AP station evidence');
++  const members=parseGuestAuthorizedMacs(await run('ipset list guest_authorized_mac'));
++  const result:Record<string,any>[]=[];let probes=0;
++  for(const vap of snapshot.vap_table){
++   const wlanId=mappedGuestWlan(vap,input.controllerVaps),name=vap.name;
++   if(!wlanId||vap.up!==true||vap.state!=='RUN'||!validMac(normalizeMac(vap.bssid))||typeof name!=='string'||!/^(?:rai?|ath|wlan|wifi)[a-zA-Z0-9_.-]{1,12}$/.test(name)||!Array.isArray(vap.sta_table))continue;
++   const rows=vap.sta_table.filter((s:Record<string,any>)=>validMac(normalizeMac(s.mac))).sort((a:Record<string,any>,b:Record<string,any>)=>(a.uptime??0)-(b.uptime??0));
++   if(!rows.length)continue;
++   const status=await run(`/usr/sbin/hostapd_cli -i ${name} status`);
++   const fields=new Map(status.trim().split(/\r?\n/).map(line=>{const i=line.indexOf('=');return [line.slice(0,i),line.slice(i+1)] as const;}));
++   if(fields.get('state')!=='ENABLED'||fields.get('bss[0]')!==name||normalizeMac(fields.get('bssid[0]'))!==normalizeMac(vap.bssid)||normalizeSsid(fields.get('ssid[0]'))!==normalizeSsid(vap.essid))continue;
++   for(const station of rows){
++    if(probes>=12)break;probes++;
++    let mac:string;try{mac=canonicalDeviceMac(station.mac);}catch{continue;}
++    const proof=await run(`/usr/sbin/hostapd_cli -i ${name} sta ${mac}`);
++    if(normalizeMac(proof.split(/\r?\n/)[0])!==mac||!/^flags=.*\[AUTH\].*\[ASSOC\]/m.test(proof))continue;
++    result.push({mac,ap_mac:input.apMac,essid:vap.essid,wlanconf_id:wlanId,ip:station.ip,is_wired:false,is_guest:true,authorized:station.authorized===true&&members.includes(mac),apControlVerified:true});
++   }
++  }
++  return result;
++ },'mca-dump');
++}
+ export async function purgeApGuestMac(input:ApGuestPurge):Promise<void>{
+  const mac=canonicalDeviceMac(input.mac);
+  await withManagedAp(input,async run=>{
+--- a/src/lib/network/campaign-roaming-worker.ts
++++ b/src/lib/network/campaign-roaming-worker.ts
+@@ -6,18 +6,21 @@
+ import {parseGuestSession,sessionKey} from './campaign-sessions';
+ import {resumeTimedGuest} from './campaign-session-roaming';
+ import {readUnifiPortalAssociation} from './unifi-portal-association';
++import {observeRoamingAps,mergeRoamingObservations} from './roaming-ap-observer';
+ 
+ export const CAMPAIGN_ROAMING_STATUS_KEY='campaign-roaming:status';
+ const cursors=new Map<string,number>();
+ /** Independent of slow expiry/cache cleanup: inspect live stations, not every historical MAC. */
+ export async function runCampaignRoamingTick():Promise<void>{
+  if(process.env.CAMPAIGN_HOTSPOT_ENABLED!=='true'||process.env.APP_SERVER_MODE!=='backend')return;
+- const startedAt=Date.now();let restored=0,pending=0,failed=0,considered=0,audited=0;
++ const startedAt=Date.now();let restored=0,pending=0,failed=0,considered=0,audited=0,observerReads=0,observerFailed=0,observedStations=0;
+  try{
+   const connection=await resolveConnection('UNIFI');
+   for(const site of configuredHotspotSites(connection)){
+    const client=hotspotClient(connection,site);
+-   const stations=controllerRows(await client.siteRequest('stat/sta')).filter(s=>s.is_wired===false&&s.is_guest!==false&&validMac(normalizeMac(s.mac))&&validMac(normalizeMac(s.ap_mac)));
++   const [reported,observed]=await Promise.all([client.siteRequest('stat/sta').then(controllerRows),observeRoamingAps(client,connection.id,site)]);
++   observerReads+=observed.read;observerFailed+=observed.failed;observedStations+=observed.stations.length;
++   const stations=mergeRoamingObservations(reported,observed.stations).filter(s=>s.is_wired===false&&s.is_guest!==false&&validMac(normalizeMac(s.mac))&&validMac(normalizeMac(s.ap_mac)));
+    if(!stations.length)continue;
+    const [wlans,campaigns,owned,records]=await Promise.all([readHotspotWlans(client),effectiveHotspotCampaigns(),prisma.systemSetting.findUnique({where:{key:hotspotOwnershipKey(connection.id,site)}}),prisma.systemSetting.findMany({where:{key:{in:stations.map(s=>sessionKey({connectionId:connection.id,site,mac:normalizeMac(s.mac)}))}}})]);
+    const ownership=parseHotspotOwnership(owned?.value);
+@@ -56,7 +59,7 @@
+     }catch(error){if((error as {status?:number})?.status===409)pending++;else failed++;}
+    }));
+   }
+-  await redis.set(CAMPAIGN_ROAMING_STATUS_KEY,JSON.stringify({status:failed?'needs-attention':'healthy',lastRunAt:new Date().toISOString(),considered,audited,restored,pending,failed,durationMs:Date.now()-startedAt}),'EX',60);
++  await redis.set(CAMPAIGN_ROAMING_STATUS_KEY,JSON.stringify({status:failed||observerFailed?'needs-attention':'healthy',lastRunAt:new Date().toISOString(),considered,audited,restored,pending,failed,observerReads,observerFailed,observedStations,durationMs:Date.now()-startedAt}),'EX',60);
+  }catch{await redis.set(CAMPAIGN_ROAMING_STATUS_KEY,JSON.stringify({status:'error',lastRunAt:new Date().toISOString(),error:'Không thể kiểm tra chuyển vùng WiFi; sẽ thử lại.'}),'EX',60).catch(()=>{});}
+ }
+ const state=globalThis as unknown as {campaignRoamingTimer?:ReturnType<typeof setTimeout>};
+--- /dev/null
++++ b/src/lib/network/roaming-ap-observer.ts
+@@ -0,0 +1,37 @@
++import {normalizeMac,normalizeSsid,validMac} from './campaign-hotspot-policy';
++import {readManagedApRoamingStations} from './ap-ssh';
++type Row=Record<string,any>;
++interface Controller {siteRequest(path:string):Promise<unknown>}
++const rows=(response:unknown):Row[]=>{const data=(response as {data?:unknown})?.data;if(!Array.isArray(data))throw Error('Invalid Controller response');return data;};
++/** Opt-in pilot: at most four adopted, online, pinned APs; no network-wide SSH sweep. */
++export async function observeRoamingAps(client:Controller,connectionId:string,site:string):Promise<{stations:Row[];read:number;failed:number}>{
++ const configured=(process.env.UNIFI_ROAMING_OBSERVER_APS??'').split(',').map(normalizeMac).filter(Boolean);
++ if(!configured.length)return {stations:[],read:0,failed:0};
++ const allowed=Array.from(new Set(configured));
++ if(allowed.length>4||allowed.some(mac=>!validMac(mac)))return {stations:[],read:0,failed:1};
++ let read=0,failed=0;
++ try{
++  const [devices,settings]=await Promise.all([client.siteRequest('stat/device').then(rows),client.siteRequest('get/setting').then(rows)]);
++  const mgmt=settings.find(s=>s.key==='mgmt');if(!mgmt)throw Error('Missing AP management settings');
++  const found=await Promise.all(allowed.map(async mac=>{
++   try{
++    const matches=devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===mac);if(matches.length!==1)throw Error('Pilot AP not uniquely online');
++    const ap=matches[0];const stations=await readManagedApRoamingStations({connectionId,site,apMac:mac,host:ap.ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password,requirePinned:true,controllerVaps:ap.vap_table});read++;return stations;
++   }catch{failed++;return [];}
++  }));
++  return {stations:found.flat(),read,failed};
++ }catch{return {stations:[],read,failed:failed+1};}
++}
++/** Only an independently observed same-WLAN arrival can supersede an old inform. */
++export function mergeRoamingObservations(reported:Row[],observed:Row[]):Row[]{
++ const result=reported.slice();
++ for(const mac of Array.from(new Set(observed.map(s=>normalizeMac(s.mac))))){
++  const fresh=observed.filter(s=>normalizeMac(s.mac)===mac),old=reported.filter(s=>normalizeMac(s.mac)===mac);
++  const remove=()=>{for(let i=result.length-1;i>=0;i--)if(normalizeMac(result[i].mac)===mac)result.splice(i,1);};
++  if(fresh.length!==1||old.length>1){remove();continue;}
++  const current=fresh[0];if(current.apControlVerified!==true||!validMac(mac)||!validMac(normalizeMac(current.ap_mac))||current.is_wired!==false||current.is_guest!==true||!current.wlanconf_id)continue;
++  if(old.length){const previous=old[0];if(previous.is_wired!==false||previous.is_guest===false||normalizeSsid(previous.essid??previous.ssid)!==normalizeSsid(current.essid)||((previous.wlanconf_id??previous.wlan_id)&&(previous.wlanconf_id??previous.wlan_id)!==current.wlanconf_id))continue;}
++  remove();result.push(current);
++ }
++ return result;
++}
+--- /dev/null
++++ b/tests/ap-roaming-snapshot.test.ts
+@@ -0,0 +1,16 @@
++import {EventEmitter} from 'node:events';
++import {beforeEach,afterEach,it,expect,vi} from 'vitest';
++const {Client}=require('ssh2') as {Client:{prototype:any}};
++const m=vi.hoisted(()=>({find:vi.fn()}));
++vi.mock('@/lib/prisma',()=>({prisma:{systemSetting:{findUnique:m.find}}}));
++import {readManagedApRoamingStations} from '@/lib/network/ap-ssh';
++const input={connectionId:'conn',site:'s1',apMac:'22:33:44:55:66:77',host:'192.168.0.80',username:'admin',password:'secret',controllerVaps:[{id:'3',wlanconf_id:'w1',bssid:'22:33:44:55:66:79',essid:'Open',is_guest:true}]};
++let snapshot:any,status:string,proof:string,commands:string[],forwarding:string;
++beforeEach(()=>{m.find.mockResolvedValue({value:{sha256:'a'.repeat(64)}});commands=[];forwarding='Name: guest_authorized_mac\nType: hash:mac\nMembers:\n';snapshot={mac:input.apMac,vap_table:[{id:'3',name:'rai1',bssid:'22:33:44:55:66:79',essid:'Open',up:true,state:'RUN',sta_table:[{mac:'aa:bb:cc:dd:ee:ff',authorized:true,ip:'192.168.2.51'}]}]};status='state=ENABLED\nbss[0]=rai1\nbssid[0]=22:33:44:55:66:79\nssid[0]=Open\n';proof='aa:bb:cc:dd:ee:ff\nflags=[AUTH][ASSOC][AUTHORIZED]\n';vi.spyOn(Client.prototype,'connect').mockImplementation(function(this:any,options:any){queueMicrotask(()=>{if(options.hostVerifier('a'.repeat(64)))this.emit('ready');else this.emit('error',Error('key'))});return this;});vi.spyOn(Client.prototype,'end').mockImplementation(function(this:any){return this});vi.spyOn(Client.prototype,'exec').mockImplementation(function(this:any,command:any,callback:any){commands.push(command);const ch:any=new EventEmitter();ch.stderr=new EventEmitter();ch.end=()=>queueMicrotask(()=>{ch.emit('data',Buffer.from(command==='mca-dump'?JSON.stringify(snapshot):command==='ipset list guest_authorized_mac'?forwarding:command.endsWith(' status')?status:proof));ch.emit('close',0)});callback(undefined,ch);return this});});
++afterEach(()=>vi.restoreAllMocks());
++it('discovers an associated guest independently of Controller and reports missing forwarding',async()=>{expect(await readManagedApRoamingStations(input)).toEqual([expect.objectContaining({mac:'aa:bb:cc:dd:ee:ff',ap_mac:input.apMac,wlanconf_id:'w1',essid:'Open',is_wired:false,authorized:false,apControlVerified:true})]);expect(commands.some(c=>/deauth|restore|authorize/.test(c)&&c!=='ipset list guest_authorized_mac')).toBe(false)});
++it('only confirms forwarding when both native station and MAC set agree',async()=>{forwarding+='aa:bb:cc:dd:ee:ff\n';expect((await readManagedApRoamingStations(input))[0].authorized).toBe(true);snapshot.vap_table[0].sta_table[0].authorized=false;expect((await readManagedApRoamingStations(input))[0].authorized).toBe(false)});
++it.each(['FAIL\n','aa:bb:cc:dd:ee:ff\nflags=[AUTH]\n','aa:bb:cc:dd:ee:00\nflags=[ASSOC]\n'])('ignores stale or mismatched control-socket evidence',async value=>{proof=value;expect(await readManagedApRoamingStations(input)).toEqual([])});
++it('refuses missing pin and never boots trust from an observation',async()=>{m.find.mockResolvedValue(null);await expect(readManagedApRoamingStations(input)).rejects.toThrow('existing SSH host identity');expect(commands).toEqual([])});
++it.each(['bssid','ssid','state'])('rejects a mismatched %s control socket',async kind=>{status=kind==='bssid'?status.replace('66:79','66:80'):kind==='ssid'?status.replace('Open','Other'):status.replace('ENABLED','DISABLED');expect(await readManagedApRoamingStations(input)).toEqual([])});
++it('never probes an injected interface or foreign WLAN',async()=>{snapshot.vap_table[0].name='rai1;reboot';expect(await readManagedApRoamingStations(input)).toEqual([]);snapshot.vap_table[0].name='rai1';input.controllerVaps[0].is_guest=false;expect(await readManagedApRoamingStations(input)).toEqual([]);input.controllerVaps[0].is_guest=true;expect(commands).not.toContain(expect.stringContaining('reboot'))});
+--- /dev/null
++++ b/tests/roaming-ap-observer.test.ts
+@@ -0,0 +1,17 @@
++import {beforeEach,it,expect,vi} from 'vitest';
++const m=vi.hoisted(()=>({read:vi.fn()}));
++vi.mock('@/lib/network/ap-ssh',()=>({readManagedApRoamingStations:m.read}));
++import {observeRoamingAps,mergeRoamingObservations} from '@/lib/network/roaming-ap-observer';
++const mac='aa:bb:cc:dd:ee:ff',ap='22:33:44:55:66:88';
++const row=()=>({mac,ap_mac:ap,essid:'Open',wlanconf_id:'w1',is_wired:false,is_guest:true,apControlVerified:true});
++const request=vi.fn();const client={siteRequest:request};
++beforeEach(()=>{vi.resetAllMocks();delete process.env.UNIFI_ROAMING_OBSERVER_APS;m.read.mockResolvedValue([row()]);request.mockImplementation(async path=>({data:path==='stat/device'?[{type:'uap',state:1,mac:ap,ip:'192.168.0.17',vap_table:[]}]:[{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]}));});
++it('makes no requests when the pilot is disabled',async()=>{expect(await observeRoamingAps(client,'c','s')).toEqual({stations:[],read:0,failed:0});expect(request).not.toHaveBeenCalled()});
++it('reads only the configured adopted AP and requires an existing SSH pin',async()=>{process.env.UNIFI_ROAMING_OBSERVER_APS=ap;expect(await observeRoamingAps(client,'c','s')).toMatchObject({read:1,failed:0,stations:[row()]});expect(m.read).toHaveBeenCalledWith(expect.objectContaining({apMac:ap,host:'192.168.0.17',requirePinned:true}))});
++it.each(['bad;host','22:33:44:55:66:01,22:33:44:55:66:02,22:33:44:55:66:03,22:33:44:55:66:04,22:33:44:55:66:05'])('refuses malformed or excessive pilot scopes without SSH',async value=>{process.env.UNIFI_ROAMING_OBSERVER_APS=value;expect((await observeRoamingAps(client,'c','s')).failed).toBe(1);expect(m.read).not.toHaveBeenCalled()});
++it('keeps a native snapshot timeout as failure instead of inventing stations',async()=>{process.env.UNIFI_ROAMING_OBSERVER_APS=ap;m.read.mockRejectedValue(Error('timeout'));expect(await observeRoamingAps(client,'c','s')).toEqual({stations:[],read:0,failed:1})});
++it('does not connect to an offline or unrecognized AP',async()=>{process.env.UNIFI_ROAMING_OBSERVER_APS='22:33:44:55:66:99';expect((await observeRoamingAps(client,'c','s')).failed).toBe(1);expect(m.read).not.toHaveBeenCalled()});
++it('never promotes an unverified observation, even when no Controller entry exists',()=>{expect(mergeRoamingObservations([],[{...row(),apControlVerified:false}])).toEqual([])});
++it('refuses cross-WLAN and wired overrides',()=>{for(const p of [{is_wired:true},{essid:'Other'},{wlanconf_id:'other'},{is_guest:false}]){const reported={...row(),...p};expect(mergeRoamingObservations([reported],[row()])).toEqual([reported])}});
++it('uses an unambiguous attested arrival when Controller still reports the source AP',()=>{expect(mergeRoamingObservations([{...row(),ap_mac:'22:33:44:55:66:77'}],[row()])).toEqual([row()])});
++it('rejects simultaneous associated reports on two APs',()=>{expect(mergeRoamingObservations([row()],[row(),{...row(),ap_mac:'22:33:44:55:66:77'}])).toEqual([])});
+--- a/tests/campaign-roaming-worker.test.ts
++++ b/tests/campaign-roaming-worker.test.ts
+@@ -1,16 +1,17 @@
+ import {beforeEach,it,expect,vi} from 'vitest';
+-const m=vi.hoisted(()=>({sites:['s1'],find:vi.fn(),owned:vi.fn(),resolve:vi.fn(),request:vi.fn(),resume:vi.fn(),assoc:vi.fn(),effective:vi.fn(),set:vi.fn()}));
++const m=vi.hoisted(()=>({sites:['s1'],find:vi.fn(),owned:vi.fn(),resolve:vi.fn(),request:vi.fn(),resume:vi.fn(),assoc:vi.fn(),effective:vi.fn(),set:vi.fn(),observe:vi.fn()}));
+ vi.mock('@/lib/prisma',()=>({prisma:{systemSetting:{findMany:m.find,findUnique:m.owned}}}));
+ vi.mock('@/lib/redis',()=>({redis:{set:m.set}}));
+ vi.mock('@/lib/network/connections',()=>({resolveConnection:m.resolve}));
+ vi.mock('@/lib/network/campaign-hotspot',()=>({configuredHotspotSites:()=>m.sites,hotspotClient:(_c:any,site:string)=>({siteRequest:(path:string)=>m.request(path,site)}),controllerRows:(r:any)=>r.data,effectiveHotspotCampaigns:m.effective,readHotspotWlans:async()=> (await m.request('rest/wlanconf')).data}));
+ vi.mock('@/lib/network/campaign-session-roaming',()=>({resumeTimedGuest:m.resume}));
+ vi.mock('@/lib/network/unifi-portal-association',()=>({readUnifiPortalAssociation:m.assoc}));
++vi.mock('@/lib/network/roaming-ap-observer',async importOriginal=>({...await importOriginal<any>(),observeRoamingAps:m.observe}));
+ import {runCampaignRoamingTick} from '@/lib/network/campaign-roaming-worker';
+ const prior={version:1,state:'active',campaignId:'c',connectionId:'conn',site:'s1',wlanId:'w1',ssid:'Open',mac:'aa:bb:cc:dd:ee:ff',apMac:'11:22:33:44:55:66',authorizedAt:Date.now()-1000,expiresAt:Date.now()+600000};
+ let station:any,wlan:any;
+ beforeEach(()=>{
+- vi.resetAllMocks();m.sites=['s1'];process.env.CAMPAIGN_HOTSPOT_ENABLED='true';process.env.APP_SERVER_MODE='backend';m.resolve.mockResolvedValue({id:'conn'});m.resume.mockResolvedValue('authorized');
++ vi.resetAllMocks();m.observe.mockResolvedValue({stations:[],read:0,failed:0});m.sites=['s1'];process.env.CAMPAIGN_HOTSPOT_ENABLED='true';process.env.APP_SERVER_MODE='backend';m.resolve.mockResolvedValue({id:'conn'});m.resume.mockResolvedValue('authorized');
+  station={mac:prior.mac,essid:'Open',is_wired:false,is_guest:true,ap_mac:'22:33:44:55:66:88',wlanconf_id:'w1',authorized:false};wlan={_id:'w1',name:'Open',security:'open',enabled:true,is_guest:true};
+  m.request.mockImplementation(async(path:string)=>({data:path==='stat/sta'?[station]:[wlan]}));m.owned.mockResolvedValue({value:{version:1,connectionId:'conn',site:'s1',wlans:[{wlanId:'w1',originalGuest:false}]}});
+  m.find.mockResolvedValue([{key:'campaignHotspot:session:conn:s1:'+prior.mac,value:prior}]);m.effective.mockResolvedValue([{id:'c',ssid:'Open',unifiSite:'s1',wlanConfId:'w1',active:true,startTime:new Date(Date.now()-1000),endTime:new Date(Date.now()+600000),template:{publishedRevision:{id:'r'}}}]);
+@@ -41,3 +42,8 @@
+  const seen=new Set<string>();for(let i=0;i<3;i++){m.resume.mockClear();await runCampaignRoamingTick();expect(m.resume.mock.calls.some(c=>c[0].mac===urgent.mac)).toBe(true);expect(m.resume.mock.calls.length).toBeLessThanOrEqual(9);for(const c of m.resume.mock.calls)if(c[0].mac!==urgent.mac)seen.add(c[0].mac);}
+  expect(seen.size).toBe(17);
+ });
++
++it('recovers a verified AP arrival missing from the Controller station list without creating new consent',async()=>{m.request.mockImplementation(async(path:string)=>({data:path==='stat/sta'?[]:[wlan]}));m.observe.mockResolvedValue({stations:[{...station,apControlVerified:true}],read:1,failed:0});await runCampaignRoamingTick();expect(m.resume).toHaveBeenCalledWith(expect.objectContaining({mac:prior.mac,apMac:station.ap_mac}),expect.anything(),expect.any(Date),expect.any(Function));m.find.mockResolvedValue([]);m.resume.mockClear();await runCampaignRoamingTick();expect(m.resume).not.toHaveBeenCalled()});
++it('uses a fresh AP observation over a stale same-WLAN Controller AP',async()=>{const moved={...station,ap_mac:'22:33:44:55:66:99',apControlVerified:true};m.observe.mockResolvedValue({stations:[moved],read:1,failed:0});await runCampaignRoamingTick();expect(m.resume.mock.calls[0][0].apMac).toBe(moved.ap_mac)});
++it('does not override a wired or different-WLAN Controller observation',async()=>{m.observe.mockResolvedValue({stations:[{...station,apControlVerified:true}],read:1,failed:0});for(const patch of [{is_wired:true},{wlanconf_id:'foreign'},{essid:'Other'}]){m.resume.mockClear();Object.assign(station,{is_wired:false,wlanconf_id:'w1',essid:'Open'},patch);await runCampaignRoamingTick();expect(m.resume).not.toHaveBeenCalled()}});
++it('refuses ambiguous simultaneous AP observations for one MAC',async()=>{m.observe.mockResolvedValue({stations:[{...station,apControlVerified:true},{...station,ap_mac:prior.apMac,apControlVerified:true}],read:2,failed:0});await runCampaignRoamingTick();expect(m.resume).not.toHaveBeenCalled()});

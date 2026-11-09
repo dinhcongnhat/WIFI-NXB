@@ -26,7 +26,7 @@ export function startAttendanceWorker(intervalMs = 3000) {
       try {
         void redis.set('monitor:attendance:heartbeat', JSON.stringify({at:Date.now()}), 'EX', 30).catch(() => {});
         const activeCount = await prisma.attendanceSession.count({
-          where: { status: 'ACTIVE' },
+          where: { status: { in: ['ACTIVE', 'READY'] } },
         });
 
         if (activeCount > 0) {

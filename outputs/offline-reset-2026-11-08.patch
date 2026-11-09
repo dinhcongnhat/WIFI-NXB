@@ -1,0 +1,198 @@
+--- a/src/lib/network/campaign-session-management.ts
++++ b/src/lib/network/campaign-session-management.ts
+@@ -55,7 +55,7 @@
+     current={...target,apMac:normalizeMac(fresh[0].ap_mac)};if(!validMac(current.apMac))return;
+    }
+    if(options.workSessionAdopt){if(!liveTargets.has(current.mac))return;await options.assertLease?.();await check();await saveGuestSession(key,{...target,apMac:current.apMac,state:'active',authorizedAt:options.workSessionAdopt.enabledAt,expiresAt:options.workSessionAdopt.deadline});queued++;return;}
+-   await options.assertLease?.();await check();await saveGuestSession(key,{...Object.fromEntries(Object.entries(current).filter(([k])=>k!=='cachePending')) as CampaignGuestSession,state:'pending',expiresAt:0,resetQueuedAt:Date.now(),retryAttempts:0,retryAt:0,...(options.forceReauth?{resetRequired:true}:{})});queued++;
++   await options.assertLease?.();await check();await saveGuestSession(key,{...Object.fromEntries(Object.entries(current).filter(([k])=>k!=='cachePending')) as CampaignGuestSession,state:'pending',expiresAt:0,resetBoundaryAt:options.workSessionBoundary??Date.now(),resetQueuedAt:Date.now(),retryAttempts:0,retryAt:0,...(options.forceReauth?{resetRequired:true}:{})});queued++;
+   });handled=true;}catch(error){if(!options.forceReauth&&options.workSessionBoundary===undefined&&!options.workSessionAdopt)throw error;if(error instanceof CampaignHotspotError&&error.status===409&&attempt<2){await new Promise(resolve=>setTimeout(resolve,250));}else{notQueued++;handled=true;}}}
+  }
+  return options.forceReauth||options.workSessionBoundary!==undefined||options.workSessionAdopt?{queued,notQueued}:{queued};
+--- a/src/lib/network/campaign-sessions.ts
++++ b/src/lib/network/campaign-sessions.ts
+@@ -18,7 +18,7 @@
+  return 'other';
+ }
+ export interface CampaignSessionScope {campaignId:string;connectionId:string;site:string;wlanId:string;ssid:string;mac:string;apMac:string}
+-export interface CampaignGuestSession extends CampaignSessionScope {version:1;state:'pending'|'active'|'waiting'|'revoked'|'released';authorizedAt:number;expiresAt:number;revokedAt?:number;accessMode?:'exempt';resetRequired?:boolean;cachePending?:string[];authorizationPendingUntil?:number;authorizationAttempts?:number;authorizationLastSentAt?:number;nativeExpiresAt?:number;authorizationResetEpoch?:string;relativeGrantPending?:boolean;relativeGrantMinutes?:number;resetQueuedAt?:number;retryAttempts?:number;retryAt?:number;lastFailureReason?:SessionFailureReason}
++export interface CampaignGuestSession extends CampaignSessionScope {version:1;state:'pending'|'active'|'waiting'|'revoked'|'released';authorizedAt:number;expiresAt:number;revokedAt?:number;accessMode?:'exempt';resetRequired?:boolean;cachePending?:string[];authorizationPendingUntil?:number;authorizationAttempts?:number;authorizationLastSentAt?:number;nativeExpiresAt?:number;authorizationResetEpoch?:string;relativeGrantPending?:boolean;relativeGrantMinutes?:number;resetQueuedAt?:number;resetBoundaryAt?:number;retryAttempts?:number;retryAt?:number;lastFailureReason?:SessionFailureReason}
+ export interface SessionController {
+  authorizeGuest(mac:string,minutes:number,apMac?:string):Promise<boolean>;
+  unauthorizeGuest(mac:string):Promise<boolean>;
+@@ -36,7 +36,7 @@
+ }
+ export function parseGuestSession(value:unknown):CampaignGuestSession {
+  const s=value as CampaignGuestSession;
+- if(!s||(s.authorizationAttempts!==undefined&&(!Number.isInteger(s.authorizationAttempts)||s.authorizationAttempts<1||s.authorizationAttempts>3))||(s.authorizationLastSentAt!==undefined&&(!Number.isFinite(s.authorizationLastSentAt)||s.authorizationLastSentAt<0))||(s.relativeGrantMinutes!==undefined&&(!Number.isInteger(s.relativeGrantMinutes)||s.relativeGrantMinutes<1||s.relativeGrantMinutes>1440))||(s.relativeGrantPending!==undefined&&typeof s.relativeGrantPending!=='boolean')||(s.resetQueuedAt!==undefined&&(!Number.isFinite(s.resetQueuedAt)||s.resetQueuedAt<0))||(s.lastFailureReason!==undefined&&!['unknown-station','ap-timeout','controller-timeout','revoke-readback','controller-refused','other'].includes(s.lastFailureReason))||(s.retryAttempts!==undefined&&(!Number.isInteger(s.retryAttempts)||s.retryAttempts<0||s.retryAttempts>1000))||(s.retryAt!==undefined&&(!Number.isFinite(s.retryAt)||s.retryAt<0))||(s.authorizationResetEpoch!==undefined&&(typeof s.authorizationResetEpoch!=='string'||s.authorizationResetEpoch.length>300))||(s.nativeExpiresAt!==undefined&&(!Number.isFinite(s.nativeExpiresAt)||s.nativeExpiresAt<0))||(s.authorizationPendingUntil!==undefined&&(!Number.isFinite(s.authorizationPendingUntil)||s.authorizationPendingUntil<0))||(s.cachePending!==undefined&&(!Array.isArray(s.cachePending)||s.cachePending.length>500||s.cachePending.some(mac=>!validMac(mac))))||(s.resetRequired!==undefined&&typeof s.resetRequired!=='boolean')||(s.accessMode!==undefined&&s.accessMode!=='exempt')||s.version!==1||!['pending','active','waiting','revoked','released'].includes(s.state)||!Number.isFinite(s.authorizedAt)||!Number.isFinite(s.expiresAt)||![s.campaignId,s.wlanId].every(id=>typeof id==='string'&&/^[a-zA-Z\d_-]{1,100}$/.test(id))||typeof s.ssid!=='string'||!s.ssid||!validMac(normalizeMac(s.apMac)))throw new CampaignHotspotError('Dữ liệu phiên WiFi không hợp lệ.',503);
++ if(!s||(s.resetBoundaryAt!==undefined&&(!Number.isFinite(s.resetBoundaryAt)||s.resetBoundaryAt<=0))||(s.authorizationAttempts!==undefined&&(!Number.isInteger(s.authorizationAttempts)||s.authorizationAttempts<1||s.authorizationAttempts>3))||(s.authorizationLastSentAt!==undefined&&(!Number.isFinite(s.authorizationLastSentAt)||s.authorizationLastSentAt<0))||(s.relativeGrantMinutes!==undefined&&(!Number.isInteger(s.relativeGrantMinutes)||s.relativeGrantMinutes<1||s.relativeGrantMinutes>1440))||(s.relativeGrantPending!==undefined&&typeof s.relativeGrantPending!=='boolean')||(s.resetQueuedAt!==undefined&&(!Number.isFinite(s.resetQueuedAt)||s.resetQueuedAt<0))||(s.lastFailureReason!==undefined&&!['unknown-station','ap-timeout','controller-timeout','revoke-readback','controller-refused','other'].includes(s.lastFailureReason))||(s.retryAttempts!==undefined&&(!Number.isInteger(s.retryAttempts)||s.retryAttempts<0||s.retryAttempts>1000))||(s.retryAt!==undefined&&(!Number.isFinite(s.retryAt)||s.retryAt<0))||(s.authorizationResetEpoch!==undefined&&(typeof s.authorizationResetEpoch!=='string'||s.authorizationResetEpoch.length>300))||(s.nativeExpiresAt!==undefined&&(!Number.isFinite(s.nativeExpiresAt)||s.nativeExpiresAt<0))||(s.authorizationPendingUntil!==undefined&&(!Number.isFinite(s.authorizationPendingUntil)||s.authorizationPendingUntil<0))||(s.cachePending!==undefined&&(!Array.isArray(s.cachePending)||s.cachePending.length>500||s.cachePending.some(mac=>!validMac(mac))))||(s.resetRequired!==undefined&&typeof s.resetRequired!=='boolean')||(s.accessMode!==undefined&&s.accessMode!=='exempt')||s.version!==1||!['pending','active','waiting','revoked','released'].includes(s.state)||!Number.isFinite(s.authorizedAt)||!Number.isFinite(s.expiresAt)||![s.campaignId,s.wlanId].every(id=>typeof id==='string'&&/^[a-zA-Z\d_-]{1,100}$/.test(id))||typeof s.ssid!=='string'||!s.ssid||!validMac(normalizeMac(s.apMac)))throw new CampaignHotspotError('Dữ liệu phiên WiFi không hợp lệ.',503);
+  sessionKey(s);return s;
+ }
+ export async function withGuestLease<T>(key:string,work:(assertLease:()=>Promise<void>)=>Promise<T>):Promise<T> {
+--- a/src/lib/network/unifi-guest-pulse.ts
++++ b/src/lib/network/unifi-guest-pulse.ts
+@@ -5,14 +5,27 @@
+ import type {CampaignSessionScope} from './campaign-sessions';
+ const PREFIX='campaignHotspot:reconnectPulse:';
+ interface Controller {siteRequest(path:string):Promise<unknown>;blockClient(mac:string):Promise<boolean>;unblockClient(mac:string):Promise<boolean>}
+-type Scope=CampaignSessionScope&{expiresAt?:number;resetQueuedAt?:number;authorizedAt?:number;authorizationResetEpoch?:string;accessMode?:string;nativeExpiresAt?:number};
++type Scope=CampaignSessionScope&{expiresAt?:number;resetQueuedAt?:number;resetBoundaryAt?:number;authorizedAt?:number;authorizationResetEpoch?:string;accessMode?:string;nativeExpiresAt?:number};
+ export interface PulseAssociation {apMac:string;uptime:number|null;observedAt:number}
+ interface PulseOptions {whileBlocked?:()=>Promise<void>;association?:PulseAssociation;holdMs?:number}
+ interface Intent {version:1;opId:string;connectionId:string;site:string;mac:string;generation:string;status:'blocking'|'done';releaseAt:number;completed:boolean;association?:PulseAssociation}
+ const rows=(v:unknown):Record<string,any>[]=>{const d=(v as {data?:unknown})?.data;if(!Array.isArray(d))throw new CampaignHotspotError('Không đọc được trạng thái kết nối lại.',502);return d;};
+ const keyFor=(s:Pick<Scope,'connectionId'|'site'|'mac'>)=>PREFIX+[s.connectionId,s.site,s.mac].join(':');
+ function generation(s:Scope){return JSON.stringify([s.campaignId,s.wlanId,s.authorizedAt,s.expiresAt,s.resetQueuedAt,s.authorizationResetEpoch]);}
+-export function guestPulseEligible(scope:Scope):boolean{const cutoff=Date.parse(process.env.UNIFI_PORTAL_RESET_PULSE_AFTER??''),resetAt=Math.max(scope.expiresAt??0,scope.resetQueuedAt??0);return Number.isFinite(cutoff)&&scope.accessMode!=='exempt'&&!!scope.expiresAt&&scope.expiresAt<=Date.now()&&resetAt>=cutoff&&resetAt<=Date.now()+5000;}
++/** Preserve the reset cutoff independently of the zero-expiry revocation intent. */
++export function guestResetBoundary(scope:Scope):number|null{
++ const boundary=scope.resetBoundaryAt??(typeof scope.expiresAt==='number'&&scope.expiresAt>0?scope.expiresAt:scope.resetQueuedAt);
++ return typeof boundary==='number'&&Number.isFinite(boundary)&&boundary>0?boundary:null;
++}
++/** Call only with independently verified same-WLAN AP association uptime. */
++export function associationAfterGuestReset(scope:Scope,uptime:number|null,observedAt=Date.now()):boolean{
++ const boundary=guestResetBoundary(scope);
++ return scope.accessMode!=='exempt'&&typeof scope.expiresAt==='number'&&Number.isFinite(scope.expiresAt)&&scope.expiresAt>=0&&scope.expiresAt<=observedAt&&boundary!==null&&boundary<=observedAt&&typeof uptime==='number'&&Number.isFinite(uptime)&&uptime>=0&&observedAt-uptime*1000>=boundary+3000;
++}
++export function guestPulseEligible(scope:Scope):boolean{
++ const cutoff=Date.parse(process.env.UNIFI_PORTAL_RESET_PULSE_AFTER??''),boundary=guestResetBoundary(scope),now=Date.now();
++ return Number.isFinite(cutoff)&&scope.accessMode!=='exempt'&&typeof scope.expiresAt==='number'&&Number.isFinite(scope.expiresAt)&&scope.expiresAt>=0&&scope.expiresAt<=now&&boundary!==null&&boundary>=cutoff&&boundary<=now+5000;
++}
+ export async function readCompletedGuestPulse(scope:Scope):Promise<{association?:PulseAssociation}|null>{
+  if(!guestPulseEligible(scope))return null;const row=await prisma.systemSetting.findUnique({where:{key:keyFor(scope)}});if(!row)return null;const p=intent(row.value);return p.connectionId===scope.connectionId&&p.site===scope.site&&p.mac===scope.mac&&p.status==='done'&&p.completed&&p.generation===generation(scope)?{association:p.association}:null;
+ }
+--- a/src/lib/network/unifi-guest-reconnect.ts
++++ b/src/lib/network/unifi-guest-reconnect.ts
+@@ -3,7 +3,7 @@
+ import {disconnectApGuest,readManagedApSnapshot,purgeApGuestMac,type ManagedApConnection} from './ap-ssh';
+ import {CampaignHotspotError,normalizeMac} from './campaign-hotspot-policy';
+ import type {CampaignSessionScope} from './campaign-sessions';
+-import {pulseUniFiGuest,guestPulseEligible,readCompletedGuestPulse} from './unifi-guest-pulse';
++import {pulseUniFiGuest,guestPulseEligible,readCompletedGuestPulse,associationAfterGuestReset,guestResetBoundary} from './unifi-guest-pulse';
+ interface Controller {siteRequest(path:string):Promise<unknown>;kickClient(mac:string):Promise<boolean>;blockClient?(mac:string):Promise<boolean>;unblockClient?(mac:string):Promise<boolean>}
+ const rows=(r:unknown):Record<string,any>[]=>{const data=(r as {data?:unknown})?.data;if(!Array.isArray(data))throw new CampaignHotspotError('Không đọc được thông tin AP.',502);return data;};
+ // Share only simultaneous reads across reset clients; no retained authorization cache.
+@@ -16,7 +16,7 @@
+  return pending;
+ }
+ /** A controller acknowledgement is not evidence that the radio actually disconnected the client. */
+-export async function reconnectUniFiGuest(client:Controller,scope:CampaignSessionScope&{resetQueuedAt?:number;expiresAt?:number},assertLease?:()=>Promise<void>,wait:(ms:number)=>Promise<void>=ms=>new Promise(r=>setTimeout(r,ms))):Promise<'reconnected'|'offline'|'skipped'>{
++export async function reconnectUniFiGuest(client:Controller,scope:CampaignSessionScope&{resetQueuedAt?:number;resetBoundaryAt?:number;expiresAt?:number},assertLease?:()=>Promise<void>,wait:(ms:number)=>Promise<void>=ms=>new Promise(r=>setTimeout(r,ms))):Promise<'reconnected'|'offline'|'skipped'>{
+  const [devices,settings]=await Promise.all([client.siteRequest('stat/device').then(rows),client.siteRequest('get/setting').then(rows)]);
+  const aps=devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===scope.apMac),mgmt=settings.find(s=>s.key==='mgmt');
+  if(aps.length!==1||!mgmt)throw new CampaignHotspotError('Chưa xác minh được điểm phát để kết nối lại.',502);
+@@ -32,9 +32,12 @@
+   const {vap,station}=found[0];
+   if(!matchesGuestVap(vap,scope.wlanId,ap.vap_table)||normalizeSsid(vap.essid)!==normalizeSsid(scope.ssid)||vap.up!==true||vap.state!=='RUN')return {state:'skipped' as const,uptime:null};
+   if(Array.isArray(dump.guestAuthorizedMacs)?dump.guestAuthorizedMacs.includes(scope.mac):station.authorized===true)throw new CampaignHotspotError('AP vẫn còn quyền Internet; sẽ thử thu hồi lại.',502);
+-  return {state:'connected' as const,uptime:typeof station.uptime==='number'&&Number.isFinite(station.uptime)&&station.uptime>=0?station.uptime:null};
++  return {state:'connected' as const,forwardingRevoked:Array.isArray(dump.guestAuthorizedMacs),uptime:typeof station.uptime==='number'&&Number.isFinite(station.uptime)&&station.uptime>=0?station.uptime:null};
+  };
+  let before=await observe();
++ // A guest who was away at reset has already rejoined. Repeating deauth now
++ // races the new Portal login; absent forwarding plus fresh association suffices.
++ if(before.state==='connected'&&before.forwardingRevoked&&associationAfterGuestReset(scope,before.uptime)){await assertLease?.();return 'reconnected';}
+  const completed=client.blockClient&&client.unblockClient&&guestPulseEligible(scope)?await readCompletedGuestPulse(scope):null;
+  if(completed?.association){
+   const witness=completed.association;
+@@ -46,7 +49,7 @@
+   }
+   throw new CampaignHotspotError('Đang chờ AP cập nhật lần nối lại; không ngắt lặp phiên đã xử lý.',502);
+  }
+- const resetAt=Math.max(scope.resetQueuedAt??0,scope.expiresAt??0),started=Date.now();
++ const resetAt=guestResetBoundary(scope)??0,started=Date.now();
+  if(before.state==='offline'&&resetAt>0&&resetAt<=started+5000&&resetAt>=started-120000){
+   // stat/sta can keep the old AP (or drop the station) across a roam. Locate
+   // the exact MAC on independently authenticated APs advertising this WLAN.
+@@ -76,6 +79,7 @@
+   }
+  }
+  if(before.state!=='connected')return before.state;
++ if(before.forwardingRevoked&&associationAfterGuestReset(scope,before.uptime)){await assertLease?.();return 'reconnected';}
+  await assertLease?.();
+  if(client.blockClient&&client.unblockClient&&await pulseUniFiGuest({siteRequest:client.siteRequest.bind(client),blockClient:client.blockClient.bind(client),unblockClient:client.unblockClient.bind(client)},scope,async()=>{await assertLease?.();},wait,{association:{apMac:input.apMac,uptime:before.uptime,observedAt:Date.now()},holdMs:10000})){
+   const after=await observe();
+@@ -117,6 +121,7 @@
+  if(found.length>1)throw new CampaignHotspotError('Thiết bị có nhiều kết nối AP; chờ đối soát.',502);
+  if(!found.length){await revoke();return;}const {v,s}=found[0];
+  if(!matchesGuestVap(v,scope.wlanId,ap.vap_table)||normalizeSsid(v.essid)!==normalizeSsid(scope.ssid)||v.up!==true||v.state!=='RUN')throw new CampaignHotspotError('Thiết bị đã chuyển mạng; không ngắt.',503);
++ if(associationAfterGuestReset(scope,typeof s.uptime==='number'?s.uptime:null)){await check();await revoke();return;}
+  const association={apMac:scope.apMac,uptime:typeof s.uptime==='number'&&Number.isFinite(s.uptime)&&s.uptime>=0?s.uptime:null,observedAt:Date.now()};
+  const handled=await pulseUniFiGuest(adapter,scope,check,undefined,{whileBlocked:revoke,association,holdMs:10000});if(!handled)await revoke();
+ }
+--- a/tests/campaign-session-management.test.ts
++++ b/tests/campaign-session-management.test.ts
+@@ -92,3 +92,10 @@
+  m.upsert.mockImplementation(async(args:any)=>{const row=await write(args);if(args.where.key==='campaignHotspot:reset:c1')m.rows.set(key,{key,value:{version:1,state:'active',campaignId:'c1',connectionId:'conn',site:'s1',wlanId:'w1',ssid:'Open',mac,apMac:'11:22:33:44:55:66',authorizedAt:Date.now(),expiresAt:Date.now()+600000,authorizationResetEpoch:args.create.value.epoch}});return row;});
+  expect(await queueCampaignDisconnect('c1',{forceReauth:true})).toEqual({queued:0,notQueued:0});expect(m.rows.get(key).value.state).toBe('active');
+ });
++
++it('keeps the actual 13:00 boundary when an offline morning guest is queued by a late sweep',async()=>{
++ const boundary=Date.parse('2026-11-08T06:00:00Z'),mac='aa:bb:cc:dd:ee:ff',key=`campaignHotspot:session:conn:s1:${mac}`;
++ const old={version:1,state:'active',campaignId:'c1',connectionId:'conn',site:'s1',wlanId:'w1',ssid:'Open',mac,apMac:'11:22:33:44:55:66',authorizedAt:boundary-3600000,expiresAt:boundary};
++ m.rows.set(key,{key,value:old});m.find.mockResolvedValue([m.rows.get(key)]);m.request.mockResolvedValue({data:[]});
++ expect(await queueCampaignDisconnect('c1',{workSessionBoundary:boundary})).toEqual({queued:1,notQueued:0});expect(m.rows.get(key).value).toMatchObject({state:'pending',expiresAt:0,resetBoundaryAt:boundary});
++});
+--- a/tests/unifi-guest-reconnect.test.ts
++++ b/tests/unifi-guest-reconnect.test.ts
+@@ -120,3 +120,43 @@
+  const {resetUniFiGuestWithPulse}=await import('@/lib/network/unifi-guest-reconnect');
+  try{await resetUniFiGuestWithPulse(client,{...scope,expiresAt:Date.now()-1} as any,async()=>{expect(inside).toBe(true);revoked=true;},async()=>{});expect(revoked).toBe(true);expect(pulse).toHaveBeenCalledWith(expect.anything(),expect.anything(),expect.anything(),undefined,expect.objectContaining({holdMs:10000,association:expect.objectContaining({apMac:scope.apMac,uptime:100})}));}finally{completed.mockRestore();pulse.mockRestore();delete process.env.UNIFI_PORTAL_RESET_PULSE_AFTER;delete process.env.UNIFI_PORTAL_RESET_ATOMIC_MACS;}
+ });
++
++it('does not kick an offline-at-reset guest returning at 13:02 with fresh AP association and revoked forwarding',async()=>{
++ const now=Date.parse('2026-11-08T06:02:00Z'),boundary=Date.parse('2026-11-08T06:00:00Z');const clock=vi.spyOn(Date,'now').mockReturnValue(now);
++ const d:any=dump(10);d.guestAuthorizedMacs=[];m.read.mockResolvedValue(d);
++ try{expect(await reconnectUniFiGuest(client,{...scope,expiresAt:0,resetQueuedAt:boundary,resetBoundaryAt:boundary} as any)).toBe('reconnected');expect(client.kickClient).not.toHaveBeenCalled();expect(m.disconnect).not.toHaveBeenCalled();}finally{clock.mockRestore();}
++});
++it('keeps the old reset eligible for a pulse even though its expiry intent uses zero',async()=>{
++ const {guestPulseEligible}=await import('@/lib/network/unifi-guest-pulse');process.env.UNIFI_PORTAL_RESET_PULSE_AFTER='2026-11-06T00:00:00Z';
++ try{expect(guestPulseEligible({...scope,expiresAt:0,resetQueuedAt:Date.now()-120000})).toBe(true);}finally{delete process.env.UNIFI_PORTAL_RESET_PULSE_AFTER;}
++});
++it('revokes old rights but never pulses a verified post-boundary association during late reset reconciliation',async()=>{
++ const now=Date.parse('2026-11-08T06:02:00Z'),boundary=Date.parse('2026-11-08T06:00:00Z'),clock=vi.spyOn(Date,'now').mockReturnValue(now);
++ process.env.UNIFI_PORTAL_RESET_ATOMIC_MACS='*';process.env.UNIFI_PORTAL_RESET_PULSE_AFTER='2026-11-06T00:00:00Z';
++ const p=await import('@/lib/network/unifi-guest-pulse'),pulse=vi.spyOn(p,'pulseUniFiGuest').mockResolvedValue(true),completed=vi.spyOn(p,'readCompletedGuestPulse').mockResolvedValue(null);
++ client.blockClient=vi.fn();client.unblockClient=vi.fn();const d:any=dump(10);d.guestAuthorizedMacs=[scope.mac];m.read.mockResolvedValue(d);const revoke=vi.fn();
++ const {resetUniFiGuestWithPulse}=await import('@/lib/network/unifi-guest-reconnect');
++ try{await resetUniFiGuestWithPulse(client,{...scope,expiresAt:boundary,resetQueuedAt:now-1000,resetBoundaryAt:boundary} as any,revoke,async()=>{});expect(revoke).toHaveBeenCalledTimes(1);expect(pulse).not.toHaveBeenCalled();}finally{clock.mockRestore();pulse.mockRestore();completed.mockRestore();delete process.env.UNIFI_PORTAL_RESET_ATOMIC_MACS;delete process.env.UNIFI_PORTAL_RESET_PULSE_AFTER;}
++});
++it.each([undefined,130,NaN])('does not infer a new post-reset association from missing, old, or invalid uptime %s',async uptime=>{
++ const now=Date.parse('2026-11-08T06:02:00Z'),boundary=now-120000,clock=vi.spyOn(Date,'now').mockReturnValue(now);
++ const d:any=dump(100);d.vap_table[0].sta_table[0].uptime=uptime;d.guestAuthorizedMacs=[];m.read.mockResolvedValueOnce(d).mockResolvedValueOnce(dump());
++ try{expect(await reconnectUniFiGuest(client,{...scope,expiresAt:0,resetBoundaryAt:boundary} as any)).toBe('reconnected');expect(client.kickClient).toHaveBeenCalledTimes(1);}finally{clock.mockRestore();}
++});
++it('requires forwarding-set proof and a retained MAC lease before treating a returning guest as already reconnected',async()=>{
++ const now=Date.parse('2026-11-08T06:02:00Z'),boundary=now-120000,clock=vi.spyOn(Date,'now').mockReturnValue(now);
++ try{m.read.mockResolvedValueOnce(dump(10)).mockResolvedValueOnce(dump());expect(await reconnectUniFiGuest(client,{...scope,expiresAt:0,resetBoundaryAt:boundary} as any)).toBe('reconnected');expect(client.kickClient).toHaveBeenCalledTimes(1);
++  client.kickClient.mockClear();const d:any=dump(10);d.guestAuthorizedMacs=[];m.read.mockResolvedValue(d);
++  await expect(reconnectUniFiGuest(client,{...scope,expiresAt:0,resetBoundaryAt:boundary} as any,async()=>{throw Error('lease lost')})).rejects.toThrow('lease lost');expect(client.kickClient).not.toHaveBeenCalled();
++ }finally{clock.mockRestore();}
++});
++it.each(['2026-11-08T06:00:00Z','2026-11-08T17:59:00Z'])('recognizes a fresh returning association after either daily reset boundary %s',async stamp=>{
++ const boundary=Date.parse(stamp),clock=vi.spyOn(Date,'now').mockReturnValue(boundary+120000),d:any=dump(5);d.guestAuthorizedMacs=[];m.read.mockResolvedValue(d);
++ try{expect(await reconnectUniFiGuest(client,{...scope,expiresAt:0,resetQueuedAt:boundary+90000,resetBoundaryAt:boundary} as any)).toBe('reconnected');expect(client.kickClient).not.toHaveBeenCalled();}finally{clock.mockRestore();}
++});
++it('still pulses an old continuously connected association at the scheduled zero-expiry reset',async()=>{
++ const boundary=Date.parse('2026-11-08T06:00:00Z'),clock=vi.spyOn(Date,'now').mockReturnValue(boundary+120000);
++ process.env.UNIFI_PORTAL_RESET_PULSE_AFTER='2026-11-06T00:00:00Z';const p=await import('@/lib/network/unifi-guest-pulse'),pulse=vi.spyOn(p,'pulseUniFiGuest').mockResolvedValue(true),completed=vi.spyOn(p,'readCompletedGuestPulse').mockResolvedValue(null);
++ const d:any=dump(7200);d.guestAuthorizedMacs=[];client.blockClient=vi.fn();client.unblockClient=vi.fn();m.read.mockResolvedValueOnce(d).mockResolvedValueOnce(dump());
++ try{expect(await reconnectUniFiGuest(client,{...scope,expiresAt:0,resetQueuedAt:boundary+1000,resetBoundaryAt:boundary} as any,undefined,async()=>{})).toBe('reconnected');expect(pulse).toHaveBeenCalledWith(expect.anything(),expect.anything(),expect.anything(),expect.anything(),expect.objectContaining({holdMs:10000}));expect(client.kickClient).not.toHaveBeenCalled();}finally{pulse.mockRestore();completed.mockRestore();clock.mockRestore();delete process.env.UNIFI_PORTAL_RESET_PULSE_AFTER;}
++});
+--- a/tests/campaign-sessions.test.ts
++++ b/tests/campaign-sessions.test.ts
+@@ -510,3 +510,14 @@
+  client.authorizeGuest.mockImplementation(async()=>{m.rows.set('campaignHotspot:reset:c1',{value:{version:1,epoch:'reset-during-retry'}});return true;});
+  await expect(grant()).rejects.toMatchObject({status:403});expect(client.unauthorizeGuest).toHaveBeenCalledWith(scope.mac);expect(m.rows.get(sessionKey(scope)).value.state).toBe('pending');
+ });
++it('re-authenticates a guest who leaves at noon and returns at 13:02 without an old expiry job revoking the new period',async()=>{
++ workPolicy();await grant();const key=sessionKey(scope),morning=structuredClone(m.rows.get(key).value);
++ client.reconnectGuest=vi.fn().mockResolvedValue('offline');const station=live;live=null;vi.setSystemTime('2026-10-29T06:00:00Z');
++ expect(await expireTimedGuest(key,client,morning)).toBe('waiting');const queued=structuredClone(m.rows.get(key).value);
++ vi.setSystemTime('2026-10-29T06:02:00Z');live={...station,authorized:false,ap_mac:'22:33:44:55:66:88'};
++ await authorizeTimedGuest({...scope,apMac:live.ap_mac},client,end,async()=>live);const afternoon=structuredClone(m.rows.get(key).value);
++ expect(afternoon).toMatchObject({state:'active',authorizedAt:Date.parse('2026-10-29T06:02:00Z'),authorizationPendingUntil:0});expect(afternoon.expiresAt).toBe(Date.parse('2026-10-29T17:59:00Z'));
++ client.unauthorizeGuest.mockClear();client.reconnectGuest.mockClear();
++ expect(await expireTimedGuest(key,client,morning)).toBe('not-due');expect(await expireTimedGuest(key,client,queued)).toBe('not-due');
++ expect(client.unauthorizeGuest).not.toHaveBeenCalled();expect(client.reconnectGuest).not.toHaveBeenCalled();expect(client.kickClient).not.toHaveBeenCalled();expect(m.rows.get(key).value).toEqual(afternoon);
++});

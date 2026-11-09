@@ -1,12 +1,13 @@
 'use client';
 
+import {portalImageSource} from '@/lib/portal-images';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { materializeElement, mediaUrl, variantForWidth, screenSurface, flowNode, toDocument, type TemplateDocumentV2, type DeviceVariant, type Viewport, type RenderMode, type DesignNode, type DesignSection, type ScreenId, type PreviewTarget, type GateScreenId, type DecorationElement } from '@/lib/template-document';
 import type { PortalParams, TemplateElement, VideoGateElement, AttendanceGateElement, AnnouncementElement } from '@/types';
 import { RenderElement, resolveShadowStyle, resolveBorderStyle, applyColorOpacity, buildMediaFilterCss } from './PortalRenderer';
 import FlowGate from './FlowGate';
 import { presetBackground } from '@/lib/preset-backgrounds';
-import { nextFlowScreen, MOCK_ATTENDANCE_SESSION, type AttendanceContext, type SimulationOutcome } from './flow-runtime';
+import { nextFlowScreen, completeFlowGate, MOCK_ATTENDANCE_SESSION, type AttendanceContext, type SimulationOutcome } from './flow-runtime';
 
 function buildPatternStyle(pattern?: string, color = 'rgba(255,255,255,0.28)', opacity = 0.35): React.CSSProperties | null {
   if (!pattern || pattern === 'none') return null;
@@ -164,8 +165,8 @@ export default function DocumentRenderer({ document, variant, viewport, mode = '
   const surface = screenSurface(design,activeScreen);
   const controller = activeScreen==='portal'?undefined:flowNode(design,activeScreen);
   const disabled = activeScreen!=='portal'&&(!controller || controller.hidden || !controller.element.enabled);
-  const inactiveMeeting = mode!=='edit'&&activeScreen==='attendance_gate'&&(!context || context.session.status!=='ACTIVE'||context.isAlreadyRegistered);
-  function finish(gate:GateScreenId) {setCompleted(previous=>previous.includes(gate)?previous:[...previous,gate]);setResult(mode==='simulate'&&previewTarget!=='flow'?'Màn hình đã hoàn tất (mô phỏng).':'');}
+  const inactiveMeeting = mode!=='edit'&&activeScreen==='attendance_gate'&&(!context || !['READY','ACTIVE'].includes(context.session.status)||context.isAlreadyRegistered);
+  function finish(gate:GateScreenId,reason?:'guest') {setCompleted(previous=>completeFlowGate(previous,gate,reason));setResult(mode==='simulate'&&previewTarget!=='flow'?'Màn hình đã hoàn tất (mô phỏng).':'');}
   function simulateConnect() {setResult(outcome==='success'?'Đã kết nối thành công (mô phỏng).':outcome==='error'?'Không thể kết nối. Hãy thử lại (mô phỏng).':'Đang chờ kết nối (mô phỏng)…');}
   function nodeView(node:DesignNode,section:DesignSection,absolute:boolean,nested=false):React.ReactNode {
     if(node.hidden || !node.element.enabled)return null;
@@ -180,13 +181,13 @@ export default function DocumentRenderer({ document, variant, viewport, mode = '
     const gate = core?flowNode(design,element.screen):undefined;
     return <div key={node.id} data-node-id={node.id} data-section-id={section.id} aria-selected={mode==='edit'?selectedNodeId===node.id:undefined} onClick={mode==='edit'?event=>{event.stopPropagation();onSelectNode?.(node.id,section.id);}:undefined} style={{position:absolute?'absolute':'relative',zIndex:mode==='edit'&&nested?31:undefined,left:absolute?node.layout.x:undefined,top:absolute?node.layout.y:undefined,width:node.layout.width,maxWidth:absolute?undefined:'100%',alignSelf:!absolute&&node.grid&&mediaHeight?'center':undefined,gridColumn:!absolute&&node.grid?`${node.grid.column} / span ${node.grid.columnSpan||1}`:undefined,gridRow:!absolute&&node.grid?`${node.grid.row} / span ${node.grid.rowSpan||1}`:undefined,height:absolute||mediaHeight||core&&!autoCore?node.layout.height:'auto',minWidth:0,transform:`rotate(${node.layout.rotation}deg)`,overflowWrap:'anywhere'}}>
       <div style={{pointerEvents:mode==='edit'?'none':undefined,height:absolute||mediaHeight||core&&!autoCore?'100%':undefined}}>
-        {core&&gate ? <FlowGate key={`${element.screen}-${device}-${restart}`} element={materializeElement(gate) as VideoGateElement|AttendanceGateElement|AnnouncementElement} screen={element.screen} mode={mode} params={params} portalSessionId={portalSessionId} attendanceContext={context} isDesktop={device!=='mobile'} outcome={outcome} autoHeight={autoCore} onDone={()=>finish(element.screen)} onResult={setResult} /> : element.type==='container'||element.type==='shape'||element.type==='divider'?renderDecorationElement(element):<RenderElement element={element as TemplateElement} params={params} isPreview={mode!=='live'} isDesktop={device!=='mobile'} campaignId={campaignId} redirectUrl={redirectUrl} portalSessionId={portalSessionId} autoPlayTrigger={mode!=='edit'&&activeScreen==='portal'?1:0} onSimulateConnect={mode==='simulate'?simulateConnect:undefined} onConnectionStart={onConnectionStart} />}
+        {core&&gate ? <FlowGate key={`${element.screen}-${device}-${restart}`} element={materializeElement(gate) as VideoGateElement|AttendanceGateElement|AnnouncementElement} screen={element.screen} mode={mode} params={params} portalSessionId={portalSessionId} attendanceContext={context} isDesktop={device!=='mobile'} outcome={outcome} autoHeight={autoCore} onDone={reason=>finish(element.screen,reason)} onResult={setResult} /> : element.type==='container'||element.type==='shape'||element.type==='divider'?renderDecorationElement(element):<RenderElement element={element as TemplateElement} params={params} isPreview={mode!=='live'} isDesktop={device!=='mobile'} campaignId={campaignId} redirectUrl={redirectUrl} portalSessionId={portalSessionId} autoPlayTrigger={mode!=='edit'&&activeScreen==='portal'?1:0} onSimulateConnect={mode==='simulate'?simulateConnect:undefined} onConnectionStart={onConnectionStart} />}
       </div>
       {renderNodeOverlay?.(node,section)}
       {node.children?.map(child=>nodeView(child,section,true,true))}
     </div>;
   }
-  const bg=surface.background;const storedImage=mediaUrl(surface.backgroundMedia.image);const bundledBackground=presetBackground(storedImage,device);const image=bundledBackground||storedImage;const video=mediaUrl(surface.backgroundMedia.video);
+  const bg=surface.background;const storedImage=mediaUrl(surface.backgroundMedia.image);const bundledBackground=presetBackground(storedImage,device);const image=portalImageSource(bundledBackground||storedImage||'',device==='desktop');const video=mediaUrl(surface.backgroundMedia.video);
   const surfaceGradient = bg.bgMode === 'gradient'
     ? (bg.gradient || (bg.gradientFrom || bg.gradientTo
         ? `linear-gradient(${bg.gradientAngle ?? 135}deg, ${bg.gradientFrom || bg.color || '#0f172a'} 0%, ${bg.gradientVia ? `${bg.gradientVia} 50%, ` : ''}${bg.gradientTo || '#2563eb'} 100%)`

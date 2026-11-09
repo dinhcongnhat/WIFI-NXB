@@ -122,36 +122,36 @@ export default function CmsLeftSidebar({
       desc: string;
     }[];
   }[] = [
-    {
-      category: 'Nội dung',
-      items: [
-        { type: 'logo', label: 'Logo', icon: Sparkles, desc: 'Biểu trưng thương hiệu' },
-        { type: 'title', label: 'Tiêu đề', icon: Type, desc: 'Dòng chữ nổi bật chào đón' },
-        { type: 'description', label: 'Mô tả', icon: AlignLeft, desc: 'Đoạn văn hướng dẫn/giới thiệu' },
-        { type: 'image', label: 'Hình ảnh', icon: ImageIcon, desc: 'Ảnh đơn lẻ banner/sản phẩm' },
-        { type: 'image_slider', label: 'Slider ảnh', icon: Sliders, desc: 'Bộ sưu tập ảnh tự chạy' },
-        { type: 'video', label: 'Video', icon: Video, desc: 'Video phát nền hoặc tương tác' },
-      ],
-    },
-    {
-      category: 'Luồng WiFi Marketing',
-      items: [
-        { type: 'connect_button', label: 'Nút kết nối WiFi', icon: Radio, desc: 'Bắt buộc - nút cấp quyền truy cập' },
-        { type: 'attendance_gate', label: 'Điểm danh họp', icon: UserCheck, desc: 'Điền Họ tên & Phòng ban trước khi kết nối' },
-        { type: 'video_gate', label: 'Video Gate', icon: Film, desc: 'Xem video bắt buộc trước khi kết nối' },
-        { type: 'announcement', label: 'Thông báo', icon: Megaphone, desc: 'Popup quảng bá tin tức/ưu đãi' },
-      ],
-    },
-    {
-      category: 'Cấu trúc & Trang trí',
-      items: [
-        { type: 'container', label: 'Thẻ nền (Khung chứa)', icon: Box, desc: 'Khung mờ bo góc gom nhóm các phần tử' },
-        { type: 'spacer', label: 'Khoảng trống', icon: Square, desc: 'Khoảng cách đệm giữa các mục' },
-        { type: 'divider', label: 'Đường kẻ phân đoạn', icon: Minus, desc: 'Đường phân cách mảnh tinh tế' },
-        { type: 'shape', label: 'Hình khối', icon: Columns, desc: 'Khối màu trang trí bo góc' },
-      ],
-    },
-  ];
+      {
+        category: 'Nội dung',
+        items: [
+          { type: 'logo', label: 'Logo', icon: Sparkles, desc: 'Biểu trưng thương hiệu' },
+          { type: 'title', label: 'Tiêu đề', icon: Type, desc: 'Dòng chữ nổi bật chào đón' },
+          { type: 'description', label: 'Mô tả', icon: AlignLeft, desc: 'Đoạn văn hướng dẫn/giới thiệu' },
+          { type: 'image', label: 'Hình ảnh', icon: ImageIcon, desc: 'Ảnh đơn lẻ banner/sản phẩm' },
+          { type: 'image_slider', label: 'Slider ảnh', icon: Sliders, desc: 'Bộ sưu tập ảnh tự chạy' },
+          { type: 'video', label: 'Video', icon: Video, desc: 'Video phát nền hoặc tương tác' },
+        ],
+      },
+      {
+        category: 'Luồng WiFi Marketing',
+        items: [
+          { type: 'connect_button', label: 'Nút kết nối WiFi', icon: Radio, desc: 'Bắt buộc - nút cấp quyền truy cập' },
+          { type: 'attendance_gate', label: 'Điểm danh họp', icon: UserCheck, desc: 'Điền Họ tên & Phòng ban trước khi kết nối' },
+          { type: 'video_gate', label: 'Video Gate', icon: Film, desc: 'Xem video bắt buộc trước khi kết nối' },
+          { type: 'announcement', label: 'Thông báo', icon: Megaphone, desc: 'Popup quảng bá tin tức/ưu đãi' },
+        ],
+      },
+      {
+        category: 'Cấu trúc & Trang trí',
+        items: [
+          { type: 'container', label: 'Thẻ nền (Khung chứa)', icon: Box, desc: 'Khung mờ bo góc gom nhóm các phần tử' },
+          { type: 'spacer', label: 'Khoảng trống', icon: Square, desc: 'Khoảng cách đệm giữa các mục' },
+          { type: 'divider', label: 'Đường kẻ phân đoạn', icon: Minus, desc: 'Đường phân cách mảnh tinh tế' },
+          { type: 'shape', label: 'Hình khối', icon: Columns, desc: 'Khối màu trang trí bo góc' },
+        ],
+      },
+    ];
 
   const filteredCategories = componentCategories
     .map((cat) => ({
@@ -179,11 +179,10 @@ export default function CmsLeftSidebar({
               setActiveTab('components');
               setIsCollapsed(false);
             }}
-            className={`p-2 rounded-lg transition-colors ${
-              activeTab === 'components'
+            className={`p-2 rounded-lg transition-colors ${activeTab === 'components'
                 ? 'bg-blue-600 text-white'
                 : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
-            }`}
+              }`}
             title="Thư viện thành phần"
           >
             <Component className="w-4 h-4" />
@@ -193,11 +192,10 @@ export default function CmsLeftSidebar({
               setActiveTab('layers');
               setIsCollapsed(false);
             }}
-            className={`p-2 rounded-lg transition-colors ${
-              activeTab === 'layers'
+            className={`p-2 rounded-lg transition-colors ${activeTab === 'layers'
                 ? 'bg-blue-600 text-white'
                 : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
-            }`}
+              }`}
             title="Cây lớp"
           >
             <Layers className="w-4 h-4" />
@@ -207,11 +205,10 @@ export default function CmsLeftSidebar({
               setActiveTab('media');
               setIsCollapsed(false);
             }}
-            className={`p-2 rounded-lg transition-colors ${
-              activeTab === 'media'
+            className={`p-2 rounded-lg transition-colors ${activeTab === 'media'
                 ? 'bg-blue-600 text-white'
                 : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
-            }`}
+              }`}
             title="Thư viện Media"
           >
             <ImageIcon className="w-4 h-4" />
@@ -228,33 +225,30 @@ export default function CmsLeftSidebar({
         <div className="flex min-w-0 items-center gap-0.5">
           <button
             onClick={() => setActiveTab('components')}
-            className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-medium transition-colors ${
-              activeTab === 'components'
+            className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-medium transition-colors ${activeTab === 'components'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-            }`}
+              }`}
           >
             <Component className="w-3.5 h-3.5" />
             <span>Thành phần</span>
           </button>
           <button
             onClick={() => setActiveTab('layers')}
-            className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-medium transition-colors ${
-              activeTab === 'layers'
+            className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-medium transition-colors ${activeTab === 'layers'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-            }`}
+              }`}
           >
             <Layers className="w-3.5 h-3.5" />
             <span>Lớp ({activeVariant.sections.flatMap((s) => flattenNodes(s.nodes)).length})</span>
           </button>
           <button
             onClick={() => setActiveTab('media')}
-            className={`p-1.5 rounded-lg text-xs transition-colors ${
-              activeTab === 'media'
+            className={`p-1.5 rounded-lg text-xs transition-colors ${activeTab === 'media'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-            }`}
+              }`}
             title="Thư viện media"
           >
             <ImageIcon className="w-3.5 h-3.5" />
@@ -361,11 +355,10 @@ export default function CmsLeftSidebar({
               return (
                 <div
                   key={section.id}
-                  className={`rounded-xl border transition-all ${
-                    isSectionSelected
+                  className={`rounded-xl border transition-all ${isSectionSelected
                       ? 'border-blue-500/50 bg-slate-50'
                       : 'border-slate-200 bg-white/80'
-                  }`}
+                    }`}
                 >
                   {/* Section Bar */}
                   <div
@@ -380,11 +373,10 @@ export default function CmsLeftSidebar({
                         {section.name || `Section ${sIndex + 1}`}
                       </span>
                       <span
-                        className={`text-[9px] px-1.5 py-0.5 rounded font-mono ${
-                          section.mode === 'freeform'
+                        className={`text-[9px] px-1.5 py-0.5 rounded font-mono ${section.mode === 'freeform'
                             ? 'bg-emerald-50 text-emerald-600 border border-emerald-200'
                             : 'bg-blue-50 text-blue-600 border border-blue-200'
-                        }`}
+                          }`}
                       >
                         {section.mode}
                       </span>
@@ -475,24 +467,19 @@ export default function CmsLeftSidebar({
                               e.stopPropagation();
                               onSelectNode(node.id, section.id, e.ctrlKey || e.metaKey || e.shiftKey);
                             }}
-                            className={`group relative flex items-center justify-between px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-all ${
-                              isDragging ? 'opacity-40 border border-dashed border-blue-400' : ''
-                            } ${
-                              isOver && dropPosition === 'before' ? 'border-t-2 border-blue-500' : ''
-                            } ${
-                              isOver && dropPosition === 'after' ? 'border-b-2 border-blue-500' : ''
-                            } ${
-                              isNodeSelected
+                            className={`group relative flex items-center justify-between px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-all ${isDragging ? 'opacity-40 border border-dashed border-blue-400' : ''
+                              } ${isOver && dropPosition === 'before' ? 'border-t-2 border-blue-500' : ''
+                              } ${isOver && dropPosition === 'after' ? 'border-b-2 border-blue-500' : ''
+                              } ${isNodeSelected
                                 ? 'bg-blue-600 text-white font-medium shadow-2xs'
                                 : 'text-slate-700 hover:bg-slate-100'
-                            }`}
+                              }`}
                           >
                             <div className="flex items-center gap-1.5 truncate flex-1 min-w-0">
                               <span title="Giữ chuột và kéo để thay đổi thứ tự lớp" className="flex items-center">
                                 <GripVertical
-                                  className={`w-3.5 h-3.5 shrink-0 cursor-grab active:cursor-grabbing ${
-                                    isNodeSelected ? 'text-blue-200' : 'text-slate-400 group-hover:text-slate-600'
-                                  }`}
+                                  className={`w-3.5 h-3.5 shrink-0 cursor-grab active:cursor-grabbing ${isNodeSelected ? 'text-blue-200' : 'text-slate-400 group-hover:text-slate-600'
+                                    }`}
                                 />
                               </span>
                               {editingNodeId === node.id ? (

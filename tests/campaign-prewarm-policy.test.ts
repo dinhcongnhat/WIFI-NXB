@@ -1,0 +1,9 @@
+import {it,expect} from 'vitest';
+import {apFloor,warmTargetRank,parseWarmMark,shouldQueuePrewarm} from '@/lib/network/campaign-prewarm-policy';
+it.each([['HL - T6',6],['HL- T8',8],['T5-501-2',5],['T5 - 501-1',5],['PHÒNG HỌP 902',9],['PHÒNG HỌP T11 - 2',11],['T1 - Sảnh',1],['Unknown',null]])('maps known floor naming without treating transmit power as permission: %s',(name,floor)=>expect(apFloor(name)).toBe(floor));
+it('prepares the hallway before other rooms when leaving a room',()=>expect(warmTargetRank('T6 - 601','HL - T6')).toBeLessThan(warmTargetRank('T6 - 601','T6 - 607')));
+it('prepares same-floor rooms before a different-floor hallway',()=>expect(warmTargetRank('HL - T6','T6 - 607')).toBeLessThan(warmTargetRank('HL - T6','HL - T5')));
+it('bounds acknowledgements while waiting for actual AP cache evidence',()=>{const m={generation:'g',deadline:100000,sentAt:100,accepted:true};expect(shouldQueuePrewarm(m,'g',100000,false,200)).toBe(false);expect(shouldQueuePrewarm(m,'g',100000,false,45101)).toBe(true);expect(shouldQueuePrewarm(m,'g',100000,true,45101)).toBe(false)});
+it('never reuses an old consent/reset/deadline marker even if a MAC remains in the AP set',()=>{const m={generation:'old',deadline:100000,sentAt:100,accepted:true};expect(shouldQueuePrewarm(m,'new',100000,true,200)).toBe(true);expect(shouldQueuePrewarm(m,'old',90000,true,200)).toBe(true)});
+it('does not repeatedly send ambiguous native operations within their retry window',()=>{const m={generation:'g',deadline:100000,sentAt:100,accepted:false};expect(shouldQueuePrewarm(m,'g',100000,true,200)).toBe(false);expect(shouldQueuePrewarm(m,'g',100000,true,15101)).toBe(true)});
+it.each(['bad','{}','null','{"generation":"g","deadline":1,"sentAt":2,"accepted":"true"}'])('does not trust malformed cached markers: %s',s=>expect(parseWarmMark(s)).toBe(null));

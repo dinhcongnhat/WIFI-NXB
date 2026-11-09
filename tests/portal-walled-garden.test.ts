@@ -1,6 +1,6 @@
 import {expect,it} from 'vitest';
 import {portalAddressPatch} from '@/lib/network/portal-walled-garden';
-const settings={portal_enabled:true,auth:'custom',custom_ip:'192.168.1.253',allowed_subnet_1:'192.168.1.253/32',allowed_subnet_2:'solutionai.com.vn'};
+const settings={portal_enabled:true,auth:'custom',custom_ip:'192.168.1.253',allowed_subnet_1:'192.168.1.253/32',allowed_subnet_2:'wifi.nxbctqg.net'};
 it('allows every resolved IPv4 without relying on an AP DNS cache or overwriting existing entries',()=>{
  expect(portalAddressPatch(settings,['104.21.51.90','172.67.177.252'])).toEqual({allowed_subnet_3:'104.21.51.90/32',allowed_subnet_4:'172.67.177.252/32'});
  const updated={...settings,allowed_subnet_3:'104.21.51.90/32',allowed_subnet_4:'172.67.177.252/32'};expect(portalAddressPatch(updated,['172.67.177.252','104.21.51.90'])).toEqual({});

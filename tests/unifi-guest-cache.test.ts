@@ -36,3 +36,7 @@ it('prioritizes the connected AP and bounds cache cleanup so a timer does not wa
  const pending=await clearUniFiGuestCache({siteRequest:m.read},{...scope,apMac:current});
  expect(m.purge.mock.calls[0][0].apMac).toBe(current);expect(m.purge.mock.calls.length).toBeLessThanOrEqual(3);expect(pending.length).toBeGreaterThanOrEqual(5);
 });
+it('selects APs by global WLAN identity when a local slot id is also present',async()=>{
+ m.read.mockImplementation(async(path:string)=>({data:path==='stat/device'?[{type:'uap',mac:scope.apMac,ip:'192.168.0.80',state:1,vap_table:[{id:'3',wlanconf_id:'w1',essid:'Open',is_guest:true}]}]:[{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]}));
+ expect(await clearUniFiGuestCache({siteRequest:m.read},scope)).toEqual([]);expect(m.purge).toHaveBeenCalledTimes(1);
+});

@@ -6,13 +6,16 @@ import { detectDeviceVendor } from '@/lib/attendance/constants';
 import { broadcastSessionUpdate } from '@/lib/attendance/monitor';
 import { lockAttendanceSession } from '@/lib/attendance/locking';
 import { AttendanceInputError } from '@/lib/attendance/session-validation';
-import { normalizedMac } from '@/lib/attendance/observations';
+import { effectiveDurationSeconds, normalizedMac } from '@/lib/attendance/observations';
+import { readMeetingSettings } from '@/lib/attendance/meeting-settings';
 export const dynamic='force-dynamic';
-async function handleGET(req:NextRequest,{params}:{params:{id:string}}){
+async function handleGET(req:NextRequest,{params: routeParams}:{params:Promise<{id:string}>}){
+  const params = await routeParams;
   const registrations=await prisma.attendanceRegistration.findMany({where:{sessionId:params.id},orderBy:{createdAt:'desc'},include:{intervals:{orderBy:{joinedAt:'desc'}},deviceHistories:{orderBy:{createdAt:'desc'}}}});
   return NextResponse.json({success:true,data:registrations});
 }
-async function handlePATCH(req:NextRequest,{params}:{params:{id:string}}){
+async function handlePATCH(req:NextRequest,{params: routeParams}:{params:Promise<{id:string}>}){
+  const params = await routeParams;
   try{
     const body=await req.json();
     if(typeof body.registrationId!=='string' || !body.registrationId)throw new AttendanceInputError('Thiếu mã người tham dự.');
@@ -34,10 +37,15 @@ async function handlePATCH(req:NextRequest,{params}:{params:{id:string}}){
         if(session.status==='ENDED')throw new AttendanceInputError('Buổi họp đã kết thúc, không thể đổi thiết bị.',409);
         if(typeof body.reason!=='string' || !body.reason.trim())throw new AttendanceInputError('Vui lòng nhập lý do đổi thiết bị.');
         if(await tx.attendanceRegistration.findFirst({where:{sessionId:params.id,primaryMac:newMac,NOT:{id:reg.id}}}))throw new AttendanceInputError('MAC này đã thuộc đại biểu khác trong buổi họp.',409);
+        const settings=await readMeetingSettings(tx,params.id);
+        const effectiveNow=new Date(Math.max(now.getTime(),new Date(session.startTime).getTime()));
         Object.assign(data,{primaryMac:newMac,deviceVendor:detectDeviceVendor(newMac),status:'UNKNOWN',currentApMac:null,currentRssi:null,lastSeenAt:null,absentStartedAt:null,consecutiveMissCount:0});
         const intervals=await tx.attendanceInterval.findMany({where:{registrationId:reg.id,leftAt:null}});
-        for(const interval of intervals)await tx.attendanceInterval.update({where:{id:interval.id},data:{leftAt:now,durationSeconds:Math.max(0,Math.floor((now.getTime()-interval.joinedAt.getTime())/1000))}});
-        await tx.attendanceInterval.create({data:{registrationId:reg.id,joinedAt:now,status:'UNKNOWN'}});
+        for(const interval of intervals){
+          const leftAt=new Date(Math.max(effectiveNow.getTime(),new Date(interval.joinedAt).getTime()));
+          await tx.attendanceInterval.update({where:{id:interval.id},data:{leftAt,durationSeconds:effectiveDurationSeconds(interval.joinedAt,leftAt,settings.breaks,session.startTime,leftAt)}});
+        }
+        await tx.attendanceInterval.create({data:{registrationId:reg.id,joinedAt:effectiveNow,status:'UNKNOWN'}});
         const performedBy=String(actor?.username || actor?.id || 'Quản trị');
         await tx.attendanceDeviceHistory.create({data:{registrationId:reg.id,oldMac:reg.primaryMac,newMac,reason:body.reason.trim(),performedBy,createdAt:now}});
         await tx.attendanceLog.create({data:{sessionId:params.id,registrationId:reg.id,type:'DEVICE_CHANGE',message:`Đã đổi thiết bị cho ${reg.displayName}; chờ Controller xác nhận kết nối mới.`,details:{oldMac:reg.primaryMac,newMac,reason:body.reason.trim(),performedBy},createdAt:now}});

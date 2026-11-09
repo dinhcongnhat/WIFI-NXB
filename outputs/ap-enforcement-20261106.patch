@@ -1,0 +1,69 @@
+--- a/src/lib/network/campaign-sessions.ts
++++ b/src/lib/network/campaign-sessions.ts
+@@ -81,7 +81,9 @@
+   const record=await prisma.systemSetting.findUnique({where:{key}});let prior=record?parseGuestSession(record.value):null;const policy=readSessionPolicyConfig((await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(scope.campaignId)}}))?.value);if(prior?.campaignId===scope.campaignId)prior={...prior,expiresAt:workSessionDeadline(prior,policy)};
+   const startingEpoch=await campaignResetEpoch(prisma,scope.campaignId);
+   if(expectedResetEpoch!==undefined&&startingEpoch!==expectedResetEpoch)throw new CampaignHotspotError('Phiên portal đã bị Reset. Vui lòng mở lại trang WiFi.',403);
+-  const current=await readLive(prior?.state==='pending');
++  // Every success path, including an existing active grant, must confirm the
++  // current AP's enforcement rather than trusting a lagging controller inform.
++  const current=await readLive(true);
+   const exempt=await readDeviceExemption(scope);
+   const assertWorkSessionCurrent=async(deadline:number)=>{
+    if(exempt)return;
+--- a/src/lib/network/unifi-portal-association.ts
++++ b/src/lib/network/unifi-portal-association.ts
+@@ -17,7 +17,7 @@
+  if(matches.length!==1)throw new CampaignHotspotError('Ambiguous live AP association');
+  const {vap,station}=matches[0];
+  if(!matchesGuestVap(vap,wlanId,controllerVaps)||normalizeSsid(vap.essid)!==normalizeSsid(context.ssid)||vap.up!==true||vap.state!=='RUN')throw new CampaignHotspotError('Live AP association does not match the campaign WLAN');
+- return validGuestClient({...context},[{mac:station.mac,ap_mac:dump.mac,essid:vap.essid,wlanconf_id:wlanId,is_wired:false,authorized:station.authorized===true,ip:station.ip}],context.unifiSite);
++ return validGuestClient({...context},[{mac:station.mac,ap_mac:dump.mac,essid:vap.essid,wlanconf_id:wlanId,is_wired:false,authorized:station.authorized===true&&(!Array.isArray(dump.guestAuthorizedMacs)?dump.guestAuthorizedMacs===undefined:dump.guestAuthorizedMacs.includes(normalizeMac(context.mac))),ip:station.ip}],context.unifiSite);
+ }
+ /** The controller can lag association and grant propagation. Fresh AP evidence avoids waiting for an inform. */
+ export async function readUnifiPortalAssociation(client:Controller,connectionId:string,context:GuestContext,wlanId:string,initialStations?:Record<string,unknown>[],confirmOnAp=false):Promise<Record<string,unknown>>{
+@@ -43,9 +43,11 @@
+   controllerVaps=aps[0].vap_table;
+   snapshot=await readManagedApSnapshot({connectionId,site:context.unifiSite,apMac:context.apMac,host:aps[0].ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password});
+  }catch{
+-  // Existing supported controller verification remains available when AP SSH is unavailable.
+-  if(live)return live;
++  // Discovery may fall back to controller telemetry. An authorization success
++  // requires AP enforcement evidence; an SSH timeout must never become success.
++  if(live&&!confirmOnAp)return live;
+   throw new GuestClientPendingError();
+  }
++ if(confirmOnAp&&!Array.isArray((snapshot as Record<string,unknown>)?.guestAuthorizedMacs))throw new GuestClientPendingError();
+  return stationFromApSnapshot(snapshot,context,wlanId,controllerVaps);
+ }
+--- a/src/lib/network/ap-ssh.ts
++++ b/src/lib/network/ap-ssh.ts
+@@ -36,9 +36,16 @@
+   return await work(run,info);
+  }finally{connection.end();}
+ }
+-/** Read-only, fresh station evidence from this exact authenticated AP. */
++/** U7 guest forwarding uses this MAC set; a station flag alone can be stale. */
++export function parseGuestAuthorizedMacs(output:string):string[]{
++ if(!/^Name: guest_authorized_mac\r?$/m.test(output)||!/^Type: hash:mac\r?$/m.test(output))throw Error('Unsupported AP guest enforcement evidence');
++ const marker=/^Members:\r?$/m.exec(output);if(!marker)throw Error('Missing AP guest enforcement members');
++ const rows=output.slice(marker.index+marker[0].length).trim().split(/\r?\n/).filter(Boolean);
++ return Array.from(new Set(rows.map(row=>canonicalDeviceMac(row.trim()))));
++}
++/** Read-only, fresh station and forwarding evidence from this exact authenticated AP. */
+ export async function readManagedApSnapshot(input:ManagedApConnection):Promise<unknown>{
+- return withManagedAp(input,async(_run,identity)=>JSON.parse(identity),'mca-dump');
++ return withManagedAp(input,async(run,identity)=>({...JSON.parse(identity),guestAuthorizedMacs:parseGuestAuthorizedMacs(await run('ipset list guest_authorized_mac'))}),'mca-dump');
+ }
+ export async function purgeApGuestMac(input:ApGuestPurge):Promise<void>{
+  const mac=canonicalDeviceMac(input.mac);
+--- a/src/lib/network/capport.ts
++++ b/src/lib/network/capport.ts
+@@ -74,6 +74,7 @@
+  if(!/^[a-f\d]{64}$/.test(String((pin?.value as {sha256?:unknown})?.sha256??'')))throw unavailable();
+  checkpoint();
+  const snapshot=await readManagedApSnapshot({connectionId:connection.id,site:owner.site,apMac,requirePinned:true,host:String(aps[0].ip),username:String(mgmt[0].x_ssh_username??mgmt[0].ssh_username??''),password:String(mgmt[0].x_ssh_password??mgmt[0].ssh_password??'')});checkpoint();
++ if(!Array.isArray((snapshot as Record<string,unknown>)?.guestAuthorizedMacs))throw unavailable();
+  const apStation=stationFromApSnapshot(snapshot,context,wlanId,aps[0].vap_table);
+  if(apStation.ip!==source)throw unavailable();
+  const scope={connectionId:connection.id,site:owner.site,campaignId:campaign.id,wlanId,ssid,mac,apMac};

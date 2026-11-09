@@ -1,3 +1,4 @@
+import {unifiApTraffic,unifiApMetadata} from "./unifi-ap-observation";
 import { clientIdentity } from "./client-identity";
 import {
   sampleTraffic,
@@ -138,7 +139,7 @@ export function buildUnifiTopology(
   const byMac = new Map<string, string>();
   const byId = new Map<string, string>();
   for (const d of devices) {
-    if (!key(d)) continue;
+    if (!key(d) || d.adopted === false) continue;
     const id = `device:${mac(key(d))}`;
     const type = /ugw|udm|gateway|router/i.test(d.type)
       ? "gateway"
@@ -154,7 +155,7 @@ export function buildUnifiTopology(
       mac: d.mac || d.macAddress,
       ip: d.ipAddress || d.ip,
       status: d.status,
-      traffic: sampleTraffic(
+      traffic: type === "ap" ? unifiApTraffic(d, observedAt) : sampleTraffic(
         unifiCounters(d),
         "UniFi · stat/device",
         observedAt,
@@ -162,14 +163,11 @@ export function buildUnifiTopology(
       meta: {
         model: d.model,
         version: d.version || d.displayableVersion,
-        serial: d.serial,
         uptime: d.uptime,
-        radioTable: d.radioTable || d.radio_table || [],
         portTable: d.portTable || d.port_table || [],
         uplink: d.uplink,
         clients: d.userNumSta ?? d.num_sta,
-        cpuUsage: d.cpuUsage,
-        memUsage: d.memUsage,
+        ...unifiApMetadata(d),
       },
     });
     if (d.mac || d.macAddress) byMac.set(mac(d.mac || d.macAddress), id);
@@ -256,24 +254,23 @@ export function buildUnifiTopology(
       byMac.get(
         mac(
           up.uplink_remote_mac ||
-            up.mac ||
             up.uplinkMac ||
             up.uplink_mac ||
-            up.remoteMac,
+            up.remoteMac || (mac(up.mac) !== mac(d.mac || d.macAddress) ? up.mac : undefined),
         ),
       ) ||
       byId.get(
         String(up.deviceId || d.uplinkDeviceId || d.uplink_device_id || ""),
       );
-    if (coreGatewayId && g.nodes.get(target)?.type === "ap") {
+    if (!source && coreGatewayId && g.nodes.get(target)?.type === "ap") {
       source = coreGatewayId;
     }
     g.edge(
       source,
       target,
       "uplink",
-      "physical",
-      "device.uplink",
+      source === coreGatewayId ? "logical" : "physical",
+      source === coreGatewayId ? "device.gateway_mac · gateway L3, cáp uplink chưa xác định" : "device.uplink",
       up.uplink_remote_port || up.remotePort,
       up.port_idx || up.portIndex,
     );
@@ -380,6 +377,7 @@ export function buildUnifiTopology(
     } else if (edge.type === "wireless" || edge.type === "wired")
       edge.traffic = child?.traffic;
     // A device aggregate is not a measurement of its uplink; use uplink counters only.
+    else if (child?.traffic?.scope === "ap-uplink") edge.traffic = child.traffic;
     else if (child?.meta?.uplink)
       edge.traffic = sampleTraffic(
         unifiUplinkCounters(
@@ -393,69 +391,6 @@ export function buildUnifiTopology(
       edge.channel = child?.meta?.channel;
       edge.radio = child?.meta?.radio;
       edge.signal = child?.meta?.signal;
-    }
-  }
-  if (coreGatewayId) {
-    const nodeById = new Map(result.nodes.map((n) => [n.id, n]));
-    for (let pass = 0; pass < 3; pass++) {
-      for (const node of result.nodes) {
-        if (node.type !== "ap" && node.id !== coreGatewayId) continue;
-        const offline =
-          node.status === "offline" || node.status === "disconnected";
-        if (offline) continue;
-        const outLinks = result.links.filter((e) => e.source === node.id);
-        let sumDown = 0;
-        let sumUp = 0;
-        let sumDownBytes = 0;
-        let sumUpBytes = 0;
-        for (const out of outLinks) {
-          const t = out.traffic || nodeById.get(out.target)?.traffic;
-          if (!t) continue;
-          if (t.downloadBps != null && t.downloadBps > 0)
-            sumDown += t.downloadBps;
-          if (t.uploadBps != null && t.uploadBps > 0) sumUp += t.uploadBps;
-          if (t.downloadBytes != null && t.downloadBytes > 0)
-            sumDownBytes += t.downloadBytes;
-          if (t.uploadBytes != null && t.uploadBytes > 0)
-            sumUpBytes += t.uploadBytes;
-        }
-        const curDown = node.traffic?.downloadBps ?? 0;
-        const curUp = node.traffic?.uploadBps ?? 0;
-        const nextDown = Math.max(curDown, sumDown);
-        const nextUp = Math.max(curUp, sumUp);
-        node.traffic = {
-          downloadBytes:
-            Math.max(node.traffic?.downloadBytes ?? 0, sumDownBytes) ||
-            node.traffic?.downloadBytes ||
-            0,
-          uploadBytes:
-            Math.max(node.traffic?.uploadBytes ?? 0, sumUpBytes) ||
-            node.traffic?.uploadBytes ||
-            0,
-          downloadBps: nextDown,
-          uploadBps: nextUp,
-          perspective: "user",
-          source: node.traffic?.source || "UniFi · stat/device",
-          sampledAt: observedAt,
-        };
-        for (const inEdge of result.links) {
-          if (inEdge.target === node.id && inEdge.type === "uplink") {
-            const eDown = inEdge.traffic?.downloadBps ?? 0;
-            const eUp = inEdge.traffic?.uploadBps ?? 0;
-            inEdge.traffic = {
-              downloadBytes:
-                inEdge.traffic?.downloadBytes ?? node.traffic.downloadBytes,
-              uploadBytes:
-                inEdge.traffic?.uploadBytes ?? node.traffic.uploadBytes,
-              downloadBps: Math.max(eDown, nextDown),
-              uploadBps: Math.max(eUp, nextUp),
-              perspective: "user",
-              source: inEdge.traffic?.source || "UniFi · device.uplink",
-              sampledAt: observedAt,
-            };
-          }
-        }
-      }
     }
   }
   return result;

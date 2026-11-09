@@ -1,16 +1,16 @@
 $(if http-status == 302)Hotspot redirect$(endif)
-$(if http-header == "Location")https://solutionai.com.vn/portal?mac=$(mac-esc)&ip=$(ip)&link-login=$(link-login-esc)&link-orig=$(link-orig-esc)&link-login-only=$(link-login-only)&trial=$(link-login-only)&ssid=$(ssid)$(endif)
+$(if http-header == "Location")https://wifi.nxbctqg.net/portal?mac=$(mac-esc)&ip=$(ip)&link-login=$(link-login-esc)&link-orig=$(link-orig-esc)&link-login-only=$(link-login-only)&trial=$(link-login-only)&ssid=$(ssid)$(endif)
 <!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WiFi Portal</title>
-<meta http-equiv="refresh" content="0; url=https://solutionai.com.vn/portal?mac=$(mac-esc)&ip=$(ip)&link-login=$(link-login-esc)&link-orig=$(link-orig-esc)&link-login-only=$(link-login-only)&trial=$(link-login-only)&ssid=$(ssid)">
+<meta http-equiv="refresh" content="0; url=https://wifi.nxbctqg.net/portal?mac=$(mac-esc)&ip=$(ip)&link-login=$(link-login-esc)&link-orig=$(link-orig-esc)&link-login-only=$(link-login-only)&trial=$(link-login-only)&ssid=$(ssid)">
 <meta http-equiv="pragma" content="no-cache">
 <meta http-equiv="expires" content="-1">
 <script>
-var url = 'https://solutionai.com.vn/portal';
+var url = 'https://wifi.nxbctqg.net/portal';
 url += '?mac=' + encodeURIComponent('$(mac)');
 url += '&ip=' + encodeURIComponent('$(ip)');
 url += '&link-login=' + encodeURIComponent('$(link-login)');
@@ -25,7 +25,7 @@ window.location.replace(url);
 <h2>Đang chuyển hướng đến cổng kết nối WiFi...</h2>
 <p style="color:#64748b;">Vui lòng chờ trong giây lát.</p>
 <p style="margin-top:24px;">
-<a href="https://solutionai.com.vn/portal?mac=$(mac-esc)&ip=$(ip)&link-login=$(link-login-esc)&link-orig=$(link-orig-esc)&link-login-only=$(link-login-only)&trial=$(link-login-only)&ssid=$(ssid)" style="display:inline-block;padding:10px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-weight:500;">Bấm vào đây nếu không tự chuyển</a>
+<a href="https://wifi.nxbctqg.net/portal?mac=$(mac-esc)&ip=$(ip)&link-login=$(link-login-esc)&link-orig=$(link-orig-esc)&link-login-only=$(link-login-only)&trial=$(link-login-only)&ssid=$(ssid)" style="display:inline-block;padding:10px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-weight:500;">Bấm vào đây nếu không tự chuyển</a>
 </p>
 </body>
 </html>

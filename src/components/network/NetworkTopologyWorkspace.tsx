@@ -1,4 +1,5 @@
 "use client";
+import {useControllerDevice} from "./topology/useControllerDevice";
 import "./topology/network-monitor-mode.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import NextLink from "next/link";
@@ -206,7 +207,7 @@ export default function NetworkTopologyWorkspace({
   );
   // Strip measurements from the structural dependency key; rates never trigger Dagre.
   const structureKey = JSON.stringify({
-    nodes: graph.nodes.map((n) => [n.id, n.type, n.name, n.ip, n.status]),
+    nodes: graph.nodes.map((n) => [n.id, n.type, n.name, n.ip, n.status, floorOf(n)]),
     links: graph.links.map((e) => [
       e.id,
       e.source,
@@ -243,16 +244,19 @@ export default function NetworkTopologyWorkspace({
         collapsed,
         focusApId: apId === "all" ? undefined : apId,
         columns,
+        groupByFloor: provider === "unifi",
       }),
-    [stableGraph, effectiveExpanded, collapsed, apId, columns],
+    [stableGraph, effectiveExpanded, collapsed, apId, columns, provider],
   );
+  const controllerSelection = selected?.kind === "node" ? topology.nodes.find(n=>n.id===selected.id) : undefined;
+  const controllerDetail = useControllerDevice(scope, controllerSelection, provider === "unifi" && controllerSelection?.type === "ap");
   const devices = useMemo(
     () =>
-      topology.nodes.map((node) => ({
-        ...node,
-        traffic: latestTraffic(node.traffic, snapshot?.nodes[node.id]),
-      })),
-    [topology.nodes, snapshot],
+      topology.nodes.map((node) => {
+        const fresh = controllerDetail.device?.id === node.id ? controllerDetail.device : undefined;
+        return {...node,...fresh,traffic:latestTraffic(latestTraffic(node.traffic,snapshot?.nodes[node.id]),fresh?.traffic)};
+      }),
+    [topology.nodes, snapshot, controllerDetail.device],
   );
   const deviceMap = useMemo(
     () => new Map(devices.map((node) => [node.id, node])),
@@ -730,8 +734,8 @@ export default function NetworkTopologyWorkspace({
               ))}
             </select>
             {hasInferredFloor && (
-              <span title="Một số tầng được suy đoán từ tên AP, chỉ dùng để lọc">
-                Theo tên / metadata
+              <span title="Một số tầng được suy đoán từ tên AP, chỉ dùng để bố trí / lọc, không suy ra kết nối">
+                Nhóm tầng · số phòng từ phải sang trái
               </span>
             )}
           </label>
@@ -1023,7 +1027,8 @@ export default function NetworkTopologyWorkspace({
                     )
                   : undefined)
               }
-              history={selectedDevice ? history[selectedDevice.id] : undefined}
+              history={controllerDetail.device ? controllerDetail.history : selectedDevice ? history[selectedDevice.id] : undefined}
+              controllerState={provider === "unifi" && selectedDevice?.type === "ap" ? controllerDetail : undefined}
               devices={devices}
               members={
                 selectedDevice

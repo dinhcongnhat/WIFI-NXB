@@ -41,3 +41,7 @@ prisma/migrations/*
 .agents/
 # Local verification artifacts
 .tmp/
+
+# Local TLS material
+/deploy/certs/
+/STAR_nxbctqg_net.key

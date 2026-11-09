@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useId } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -37,6 +37,7 @@ import {
 import { TEMPLATE_PRESETS } from '@/lib/template-presets';
 import type { DeviceSyncMode } from '@/lib/cms/device-sync';
 import type { SaveState } from './useDraftSave';
+import CmsToolbarPopover from './CmsToolbarPopover';
 
 interface CmsTopBarProps {
   templateName: string;
@@ -114,25 +115,10 @@ export default function CmsTopBar({
   const currentPresets = DEVICES[activeDevice].presets;
   const [showOptionsMenu, setShowOptionsMenu] = useState(false);
   const [showScreenMenu, setShowScreenMenu] = useState(false);
-  const optionsMenuRef = useRef<HTMLDivElement>(null);
-  const screenMenuRef = useRef<HTMLDivElement>(null);
-
-  // Close menus when clicking outside
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      const target = event.target as Node;
-      if (optionsMenuRef.current && !optionsMenuRef.current.contains(target)) {
-        setShowOptionsMenu(false);
-      }
-      if (screenMenuRef.current && !screenMenuRef.current.contains(target)) {
-        setShowScreenMenu(false);
-      }
-    }
-    if (showOptionsMenu || showScreenMenu) {
-      document.addEventListener('mousedown', handleClickOutside);
-      return () => document.removeEventListener('mousedown', handleClickOutside);
-    }
-  }, [showOptionsMenu, showScreenMenu]);
+  const optionsButtonRef = useRef<HTMLButtonElement>(null);
+  const screenButtonRef = useRef<HTMLButtonElement>(null);
+  const screenMenuId = useId();
+  const optionsMenuId = useId();
 
   return (
     <header className="cms-topbar min-h-13 bg-white border-b border-slate-200 flex items-center justify-between px-3 md:px-4 z-40 text-slate-700 select-none shadow-xs shrink-0 gap-2">
@@ -193,11 +179,14 @@ export default function CmsTopBar({
         <div className="hidden sm:block w-px h-4 bg-slate-200 mx-0.5 shrink-0" />
 
         {/* ─── Compact Screen Selector Dropdown (Sleek & Never Overlaps) ─── */}
-        <div className="relative shrink-0" ref={screenMenuRef}>
+        <div className="relative shrink-0">
           <button
+            ref={screenButtonRef}
             type="button"
-            onClick={() => setShowScreenMenu((v) => !v)}
+            onClick={() => { setShowScreenMenu((v) => !v); setShowOptionsMenu(false); }}
             aria-expanded={showScreenMenu}
+            aria-controls={showScreenMenu ? screenMenuId : undefined}
+            aria-haspopup="dialog"
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-medium text-slate-800 transition-colors shadow-2xs"
             title="Đổi màn hình trong luồng WiFi Marketing"
           >
@@ -213,7 +202,7 @@ export default function CmsTopBar({
           </button>
 
           {showScreenMenu && (
-            <div className="absolute left-0 top-full mt-1.5 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl z-50 text-xs">
+            <CmsToolbarPopover id={screenMenuId} label="Màn hình luồng WiFi" anchor={screenButtonRef} width={256} onClose={() => setShowScreenMenu(false)}>
               <div className="px-2.5 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
                 Màn hình luồng WiFi
               </div>
@@ -272,7 +261,7 @@ export default function CmsTopBar({
                   </label>
                 </div>
               )}
-            </div>
+            </CmsToolbarPopover>
           )}
         </div>
       </div>
@@ -459,10 +448,13 @@ export default function CmsTopBar({
         </button>
 
         {/* ─── Options Menu (⋯ Tùy chọn) ─── */}
-        <div className="relative" ref={optionsMenuRef}>
+        <div className="relative">
           <button
-            onClick={() => setShowOptionsMenu((prev) => !prev)}
+            ref={optionsButtonRef}
+            onClick={() => { setShowOptionsMenu((prev) => !prev); setShowScreenMenu(false); }}
             aria-expanded={showOptionsMenu}
+            aria-controls={showOptionsMenu ? optionsMenuId : undefined}
+            aria-haspopup="dialog"
             className={`p-1.5 rounded-lg border transition-colors ${
               showOptionsMenu
                 ? 'bg-slate-100 text-slate-900 border-slate-300'
@@ -474,7 +466,7 @@ export default function CmsTopBar({
           </button>
 
           {showOptionsMenu && (
-            <div className="absolute right-0 top-full mt-1.5 w-72 rounded-xl border border-slate-200 bg-white p-2 shadow-xl z-50 text-xs">
+            <CmsToolbarPopover id={optionsMenuId} label="Cài đặt mẫu thiết kế" anchor={optionsButtonRef} align="right" width={288} onClose={() => setShowOptionsMenu(false)}>
               <div className="px-2 py-1.5 font-semibold text-slate-800 border-b border-slate-100 flex items-center justify-between">
                 <span>Cài đặt mẫu thiết kế</span>
                 <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
@@ -553,7 +545,7 @@ export default function CmsTopBar({
                   <span>Tải bản nháp dự phòng (.json)</span>
                 </button>
               </div>
-            </div>
+            </CmsToolbarPopover>
           )}
         </div>
 

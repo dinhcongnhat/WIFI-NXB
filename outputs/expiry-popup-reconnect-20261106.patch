@@ -1,0 +1,154 @@
+--- a/src/lib/network/ap-ssh.ts
++++ b/src/lib/network/ap-ssh.ts
+@@ -63,7 +63,8 @@
+   if(!found.length)return 'offline';if(found.length!==1)throw Error('Ambiguous AP station evidence');
+   const {vap,sta}=found[0];
+   if(!matchesGuestVap(vap,input.wlanId,input.controllerVaps)||normalizeSsid(vap.essid)!==normalizeSsid(input.ssid)||vap.up!==true||vap.state!=='RUN')return 'skipped';
+-  if(sta.authorized!==false)throw Error('Guest revocation is not confirmed on AP');
++  // The station flag can lag revocation; the forwarding set is enforcement evidence.
++  if(parseGuestAuthorizedMacs(await run('ipset list guest_authorized_mac')).includes(mac))throw Error('Guest revocation is not confirmed on AP');
+   if(!validMac(normalizeMac(vap.bssid)))throw Error('Missing guest BSSID evidence');
+   const name=vap.name;if(typeof name!=='string'||!/^(?:rai?|ath|wlan|wifi)[a-zA-Z0-9_.-]{1,12}$/.test(name))throw Error('Invalid guest wireless interface');
+   const status=await run(`/usr/sbin/hostapd_cli -i ${name} status`);
+--- a/src/lib/network/unifi-guest-reconnect.ts
++++ b/src/lib/network/unifi-guest-reconnect.ts
+@@ -1,30 +1,69 @@
+ import {normalizeSsid} from './campaign-hotspot-policy';
+ import {controllerWlanId,matchesGuestVap} from './unifi-vap-identity';
+-import {disconnectApGuest,readManagedApSnapshot} from './ap-ssh';
++import {disconnectApGuest,readManagedApSnapshot,purgeApGuestMac,type ManagedApConnection} from './ap-ssh';
+ import {CampaignHotspotError,normalizeMac} from './campaign-hotspot-policy';
+ import type {CampaignSessionScope} from './campaign-sessions';
+ interface Controller {siteRequest(path:string):Promise<unknown>;kickClient(mac:string):Promise<boolean>}
+ const rows=(r:unknown):Record<string,any>[]=>{const data=(r as {data?:unknown})?.data;if(!Array.isArray(data))throw new CampaignHotspotError('Không đọc được thông tin AP.',502);return data;};
++// Share only simultaneous reads across reset clients; no retained authorization cache.
++const discoveryReads=new Map<string,Promise<unknown>>();
++function discoverySnapshot(input:ManagedApConnection):Promise<unknown>{
++ const key=[input.connectionId,input.site,input.apMac,input.host].join(':');
++ const existing=discoveryReads.get(key);if(existing)return existing;
++ const pending=readManagedApSnapshot(input);discoveryReads.set(key,pending);
++ void pending.finally(()=>{if(discoveryReads.get(key)===pending)discoveryReads.delete(key);}).catch(()=>{});
++ return pending;
++}
+ /** A controller acknowledgement is not evidence that the radio actually disconnected the client. */
+-export async function reconnectUniFiGuest(client:Controller,scope:CampaignSessionScope,assertLease?:()=>Promise<void>,wait:(ms:number)=>Promise<void>=ms=>new Promise(r=>setTimeout(r,ms))):Promise<'reconnected'|'offline'|'skipped'>{
++export async function reconnectUniFiGuest(client:Controller,scope:CampaignSessionScope&{resetQueuedAt?:number;expiresAt?:number},assertLease?:()=>Promise<void>,wait:(ms:number)=>Promise<void>=ms=>new Promise(r=>setTimeout(r,ms))):Promise<'reconnected'|'offline'|'skipped'>{
+  const [devices,settings]=await Promise.all([client.siteRequest('stat/device').then(rows),client.siteRequest('get/setting').then(rows)]);
+  const aps=devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===scope.apMac),mgmt=settings.find(s=>s.key==='mgmt');
+  if(aps.length!==1||!mgmt)throw new CampaignHotspotError('Chưa xác minh được điểm phát để kết nối lại.',502);
+- const ap=aps[0];
++ let ap=aps[0];
+  if(!ap.vap_table?.some((v:any)=>controllerWlanId(v)===scope.wlanId&&normalizeSsid(v.essid)===normalizeSsid(scope.ssid)&&v.is_guest===true))return 'skipped';
+- const input={connectionId:scope.connectionId,site:scope.site,apMac:scope.apMac,host:ap.ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password};
++ let input:ManagedApConnection={connectionId:scope.connectionId,site:scope.site,apMac:scope.apMac,host:ap.ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password};
+  const observe=async()=>{
+   const dump=await readManagedApSnapshot(input) as Record<string,any>;
+-  if(normalizeMac(dump?.mac)!==scope.apMac||!Array.isArray(dump.vap_table))throw new CampaignHotspotError('Điểm phát không khớp phiên WiFi.',502);
++  if(normalizeMac(dump?.mac)!==input.apMac||!Array.isArray(dump.vap_table))throw new CampaignHotspotError('Điểm phát không khớp phiên WiFi.',502);
+   const found=dump.vap_table.flatMap((v:any)=>Array.isArray(v.sta_table)?v.sta_table.filter((s:any)=>normalizeMac(s.mac)===scope.mac).map((s:any)=>({vap:v,station:s})):[]);
+   if(found.length>1)throw new CampaignHotspotError('Kết nối trên AP không rõ định danh.',502);
+   if(!found.length)return {state:'offline' as const,uptime:null};
+   const {vap,station}=found[0];
+   if(!matchesGuestVap(vap,scope.wlanId,ap.vap_table)||normalizeSsid(vap.essid)!==normalizeSsid(scope.ssid)||vap.up!==true||vap.state!=='RUN')return {state:'skipped' as const,uptime:null};
+-  if(station.authorized===true)throw new CampaignHotspotError('AP vẫn còn quyền Internet; sẽ thử thu hồi lại.',502);
++  if(Array.isArray(dump.guestAuthorizedMacs)?dump.guestAuthorizedMacs.includes(scope.mac):station.authorized===true)throw new CampaignHotspotError('AP vẫn còn quyền Internet; sẽ thử thu hồi lại.',502);
+   return {state:'connected' as const,uptime:typeof station.uptime==='number'&&Number.isFinite(station.uptime)&&station.uptime>=0?station.uptime:null};
+  };
+- const before=await observe();if(before.state!=='connected')return before.state;
++ let before=await observe();
++ const resetAt=Math.max(scope.resetQueuedAt??0,scope.expiresAt??0),started=Date.now();
++ if(before.state==='offline'&&resetAt>0&&resetAt<=started+5000&&resetAt>=started-120000){
++  // stat/sta can keep the old AP (or drop the station) across a roam. Locate
++  // the exact MAC on independently authenticated APs advertising this WLAN.
++  const candidates=devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)!==input.apMac&&d.vap_table?.some((v:any)=>controllerWlanId(v)===scope.wlanId&&normalizeSsid(v.essid)===normalizeSsid(scope.ssid)&&v.is_guest===true));
++  if(candidates.length>96)throw new CampaignHotspotError('Quá nhiều AP để xác minh kết nối lại trong một lượt.',502);
++  const found:Record<string,any>[]= [];let moved=false;
++  for(let offset=0;offset<candidates.length;offset+=6){
++   await assertLease?.();if(Date.now()-started>30000)throw new CampaignHotspotError('Hết thời gian tìm AP hiện tại; sẽ thử lại.',502);
++   const batch=await Promise.allSettled(candidates.slice(offset,offset+6).map(async candidate=>{
++    const peer={...input,apMac:normalizeMac(candidate.mac),host:candidate.ip,requirePinned:true};
++    const dump=await discoverySnapshot(peer) as Record<string,any>;
++    if(normalizeMac(dump?.mac)!==peer.apMac||!Array.isArray(dump.vap_table))throw Error('AP discovery identity mismatch');
++    for(const vap of dump.vap_table)for(const station of Array.isArray(vap.sta_table)?vap.sta_table:[]){
++     if(normalizeMac(station.mac)!==scope.mac)continue;
++     if(!matchesGuestVap(vap,scope.wlanId,candidate.vap_table)||normalizeSsid(vap.essid)!==normalizeSsid(scope.ssid)||vap.up!==true||vap.state!=='RUN'){moved=true;continue;}
++     found.push(candidate);
++    }
++   }));
++   if(batch.some(r=>r.status==='rejected'))throw new CampaignHotspotError('Chưa xác minh đủ AP để kết nối lại; sẽ thử lại.',502);
++  }
++  if(moved)return 'skipped';
++  if(found.length>1)throw new CampaignHotspotError('Kết nối roaming trên nhiều AP chưa ổn định; sẽ thử lại.',502);
++  if(found.length===1){
++   ap=found[0];input={...input,apMac:normalizeMac(ap.mac),host:ap.ip,requirePinned:true};
++   await assertLease?.();await purgeApGuestMac({...input,mac:scope.mac,assertLease});
++   before=await observe();
++  }
++ }
++ if(before.state!=='connected')return before.state;
+  await assertLease?.();
+  try{if(!await client.kickClient(scope.mac))throw new CampaignHotspotError('Điểm phát từ chối kết nối lại thiết bị.',502);}
+  catch(error){
+--- a/src/lib/network/campaign-session-worker.ts
++++ b/src/lib/network/campaign-session-worker.ts
+@@ -39,7 +39,7 @@
+     const client=hotspotClient(connection,site);
+     const [wlans,record,stations]=await Promise.all([readHotspotWlans(client),prisma.systemSetting.findUnique({where:{key:hotspotOwnershipKey(connection.id,site)}}),client.siteRequest('stat/sta').then(controllerRows)]);
+     const online=new Set(stations.map(station=>normalizeMac(station.mac)));
+-    const recent=(r:(typeof siteDue)[number])=>r.session.state!=='waiting'&&Math.max(r.session.expiresAt,r.session.resetQueuedAt??0)>=Date.now()-120000;
++    const recent=(r:(typeof siteDue)[number])=>Math.max(r.session.expiresAt,r.session.resetQueuedAt??0)>=Date.now()-120000;
+     const foreground=siteDue.filter(r=>r.session.state!=='revoked'&&(online.has(r.session.mac)||recent(r)));
+     const offline=siteDue.filter(r=>r.session.state!=='revoked'&&!online.has(r.session.mac)&&!recent(r));
+     const cursorScope=connection.id+':'+site;
+--- a/src/lib/network/capport.ts
++++ b/src/lib/network/capport.ts
+@@ -56,7 +56,48 @@
+   settled(sites.map(async site=>{const client=hotspot.hotspotClient(connection,site,requestSignal);const [stations,devices,settings,wlans]=await settled([client.siteRequest('stat/sta').then(hotspot.controllerRows),client.siteRequest('stat/device').then(hotspot.controllerRows),client.siteRequest('get/setting').then(hotspot.controllerRows),hotspot.readHotspotWlans(client)]);return {site,client,stations,devices,settings,wlans};})),
+   routerClient.rawGet('/ip/dhcp-server/lease')]);checkpoint();
+  if(siteEvidence.some(site=>site.devices.some(d=>d.ip===source)))throw unavailable();
+- const station=uniqueCapportStation(siteEvidence.flatMap(s=>s.stations),source),owner=siteEvidence.find(s=>s.stations.includes(station))!;
++ let station:Record<string,unknown>;
++ try{station=uniqueCapportStation(siteEvidence.flatMap(s=>s.stations),source);}
++ catch(error){
++  // A native revoke can remove stat/sta before the device discovers captivity.
++  // A sealed transport source plus a bound router lease can identify an already
++  // expired ledger for NEGATIVE discovery only. Never infer open access here.
++  if(!Array.isArray(leases))throw error;
++  const bindings=(leases as Record<string,unknown>[]).filter(l=>(l['active-address']||l.address)===source);
++  if(bindings.length!==1)throw error;
++  const leaseMac=normalizeMac(bindings[0]['active-mac-address']||bindings[0]['mac-address']);
++  if(!validMac(leaseMac)||(parseInt(leaseMac.slice(0,2),16)&1)!==0)throw error;
++  verifyCapportLease(leases,source,leaseMac,process.env.CAPPORT_DHCP_SERVER);
++  // Do not override stale, duplicated, wired or different-WLAN controller rows.
++  if(siteEvidence.some(owner=>owner.stations.some(s=>s.ip===source||normalizeMac(s.mac)===leaseMac)))throw error;
++  const native=await settled(siteEvidence.map(owner=>owner.client.siteRequest('stat/guest').then(hotspot.controllerRows)));checkpoint();
++  if(native.some(rows=>rows.some(g=>normalizeMac(g.mac)===leaseMac&&g.expired===false)))throw error;
++  const fallbacks:CapportEvidence[]=[];
++  for(const owner of siteEvidence){
++   const key=`${SESSION_PREFIX}${connection.id}:${owner.site}:${leaseMac}`,row=await prisma.systemSetting.findUnique({where:{key}});
++   const session=row?.value as unknown as CapportEvidence['session'];
++   if(!session)continue;
++   if(session.version!==1||!['revoked','waiting','pending'].includes(session.state)||session.accessMode||session.connectionId!==connection.id||session.site!==owner.site||normalizeMac(session.mac)!==leaseMac||!validMac(normalizeMac(session.apMac))||!Number.isFinite(session.authorizedAt)||session.authorizedAt>Date.now()||!Number.isFinite(session.expiresAt)||session.expiresAt>Date.now())throw error;
++   const wlans=owner.wlans.filter(w=>w._id===session.wlanId&&w.is_guest===true&&normalizeSsid(w.ssid??w.name)===normalizeSsid(session.ssid));
++   if(wlans.length!==1)throw error;
++   const campaign=matchCampaign(wlans[0],owner.wlans,campaigns,owner.site,new Date(),sites[0]);
++   if(!campaign||campaign.id!==session.campaignId)throw error;
++   const ownership=parseHotspotOwnership((await prisma.systemSetting.findUnique({where:{key:hotspotOwnershipKey(connection.id,owner.site)}}))?.value);
++   if(!ownership||ownership.connectionId!==connection.id||ownership.site!==owner.site||!ownership.wlans.some(w=>w.wlanId===session.wlanId))throw error;
++   const portal=owner.settings.filter(s=>s.key==='guest_access');
++   if(portal.length!==1||portal[0].portal_enabled!==true||portal[0].auth!=='custom'||!process.env.UNIFI_PORTAL_SERVER||portal[0].custom_ip!==process.env.UNIFI_PORTAL_SERVER)throw error;
++   const scope={connectionId:connection.id,site:owner.site,campaignId:session.campaignId,wlanId:session.wlanId,ssid:session.ssid,mac:leaseMac,apMac:normalizeMac(session.apMac)};
++   if(await readDeviceExemption(scope))throw error;
++   const latest=await prisma.systemSetting.findUnique({where:{key}});checkpoint();
++   if(JSON.stringify(latest?.value)!==JSON.stringify(row?.value))throw error;
++   // capportState returns early for this expired, non-active session. No
++   // seconds-remaining, native grant or other client's data is exposed.
++   fallbacks.push({scope,campaignEnd:new Date(campaign.endTime).getTime(),controllerAuthorized:false,apAuthorized:false,session,policy:readSessionPolicyConfig(undefined),resetEpoch:'',resetAt:null,exempt:false});
++  }
++  if(fallbacks.length!==1)throw error;
++  return fallbacks[0];
++ }
++ const owner=siteEvidence.find(s=>s.stations.includes(station))!;
+  const mac=normalizeMac(station.mac),apMac=normalizeMac(station.ap_mac),ssid=normalizeSsid(station.essid??station.ssid),wlanId=station.wlanconf_id??station.wlan_id;
+  if(!validMac(apMac)||typeof wlanId!=='string')throw unavailable();
+  const context={mac,apMac,ssid,unifiSite:owner.site};validGuestClient(context,owner.stations,owner.site);

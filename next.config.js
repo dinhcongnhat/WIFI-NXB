@@ -21,7 +21,6 @@ const nextConfig = {
     serverActions: {
       bodySizeLimit: '1024mb',
     },
-    instrumentationHook: true,
     cpus: 2,
   },
 };

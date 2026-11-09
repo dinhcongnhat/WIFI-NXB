@@ -20,7 +20,7 @@ test('choosing a starter posts an authenticated fresh valid draft and returns th
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer session-token');
     const body = JSON.parse(init.body as string);
     expect(body.status).toBe('draft');
-    expect(body.thumbnail).toBe('/nxb-templates/trien-lam-thumb.webp');
+    expect(body.thumbnail).toBe('/nxb-templates/trien-lam-redesign.webp');
     expect(() => validatePublish(body.layoutJson)).not.toThrow();
     return body;
   });

@@ -21,3 +21,9 @@ it('rejects duplicate associations, a wrong AP, and unavailable SSH',async()=>{
  for(const d of [{mac:ap,vap_table:[v,v]},{mac:'22:33:44:55:66:99',vap_table:[v]}]){m.snapshot.mockResolvedValueOnce(d);await expect(resolveCallbackSsid('s1',mac,ap)).rejects.toMatchObject({status:403});}
  m.snapshot.mockRejectedValueOnce(Error('ssh'));await expect(resolveCallbackSsid('s1',mac,ap)).rejects.toMatchObject({status:409});
 });
+it('recovers omitted SSID using BSSID when controller and AP use local radio slots',async()=>{
+ const v={id:'3',wlanconf_id:'w1',bssid:'a6:f8:ff:10:63:6b',essid:'Open',is_guest:true};
+ m.request.mockImplementation(async(path:string)=>({data:path==='stat/device'?[{type:'uap',state:1,mac:ap,ip:'192.168.0.80',vap_table:[v]}]:[{key:'mgmt',x_ssh_username:'user',x_ssh_password:'secret'}]}));
+ m.snapshot.mockResolvedValue({mac:ap,vap_table:[{id:'3',bssid:v.bssid,essid:'Open',state:'RUN',up:true,sta_table:[{mac}]}]});
+ expect(await resolveCallbackSsid('s1',mac,ap)).toBe('Open');
+});

@@ -9,5 +9,5 @@
 /ip hotspot profile add name=wmk-hsprof hotspot-address=192.168.0.1 dns-name="" html-directory=hotspot login-by=cookie,http-chap,http-pap,trial trial-uptime-limit=4h trial-user-profile=wmk-trial
 /ip hotspot add name=wmk-marketing interface=bridge address-pool=none profile=wmk-hsprof disabled=yes
 /ip hotspot ip-binding add server=wmk-marketing address=0.0.0.0/0 type=bypassed comment="WMK: default direct access - not campaign enforcement"
-/ip hotspot walled-garden add server=wmk-marketing action=allow dst-host=solutionai.com.vn comment="WMK: portal HTTP"
-/ip hotspot walled-garden ip add server=wmk-marketing action=accept protocol=tcp dst-host=solutionai.com.vn dst-port=443 comment="WMK: portal HTTPS"
+/ip hotspot walled-garden add server=wmk-marketing action=allow dst-host=wifi.nxbctqg.net comment="WMK: portal HTTP"
+/ip hotspot walled-garden ip add server=wmk-marketing action=accept protocol=tcp dst-host=wifi.nxbctqg.net dst-port=443 comment="WMK: portal HTTPS"

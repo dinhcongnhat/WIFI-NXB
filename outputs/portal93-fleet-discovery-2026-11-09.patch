@@ -1,0 +1,380 @@
+--- a/src/lib/network/ap-ssh.ts
++++ b/src/lib/network/ap-ssh.ts
+@@ -5,6 +5,7 @@
+ import {canonicalDeviceMac} from './unifi-exempt-policy';
+ import {normalizeMac,normalizeSsid,validMac} from './campaign-hotspot-policy';
+ import {matchesGuestVap,mappedGuestWlan} from './unifi-vap-identity';
++import type {AssociationHint} from './unifi-association-hints';
+ interface Channel extends Duplex {stderr:Readable}
+ interface Ssh extends EventEmitter {connect(options:Record<string,unknown>):void;exec(command:string,callback:(error:Error|undefined,stream:Channel)=>void):void;end():void;destroy():void}
+ const {Client}=require('ssh2') as {Client:new()=>Ssh};
+@@ -74,10 +75,16 @@
+  },'mca-dump');
+ }
+ /** Bounded discovery independent of Controller informs; stale mca rows need hostapd proof. */
+-export async function readManagedApRoamingStations(input:ManagedApConnection&{controllerVaps:unknown}):Promise<Record<string,any>[]>{
++export async function readManagedApRoamingStations(input:ManagedApConnection&{controllerVaps:unknown;collectAssociationHints?:(hints:AssociationHint[])=>void}):Promise<Record<string,any>[]>{
+  return withManagedAp({...input,requirePinned:true},async(run,identity)=>{
+   const snapshot=JSON.parse(identity);if(!Array.isArray(snapshot.vap_table))throw Error('Invalid AP station evidence');
+   const members=parseGuestAuthorizedMacs(await run('ipset list guest_authorized_mac'));
++  // Reuse this authenticated snapshot for discovery of ALL guest MACs. These are
++  // hints only; the request must subsequently attest its exact MAC on hostapd.
++  input.collectAssociationHints?.(snapshot.vap_table.flatMap((vap:Record<string,any>)=>{
++   const wlanId=mappedGuestWlan(vap,input.controllerVaps);if(!wlanId||vap.up!==true||vap.state!=='RUN'||!Array.isArray(vap.sta_table))return [];
++   return vap.sta_table.filter((s:Record<string,any>)=>validMac(normalizeMac(s.mac))).map((s:Record<string,any>)=>({mac:normalizeMac(s.mac),apMac:input.apMac,ssid:normalizeSsid(vap.essid),wlanId,observedAt:Date.now(),...(Number.isFinite(s.uptime)?{uptime:s.uptime}:{})}));
++  }));
+   const result:Record<string,any>[]=[];let probes=0;
+   for(const vap of snapshot.vap_table){
+    const wlanId=mappedGuestWlan(vap,input.controllerVaps),name=vap.name;
+--- a/src/lib/network/capport.ts
++++ b/src/lib/network/capport.ts
+@@ -1,6 +1,8 @@
+ import type {CampaignGuestSession,CampaignSessionScope} from './campaign-sessions';
+ import {type CampaignSessionPolicy,previousWorkSessionBoundary,workSessionDeadline,readSessionPolicyConfig,sessionPolicyKey,SESSION_PREFIX} from './campaign-session-policy';
+-import {normalizeMac,normalizeSsid,validMac,validGuestClient,hotspotOwnershipKey,parseHotspotOwnership,matchCampaign} from './campaign-hotspot-policy';
++import {normalizeMac,normalizeSsid,validMac,validGuestClient,hotspotOwnershipKey,parseHotspotOwnership,matchCampaign,GuestClientPendingError} from './campaign-hotspot-policy';
++import {readAssociationHints} from './unifi-association-hints';
++import {stationFromApSnapshot,readUnifiPortalAssociation} from './unifi-portal-association';
+ import {CAPPORT_ORIGIN,resolveCapportSource,uniqueCapportStation,verifyCapportLease,type CapportEnvironment} from './capport-identity';
+ export interface CapportEvidence {
+  scope:CampaignSessionScope;campaignEnd:number;controllerAuthorized:boolean;apAuthorized:boolean;
+@@ -46,8 +48,8 @@
+ export async function readCapportEvidence(source:string):Promise<CapportEvidence>{
+  if(process.env.CAMPAIGN_HOTSPOT_ENABLED!=='true')throw unavailable();
+  const started=Date.now(),requestSignal=AbortSignal.timeout(15000);const checkpoint=()=>{requestSignal.throwIfAborted();if(Date.now()-started>15000)throw unavailable();};
+- const [{prisma},hotspot,{MikrotikClient},{readManagedApSnapshot},{stationFromApSnapshot},{campaignResetEpoch,campaignResetKey},{readDeviceExemption}]=await settled([
+-  import('@/lib/prisma'),import('./campaign-hotspot'),import('@/lib/mikrotik'),import('./ap-ssh'),import('./unifi-portal-association'),import('./campaign-reset-policy'),import('./unifi-exempt-store')]);
++ const [{prisma},hotspot,{MikrotikClient},{readManagedApSnapshot},{campaignResetEpoch,campaignResetKey},{readDeviceExemption}]=await settled([
++  import('@/lib/prisma'),import('./campaign-hotspot'),import('@/lib/mikrotik'),import('./ap-ssh'),import('./campaign-reset-policy'),import('./unifi-exempt-store')]);
+  const [connection,router,campaigns]=await settled([savedConnection('UNIFI'),savedConnection('MIKROTIK'),hotspot.effectiveHotspotCampaigns()]);checkpoint();
+  if([connection.baseUrl,router.baseUrl].some(base=>new URL(base).hostname===source))throw unavailable();
+  const sites=hotspot.configuredHotspotSites(connection);if(sites.length>8)throw unavailable();
+@@ -57,6 +59,7 @@
+   routerClient.rawGet('/ip/dhcp-server/lease')]);checkpoint();
+  if(siteEvidence.some(site=>site.devices.some(d=>d.ip===source)))throw unavailable();
+  let station:Record<string,unknown>;
++ let discoveredOwner:(typeof siteEvidence)[number]|undefined,discoveredApStation:Record<string,unknown>|undefined;
+  try{station=uniqueCapportStation(siteEvidence.flatMap(s=>s.stations),source);}
+  catch(error){
+   // A native revoke can remove stat/sta before the device discovers captivity.
+@@ -70,6 +73,20 @@
+   verifyCapportLease(leases,source,leaseMac,process.env.CAPPORT_DHCP_SERVER);
+   // Do not override stale, duplicated, wired or different-WLAN controller rows.
+   if(siteEvidence.some(owner=>owner.stations.some(s=>s.ip===source||normalizeMac(s.mac)===leaseMac)))throw error;
++  // Controller can omit an unauthenticated arrival altogether. An old ledger's
++  // AP is not its current location: use the fleet index ONLY to select where to
++  // obtain fresh, pinned radio evidence for this bound DHCP identity.
++  const locations=await settled(siteEvidence.map(async owner=>({owner,hints:await readAssociationHints(connection.id,owner.site,leaseMac)})));checkpoint();
++  const scopes=locations.flatMap(({owner,hints})=>Array.from(new Set(hints.map(h=>JSON.stringify([h.ssid,h.wlanId])))).map(key=>({owner,hint:hints.find(h=>JSON.stringify([h.ssid,h.wlanId])===key)!})));
++  if(scopes.length>1)throw error;
++  if(scopes.length===1){
++   const {owner,hint}=scopes[0];
++   if(!owner.wlans.some(w=>w._id===hint.wlanId&&w.is_guest===true&&normalizeSsid(w.ssid??w.name)===normalizeSsid(hint.ssid)))throw error;
++   const context={mac:leaseMac,apMac:hint.apMac,ssid:hint.ssid,unifiSite:owner.site};
++   discoveredApStation=await readUnifiPortalAssociation(owner.client,connection.id,context,hint.wlanId,owner.stations,true,true);checkpoint();
++   if(discoveredApStation.ip!==source)throw error;
++   station={...discoveredApStation,last_seen:Date.now()/1000,apControlVerified:true};discoveredOwner=owner;
++  }else{
+   const native=await settled(siteEvidence.map(owner=>owner.client.siteRequest('stat/guest').then(hotspot.controllerRows)));checkpoint();
+   if(native.some(rows=>rows.some(g=>normalizeMac(g.mac)===leaseMac&&g.expired===false)))throw error;
+   const fallbacks:CapportEvidence[]=[];
+@@ -96,11 +113,12 @@
+   }
+   if(fallbacks.length!==1)throw error;
+   return fallbacks[0];
++  }
+  }
+- const owner=siteEvidence.find(s=>s.stations.includes(station))!;
++ const owner=discoveredOwner??siteEvidence.find(s=>s.stations.includes(station))!;
+  const mac=normalizeMac(station.mac),apMac=normalizeMac(station.ap_mac),ssid=normalizeSsid(station.essid??station.ssid),wlanId=station.wlanconf_id??station.wlan_id;
+  if(!validMac(apMac)||typeof wlanId!=='string')throw unavailable();
+- const context={mac,apMac,ssid,unifiSite:owner.site};validGuestClient(context,owner.stations,owner.site);
++ const context={mac,apMac,ssid,unifiSite:owner.site};validGuestClient(context,discoveredOwner?[station]:owner.stations,owner.site);
+  const wlans=owner.wlans.filter(w=>w._id===wlanId&&(w.is_guest===true||w.isGuest===true)&&normalizeSsid(w.ssid??w.name)===ssid);
+  if(wlans.length!==1)throw unavailable();
+  const campaign=matchCampaign(wlans[0],owner.wlans,campaigns,owner.site,new Date(),sites[0]);if(!campaign)throw unavailable();
+@@ -114,11 +132,15 @@
+  const pin=await prisma.systemSetting.findUnique({where:{key:`unifi:ap-host:${connection.id}:${owner.site}:${apMac}`}});
+  if(!/^[a-f\d]{64}$/.test(String((pin?.value as {sha256?:unknown})?.sha256??'')))throw unavailable();
+  checkpoint();
+- const snapshot=await readManagedApSnapshot({connectionId:connection.id,site:owner.site,apMac,requirePinned:true,host:String(aps[0].ip),username:String(mgmt[0].x_ssh_username??mgmt[0].ssh_username??''),password:String(mgmt[0].x_ssh_password??mgmt[0].ssh_password??'')});checkpoint();
+- if(!Array.isArray((snapshot as Record<string,unknown>)?.guestAuthorizedMacs))throw unavailable();
+- const apStation=stationFromApSnapshot(snapshot,context,wlanId,aps[0].vap_table);
++ let apStation=discoveredApStation;
++ if(!apStation){
++  const snapshot=await readManagedApSnapshot({connectionId:connection.id,site:owner.site,apMac,requirePinned:true,deadlineMs:3000,stationMac:mac,host:String(aps[0].ip),username:String(mgmt[0].x_ssh_username??mgmt[0].ssh_username??''),password:String(mgmt[0].x_ssh_password??mgmt[0].ssh_password??'')});checkpoint();
++  if(!Array.isArray((snapshot as Record<string,unknown>)?.guestAuthorizedMacs))throw unavailable();
++  try{apStation=stationFromApSnapshot(snapshot,context,wlanId,aps[0].vap_table);}
++  catch(error){if(!(error instanceof GuestClientPendingError))throw error;apStation=await readUnifiPortalAssociation(owner.client,connection.id,context,wlanId,owner.stations,true,true);checkpoint();}
++ }
+  if(apStation.ip!==source)throw unavailable();
+- const scope={connectionId:connection.id,site:owner.site,campaignId:campaign.id,wlanId,ssid,mac,apMac};
++ const scope={connectionId:connection.id,site:owner.site,campaignId:campaign.id,wlanId,ssid,mac,apMac:normalizeMac(apStation.ap_mac)};
+  const [sessionRow,policyRow,resetRow,resetEpoch,exempt,guests]=await settled([
+   prisma.systemSetting.findUnique({where:{key:`${SESSION_PREFIX}${connection.id}:${owner.site}:${mac}`}}),
+   prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(campaign.id)}}),prisma.systemSetting.findUnique({where:{key:campaignResetKey(campaign.id)}}),campaignResetEpoch(prisma,campaign.id),readDeviceExemption(scope),owner.client.siteRequest('stat/guest').then(hotspot.controllerRows)]);checkpoint();
+--- a/src/lib/network/unifi-portal-association.ts
++++ b/src/lib/network/unifi-portal-association.ts
+@@ -1,6 +1,7 @@
+ import {normalizeSsid,validMac} from './campaign-hotspot-policy';
+ import {matchesGuestVap} from './unifi-vap-identity';
+-import {readManagedApSnapshot} from './ap-ssh';
++import {readManagedApSnapshot} from '@/lib/network/ap-ssh';
++import {readAssociationHints} from './unifi-association-hints';
+ import {CampaignHotspotError,GuestClientPendingError,normalizeMac,validGuestClient,type GuestContext} from './campaign-hotspot-policy';
+ interface Controller {siteRequest(path:string):Promise<unknown>}
+ const rows=(response:unknown):Record<string,any>[]=>{
+@@ -63,7 +64,9 @@
+   validGuestClient({...context,apMac:normalizeMac(reported.ap_mac)},stations,context.unifiSite);
+   if(!validMac(normalizeMac(reported.ap_mac))||reported.is_guest===false||((reported.wlanconf_id??reported.wlan_id)&&(reported.wlanconf_id??reported.wlan_id)!==wlanId))throw new CampaignHotspotError('Live client WLAN does not match the campaign');
+  }
+- const candidates=Array.from(new Set([normalizeMac(context.apMac),normalizeMac(reported?.ap_mac)].filter(Boolean)));
++ const hints=await readAssociationHints(connectionId,context.unifiSite,context.mac);
++ const candidates=Array.from(new Set([normalizeMac(context.apMac),normalizeMac(reported?.ap_mac),...hints.filter(h=>h.wlanId===wlanId&&normalizeSsid(h.ssid)===normalizeSsid(context.ssid)).map(h=>h.apMac)].filter(Boolean)));
++ if(candidates.length>8)throw new GuestClientPendingError();
+  const [devices,settings]=await Promise.all([client.siteRequest('stat/device').then(rows),client.siteRequest('get/setting').then(rows)]);
+  const mgmt=settings.filter(s=>s.key==='mgmt');if(mgmt.length!==1)throw new GuestClientPendingError();
+  const reads=await Promise.allSettled(candidates.map(async apMac=>{
+--- a/src/lib/network/roaming-ap-observer.ts
++++ b/src/lib/network/roaming-ap-observer.ts
+@@ -1,5 +1,6 @@
+ import {normalizeMac,normalizeSsid,validMac} from './campaign-hotspot-policy';
+ import {readManagedApRoamingStations} from './ap-ssh';
++import {publishAssociationHints,type AssociationHint} from './unifi-association-hints';
+ type Row=Record<string,any>;
+ interface Controller {siteRequest(path:string):Promise<unknown>}
+ const rows=(response:unknown):Row[]=>{const data=(response as {data?:unknown})?.data;if(!Array.isArray(data))throw Error('Invalid Controller response');return data;};
+@@ -17,13 +18,15 @@
+   const mgmt=settings.find(s=>s.key==='mgmt');if(!mgmt)throw Error('Missing AP management settings');
+   const targets=fleet?devices.filter(d=>d.type==='uap'&&d.state===1&&Array.isArray(d.vap_table)&&d.vap_table.some((v:Row)=>v.is_guest===true)).map(d=>normalizeMac(d.mac)):allowed;
+   if(targets.length>96||targets.some(mac=>!validMac(mac))||new Set(targets).size!==targets.length)throw Error('Invalid AP observer fleet');
+-  const found:Row[][]=[];let next=0;
++  const found:Row[][]=[],hints:AssociationHint[]=[];let next=0;
+   await Promise.all(Array.from({length:Math.min(8,targets.length)},async()=>{while(next<targets.length){const mac=targets[next++];
+    try{
+     const matches=devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===mac);if(matches.length!==1)throw Error('Pilot AP not uniquely online');
+-    const ap=matches[0];const stations=await readManagedApRoamingStations({connectionId,site,apMac:mac,host:ap.ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password,requirePinned:true,deadlineMs:6000,controllerVaps:ap.vap_table});read++;found.push(stations);
++    const ap=matches[0];let apHints:AssociationHint[]=[];
++    const stations=await readManagedApRoamingStations({connectionId,site,apMac:mac,host:ap.ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password,requirePinned:true,deadlineMs:6000,controllerVaps:ap.vap_table,collectAssociationHints:rows=>{apHints=rows;}});read++;found.push(stations);hints.push(...apHints);
+    }catch{failed++;}
+   }}));
++  await publishAssociationHints(connectionId,site,hints);
+   return {stations:found.flat(),read,failed};
+  }catch{return {stations:[],read,failed:failed+1};}
+ }
+--- a/src/lib/network/unifi-association-hints.ts
++++ b/src/lib/network/unifi-association-hints.ts
+@@ -0,0 +1,26 @@
++import {redis} from '@/lib/redis';
++import {normalizeMac,normalizeSsid,validMac} from './campaign-hotspot-policy';
++/** AP locations only. Never cache or infer authorization, source IP or consent. */
++export interface AssociationHint {mac:string;apMac:string;ssid:string;wlanId:string;observedAt:number;uptime?:number}
++const MAX_AGE=60000,MAX_ROWS=8192,MAX_BYTES=1024*1024;
++function key(connectionId:string,site:string){if(![connectionId,site].every(v=>/^[a-zA-Z\d_-]{1,100}$/.test(v)))throw Error('Invalid association hint scope');return `unifi:association-hints:${connectionId}:${site}`;}
++function hint(value:unknown,now:number):AssociationHint|null{
++ const v=value as AssociationHint;if(!v||!validMac(normalizeMac(v.mac))||!validMac(normalizeMac(v.apMac))||typeof v.ssid!=='string'||!normalizeSsid(v.ssid)||v.ssid.length>128||typeof v.wlanId!=='string'||!/^[a-zA-Z\d_-]{1,100}$/.test(v.wlanId)||!Number.isFinite(v.observedAt)||v.observedAt<now-MAX_AGE||v.observedAt>now+5000)return null;
++ return {mac:normalizeMac(v.mac),apMac:normalizeMac(v.apMac),ssid:normalizeSsid(v.ssid),wlanId:v.wlanId,observedAt:v.observedAt,...(typeof v.uptime==='number'&&Number.isFinite(v.uptime)&&v.uptime>=0?{uptime:v.uptime}:{})};
++}
++export async function publishAssociationHints(connectionId:string,site:string,rows:AssociationHint[]):Promise<void>{
++ try{
++  if(rows.length>MAX_ROWS)return;
++  const now=Date.now(),unique=new Map<string,AssociationHint>();
++  for(const value of rows){const v=hint(value,now);if(!v)continue;const id=[v.mac,v.apMac,v.wlanId,v.ssid].join('|');if(!unique.has(id)||unique.get(id)!.observedAt<v.observedAt)unique.set(id,v);}
++  const json=JSON.stringify({version:1,connectionId,site,rows:Array.from(unique.values())});if(Buffer.byteLength(json)>MAX_BYTES)return;
++  await redis.set(key(connectionId,site),json,'EX',60);
++ }catch{/* The existing roaming worker must keep operating if the hint index fails. */}
++}
++export async function readAssociationHints(connectionId:string,site:string,mac:string):Promise<AssociationHint[]>{
++ try{
++  const json=await redis.get(key(connectionId,site));if(typeof json!=='string'||Buffer.byteLength(json)>MAX_BYTES)return [];
++  const saved=JSON.parse(json);if(saved.version!==1||saved.connectionId!==connectionId||saved.site!==site||!Array.isArray(saved.rows)||saved.rows.length>MAX_ROWS)return [];
++  return saved.rows.flatMap((value:unknown)=>{const v=hint(value,Date.now());return v&&v.mac===normalizeMac(mac)?[v]:[];}).sort((a:AssociationHint,b:AssociationHint)=>(a.uptime??Infinity)-(b.uptime??Infinity));
++ }catch{return [];}
++}
+--- a/tests/unifi-association-hints.test.ts
++++ b/tests/unifi-association-hints.test.ts
+@@ -0,0 +1,21 @@
++import {beforeEach,afterEach,it,expect,vi} from 'vitest';
++const m=vi.hoisted(()=>({get:vi.fn(),set:vi.fn()}));
++vi.mock('@/lib/redis',()=>({redis:m}));
++import {publishAssociationHints,readAssociationHints} from '@/lib/network/unifi-association-hints';
++const now=Date.UTC(2026,10,9,2,25),hint={mac:'0a:21:e7:bd:7c:63',apMac:'a4:f8:ff:30:67:e0',ssid:'Guest',wlanId:'w1',observedAt:now,uptime:5};
++beforeEach(()=>{vi.resetAllMocks();vi.useFakeTimers();vi.setSystemTime(now);m.set.mockResolvedValue('OK');});
++afterEach(()=>vi.useRealTimers());
++it('stores scoped AP location hints without caching authorization or DHCP identity',async()=>{
++ await publishAssociationHints('c','s',[{...hint,authorized:true,ip:'192.168.3.92'} as any]);
++ const [key,json,mode,ttl]=m.set.mock.calls[0];expect(key).toBe('unifi:association-hints:c:s');expect(mode).toBe('EX');expect(ttl).toBeLessThanOrEqual(60);
++ const saved=JSON.parse(json);expect(saved.rows[0]).toEqual(hint);expect(saved.rows[0].authorized).toBeUndefined();
++ m.get.mockResolvedValue(json);expect(await readAssociationHints('c','s',hint.mac)).toEqual([hint]);expect(await readAssociationHints('c','s','02:3e:ec:80:50:38')).toEqual([]);
++});
++it('ignores stale, future, malformed and foreign-site hints and tolerates an unavailable index',async()=>{
++ await publishAssociationHints('c','s',[hint]);const saved=JSON.parse(m.set.mock.calls[0][1]);
++ for(const alter of [(v:any)=>v.site='other',(v:any)=>v.rows[0].observedAt=now-60001,(v:any)=>v.rows[0].observedAt=now+6000,(v:any)=>v.rows[0].apMac='bad',(v:any)=>v.version=2]){const value=structuredClone(saved);alter(value);m.get.mockResolvedValue(JSON.stringify(value));expect(await readAssociationHints('c','s',hint.mac)).toEqual([]);}
++ m.get.mockRejectedValue(Error('offline'));expect(await readAssociationHints('c','s',hint.mac)).toEqual([]);
++});
++it('keeps AP candidates distinct so the request must resolve real overlap with fresh evidence',async()=>{
++ await publishAssociationHints('c','s',[hint,{...hint,apMac:'a4:f8:ff:32:d0:e9',uptime:900}]);m.get.mockResolvedValue(m.set.mock.calls[0][1]);expect(await readAssociationHints('c','s',hint.mac)).toHaveLength(2);
++});
+--- a/tests/unifi-portal-association.test.ts
++++ b/tests/unifi-portal-association.test.ts
+@@ -1,12 +1,13 @@
+ import {beforeEach,it,expect,vi} from 'vitest';
+-const m=vi.hoisted(()=>({read:vi.fn()}));
++const m=vi.hoisted(()=>({read:vi.fn(),hints:vi.fn()}));
++vi.mock('@/lib/network/unifi-association-hints',()=>({readAssociationHints:m.hints}));
+ vi.mock('@/lib/network/ap-ssh',()=>({readManagedApSnapshot:m.read}));
+ import {readUnifiPortalAssociation,stationFromApSnapshot} from '@/lib/network/unifi-portal-association';
+ const context={mac:'aa:bb:cc:dd:ee:ff',apMac:'22:33:44:55:66:88',ssid:'Open',unifiSite:'s1'};
+ const station={mac:context.mac,authorized:false,ip:'192.168.0.100'};
+ const snapshot=()=>({mac:context.apMac,guestAuthorizedMacs:[context.mac],vap_table:[{id:'w1',essid:'Open',up:true,state:'RUN',sta_table:[{...station}]}]});
+ const controller=(stations:any[]=[])=>({siteRequest:async(path:string)=>({data:path==='stat/sta'?stations:path==='stat/device'?[{type:'uap',state:1,mac:context.apMac,ip:'192.168.0.80'}]:[{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]})});
+-beforeEach(()=>{vi.resetAllMocks();m.read.mockResolvedValue(snapshot());});
++beforeEach(()=>{vi.resetAllMocks();m.hints.mockResolvedValue([]);m.read.mockResolvedValue(snapshot());});
+ it('uses live AP evidence for the exact MAC and WLAN before controller association catches up',async()=>{
+  const result=await readUnifiPortalAssociation(controller(),'conn',context,'w1');
+  expect(result).toMatchObject({mac:context.mac,essid:'Open',ap_mac:context.apMac,wlanconf_id:'w1',is_wired:false,authorized:false});
+@@ -87,3 +88,11 @@
+  await expect(readUnifiPortalAssociation(controller([row,row]),'conn',context,'w1',undefined,true,true)).rejects.toMatchObject({status:403});
+  expect(m.read).not.toHaveBeenCalled();
+ });
++
++it('finds the real AP from fleet hints when Controller hides an unauthenticated client and the popup AP is historical',async()=>{
++ const next='22:33:44:55:66:77';m.hints.mockResolvedValue([{mac:context.mac,apMac:next,ssid:'Open',wlanId:'w1',observedAt:Date.now()}]);
++ const c=controller([]),base=c.siteRequest;c.siteRequest=async path=>path==='stat/device'?{data:[{type:'uap',state:1,mac:context.apMac,ip:'192.168.0.80'},{type:'uap',state:1,mac:next,ip:'192.168.0.81'}]}:base(path);
++ m.read.mockImplementation(async(input:any)=>{const d=snapshot();d.mac=input.apMac;if(input.apMac!==next)d.vap_table[0].sta_table=[];return d;});
++ expect(await readUnifiPortalAssociation(c,'conn',context,'w1',undefined,true,true)).toMatchObject({mac:context.mac,ap_mac:next,authorized:false});
++ m.read.mockRejectedValue(Error('AP offline'));await expect(readUnifiPortalAssociation(c,'conn',context,'w1',undefined,true,true)).rejects.toMatchObject({status:409});
++});
+--- a/tests/ap-roaming-snapshot.test.ts
++++ b/tests/ap-roaming-snapshot.test.ts
+@@ -33,3 +33,10 @@
+  expect(result.vap_table[0].sta_table).toEqual([expect.objectContaining({mac:'aa:bb:cc:dd:ee:ff'})]);
+  expect(commands.filter(c=>c.includes(' sta '))).toHaveLength(1);
+ });
++
++it('collects all managed guest AP hints even beyond the bounded control-socket audit queue',async()=>{
++ snapshot.vap_table[0].sta_table=Array.from({length:20},(_,i)=>({mac:`02:11:22:33:44:${i.toString(16).padStart(2,'0')}`,uptime:i,authorized:true,ip:'192.168.3.92'}));
++ const collect=vi.fn();await readManagedApRoamingStations({...input,collectAssociationHints:collect});
++ expect(collect).toHaveBeenCalledOnce();const hints=collect.mock.calls[0][0];expect(hints).toHaveLength(20);
++ expect(hints[19]).toMatchObject({mac:'02:11:22:33:44:13',apMac:input.apMac,wlanId:'w1',ssid:'Open'});expect(hints[19].authorized).toBeUndefined();expect(hints[19].ip).toBeUndefined();
++});
+--- a/tests/roaming-ap-observer.test.ts
++++ b/tests/roaming-ap-observer.test.ts
+@@ -1,5 +1,6 @@
+ import {beforeEach,it,expect,vi} from 'vitest';
+-const m=vi.hoisted(()=>({read:vi.fn()}));
++const m=vi.hoisted(()=>({read:vi.fn(),publish:vi.fn()}));
++vi.mock('@/lib/network/unifi-association-hints',()=>({publishAssociationHints:m.publish}));
+ vi.mock('@/lib/network/ap-ssh',()=>({readManagedApRoamingStations:m.read}));
+ import {observeRoamingAps,mergeRoamingObservations} from '@/lib/network/roaming-ap-observer';
+ const mac='aa:bb:cc:dd:ee:ff',ap='22:33:44:55:66:88';
+@@ -31,3 +32,10 @@
+  process.env.UNIFI_ROAMING_OBSERVER_APS='all';request.mockImplementation(async path=>({data:path==='stat/device'?[{type:'uap',state:1,mac:ap,vap_table:[{is_guest:true}]},{type:'uap',state:1,mac:'22:33:44:55:66:99',vap_table:[{is_guest:true}]}]:[{key:'mgmt'}]}));
+  m.read.mockRejectedValueOnce(Error('timeout')).mockResolvedValueOnce([row()]);expect(await observeRoamingAps(client,'c','s')).toEqual({read:1,failed:1,stations:[row()]});
+ });
++
++it('publishes AP hints gathered by the existing fleet read, including clients not in Controller or the audited station subset',async()=>{
++ process.env.UNIFI_ROAMING_OBSERVER_APS=ap;
++ const hint={mac,apMac:ap,wlanId:'w1',ssid:'Open',observedAt:Date.now(),uptime:0};
++ m.read.mockImplementation(async input=>{input.collectAssociationHints([hint]);return [];});
++ expect(await observeRoamingAps(client,'c','s')).toMatchObject({read:1,failed:0});expect(m.publish).toHaveBeenCalledWith('c','s',[hint]);
++});
+--- a/tests/capport-evidence.test.ts
++++ b/tests/capport-evidence.test.ts
+@@ -1,5 +1,6 @@
+ import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
+-const mocks=vi.hoisted(()=>({findMany:vi.fn(),findUnique:vi.fn(),siteRequest:vi.fn(),snapshot:vi.fn(),rawGet:vi.fn(),campaigns:vi.fn(),resetEpoch:vi.fn(),exemption:vi.fn(),decrypt:vi.fn()}));
++const mocks=vi.hoisted(()=>({hints:vi.fn(),findMany:vi.fn(),findUnique:vi.fn(),siteRequest:vi.fn(),snapshot:vi.fn(),rawGet:vi.fn(),campaigns:vi.fn(),resetEpoch:vi.fn(),exemption:vi.fn(),decrypt:vi.fn()}));
++vi.mock('@/lib/network/unifi-association-hints',()=>({readAssociationHints:mocks.hints}));
+ vi.mock('@/lib/prisma',()=>({prisma:{networkConnection:{findMany:mocks.findMany},systemSetting:{findUnique:mocks.findUnique}}}));
+ vi.mock('../src/lib/network/secrets',()=>({decryptCredentials:mocks.decrypt}));
+ vi.mock('../src/lib/network/campaign-hotspot',()=>({
+@@ -9,7 +10,7 @@
+  effectiveHotspotCampaigns:mocks.campaigns,
+ }));
+ vi.mock('@/lib/mikrotik',()=>({MikrotikClient:class {rawGet=mocks.rawGet;}}));
+-vi.mock('../src/lib/network/ap-ssh',()=>({readManagedApSnapshot:mocks.snapshot}));
++vi.mock('@/lib/network/ap-ssh',()=>({readManagedApSnapshot:mocks.snapshot}));
+ vi.mock('../src/lib/network/campaign-reset-policy',()=>({campaignResetEpoch:mocks.resetEpoch,campaignResetKey:(id:string)=>'campaignHotspot:reset:'+id}));
+ vi.mock('../src/lib/network/unifi-exempt-store',()=>({readDeviceExemption:mocks.exemption}));
+ import {readCapportEvidence,capportState} from '../src/lib/network/capport';
+@@ -35,7 +36,7 @@
+   [sessionKey]:{version:1,connectionId:'u1',site:'default',campaignId:'c1',wlanId:'w1',ssid:'Guest',mac,apMac,state:'active',authorizedAt:now-10000,expiresAt:now+600000,nativeExpiresAt:now+300000,authorizationResetEpoch:''},
+  };
+  mocks.findUnique.mockImplementation(async({where:{key}}:any)=>settings[key]===undefined?null:{key,value:settings[key]});
+- mocks.resetEpoch.mockResolvedValue('');mocks.exemption.mockResolvedValue(null);
++ mocks.hints.mockResolvedValue([]);mocks.resetEpoch.mockResolvedValue('');mocks.exemption.mockResolvedValue(null);
+  lease=[{'active-address':source,'active-mac-address':mac,status:'bound'}];mocks.rawGet.mockImplementation(async()=>lease);
+  mocks.snapshot.mockResolvedValue({mac:apMac,guestAuthorizedMacs:[mac],vap_table:[{wlanconf_id:'w1',essid:'Guest',is_guest:true,up:true,state:'RUN',sta_table:[{mac,ip:source,authorized:true}]}]});
+ });
+@@ -72,3 +73,30 @@
+  if(kind==='changed-ledger'){let reads=0;const previous=mocks.findUnique.getMockImplementation()!;mocks.findUnique.mockImplementation(async(arg:any)=>{if(arg.where.key===sessionKey&&++reads>1)return {key:sessionKey,value:{...settings[sessionKey],state:'active'}};return previous(arg);});}
+  await expect(readCapportEvidence(source)).rejects.toThrow();
+ });
++
++it.each([true,false])('discovers a hidden client from actual AP proof, ignoring a historical ledger AP (old ledger: %s)',async historical=>{
++ rows['stat/sta']=[];rows['stat/guest']=[];
++ const next='02:aa:bb:cc:dd:88';rows['stat/device'].push({...rows['stat/device'][0],mac:next,ip:'192.168.0.11'});settings['unifi:ap-host:u1:default:'+next]={version:1,sha256:'b'.repeat(64)};
++ if(historical)Object.assign(settings[sessionKey],{state:'revoked',expiresAt:0});else delete settings[sessionKey];
++ mocks.hints.mockResolvedValue([{mac,apMac:next,ssid:'Guest',wlanId:'w1',observedAt:now}]);
++ mocks.snapshot.mockImplementation(async(input:any)=>({mac:input.apMac,guestAuthorizedMacs:[],vap_table:[{wlanconf_id:'w1',essid:'Guest',up:true,state:'RUN',sta_table:input.apMac===next?[{mac,ip:source,authorized:false}]:[]}]}));
++ const state=capportState(await readCapportEvidence(source),now);expect(state.captive).toBe(true);expect(new URL(state['user-portal-url']).searchParams.get('apMac')).toBe(next);expect(state['seconds-remaining']).toBeUndefined();
++});
++it.each(['no-radio','wrong-ip','foreign-wlan','unowned','ambiguous-scope','no-pin'])('never trusts a fleet location hint without all fresh identity fences: %s',async kind=>{
++ rows['stat/sta']=[];rows['stat/guest']=[];delete settings[sessionKey];
++ mocks.hints.mockResolvedValue([{mac,apMac,ssid:'Guest',wlanId:'w1',observedAt:now}]);
++ if(kind==='no-radio')mocks.snapshot.mockResolvedValue({mac:apMac,guestAuthorizedMacs:[],vap_table:[]});
++ if(kind==='wrong-ip')mocks.snapshot.mockResolvedValue({mac:apMac,guestAuthorizedMacs:[],vap_table:[{wlanconf_id:'w1',essid:'Guest',up:true,state:'RUN',sta_table:[{mac,ip:'192.168.2.101',authorized:false}]}]});
++ if(kind==='foreign-wlan')mocks.hints.mockResolvedValue([{mac,apMac,ssid:'Guest',wlanId:'other',observedAt:now}]);
++ if(kind==='unowned')delete settings['campaignHotspot:owned:u1:default'];
++ if(kind==='ambiguous-scope')mocks.hints.mockResolvedValue([{mac,apMac,ssid:'Guest',wlanId:'w1',observedAt:now},{mac,apMac,ssid:'Other',wlanId:'w2',observedAt:now}]);
++ if(kind==='no-pin')delete settings['unifi:ap-host:u1:default:'+apMac];
++ await expect(readCapportEvidence(source)).rejects.toThrow();
++});
++it('replaces a stale Controller AP only after the new AP independently attests the same DHCP client',async()=>{
++ const next='02:aa:bb:cc:dd:88';rows['stat/device'].push({...rows['stat/device'][0],mac:next,ip:'192.168.0.11'});
++ settings['unifi:ap-host:u1:default:'+next]={version:1,sha256:'b'.repeat(64)};
++ mocks.hints.mockResolvedValue([{mac,apMac:next,ssid:'Guest',wlanId:'w1',observedAt:now}]);
++ mocks.snapshot.mockImplementation(async(input:any)=>({mac:input.apMac,guestAuthorizedMacs:[mac],vap_table:[{wlanconf_id:'w1',essid:'Guest',up:true,state:'RUN',sta_table:input.apMac===next?[{mac,ip:source,authorized:true}]:[]}]}));
++ const evidence=await readCapportEvidence(source);expect(evidence.scope.apMac).toBe(next);expect(capportState(evidence,now).captive).toBe(false);
++});
+--- a/tests/campaign-hotspot-portal.test.ts
++++ b/tests/campaign-hotspot-portal.test.ts
+@@ -1,10 +1,11 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ import { NextRequest } from 'next/server';
+ const m = vi.hoisted(()=>({
+-  callbackSsid:vi.fn(), apRead:vi.fn(), resolve:vi.fn(), request:vi.fn(), authorize:vi.fn(), watched:vi.fn(), lockSet:vi.fn(), lockEval:vi.fn(),
++  hints:vi.fn(), callbackSsid:vi.fn(), apRead:vi.fn(), resolve:vi.fn(), request:vi.fn(), authorize:vi.fn(), watched:vi.fn(), lockSet:vi.fn(), lockEval:vi.fn(),
+   db:{systemSetting:{findUnique:vi.fn(),upsert:vi.fn()},campaign:{findMany:vi.fn(),findFirst:vi.fn(),findUnique:vi.fn()},attendanceSession:{findMany:vi.fn()},attendanceRegistration:{findFirst:vi.fn()},template:{findFirst:vi.fn(),findUnique:vi.fn()},wifiUser:{upsert:vi.fn()},log:{create:vi.fn()}}
+ }));
+ vi.mock('@/lib/network/unifi-callback-context',()=>({resolveCallbackSsid:m.callbackSsid}));
++vi.mock('@/lib/network/unifi-association-hints',()=>({readAssociationHints:m.hints}));
+ vi.mock('@/lib/network/ap-ssh',()=>({readManagedApSnapshot:m.apRead}));
+ vi.mock('@/lib/prisma',()=>({prisma:m.db}));
+ vi.mock('@/lib/redis',()=>({isVideoWatched:m.watched,redis:{set:m.lockSet,eval:m.lockEval}}));
+@@ -26,7 +27,7 @@
+ async function session(){const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));expect(response.status).toBe(200);return (await response.json()).data.portalSessionId;}
+ beforeEach(()=>{
+   vi.resetAllMocks();process.env.CAMPAIGN_HOTSPOT_ENABLED='true';process.env.UNIFI_PORTAL_SERVER='192.168.1.253';process.env.NEXT_PUBLIC_APP_URL='https://portal.example';
+-  authorized=false;nativeEnd=0;wlan={_id:'w1',name:'Open',enabled:true,security:'open',is_guest:true};client={mac,essid:'Open',ap_mac:ap,is_wired:false};
++  m.hints.mockResolvedValue([]);authorized=false;nativeEnd=0;wlan={_id:'w1',name:'Open',enabled:true,security:'open',is_guest:true};client={mac,essid:'Open',ap_mac:ap,is_wired:false};
+   m.resolve.mockResolvedValue({id:'conn',baseUrl:'https://controller',username:'u',credentials:{password:'p'},config:{site:'s1'},isDefault:true});
+   m.db.campaign.findMany.mockResolvedValue([campaign]);m.db.campaign.findFirst.mockResolvedValue(campaign);m.db.attendanceSession.findMany.mockResolvedValue([]);m.db.template.findUnique.mockResolvedValue(template);
+   m.watched.mockResolvedValue(true);
+@@ -271,6 +272,15 @@
+   expect(response.status).toBe(302);expect(m.authorize).toHaveBeenCalledWith(mac,expect.any(Number),next);
+   const writes=m.db.systemSetting.upsert.mock.calls.map(([v])=>v.update.value);expect(writes.at(-1)).toMatchObject({state:'active',apMac:next});
+  });
++ it('finishes explicit consent when Controller omits a reset arrival and only fleet hints locate its actual AP',async()=>{
++  const token=await session(),next='22:33:44:55:66:77';roam(next);
++  const prior=m.request.getMockImplementation()!;m.request.mockImplementation(async path=>path==='stat/sta'?{data:[]}:prior(path));
++  m.hints.mockResolvedValue([{mac,apMac:next,ssid:'Open',wlanId:'w1',observedAt:Date.now()}]);
++  expect(m.authorize).not.toHaveBeenCalled();
++  const response=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`));
++  expect(response.status).toBe(302);expect(m.authorize).toHaveBeenCalledWith(mac,expect.any(Number),next);
++  expect(m.db.systemSetting.upsert.mock.calls.at(-1)?.[0].update.value).toMatchObject({state:'active',apMac:next});
++ });
+  it('persists the actual AP when roaming occurs between dispatch and confirmation',async()=>{
+   const token=await session(),next='22:33:44:55:66:77';
+   m.authorize.mockImplementation(async(_mac:string,minutes:number)=>{nativeEnd=Date.now()+minutes*60000;authorized=true;roam(next);return true;});

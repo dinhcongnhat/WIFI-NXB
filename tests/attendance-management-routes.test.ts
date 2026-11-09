@@ -9,7 +9,7 @@ vi.mock('../src/lib/attendance/session-view',()=>({attendanceSessionView:m.view}
 vi.mock('ioredis',()=>({default:class{on(){return this;}subscribe(){return Promise.resolve();}disconnect=m.disconnect;}}));
 import {PATCH} from '../src/app/api/attendance/sessions/[id]/registrations/route';
 import {GET as stream} from '../src/app/api/attendance/sessions/[id]/stream/route';
-const context={params:{id:'meeting'}};
+const context={params:Promise.resolve({id:'meeting'})};
 const request=(body:unknown)=>new NextRequest('http://localhost/api/attendance/sessions/meeting/registrations',{method:'PATCH',body:JSON.stringify(body),headers:{'Content-Type':'application/json'}});
 let registration:any;
 beforeEach(()=>{

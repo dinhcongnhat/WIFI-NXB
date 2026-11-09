@@ -1,6 +1,6 @@
 services:
   hotspot-entry:
-    image: node:20-bullseye-slim
+    image: node:22.23.4-bookworm-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d
     container_name: wifi-marketing-hotspot-entry
     restart: unless-stopped
     network_mode: host
@@ -12,7 +12,7 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      PORTAL_PUBLIC_URL: https://solutionai.com.vn
+      PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL:-https://wifi.nxbctqg.net}
       PORTAL_ENTRY_HOST: 192.168.1.253
       PORTAL_ENTRY_PORT: '80'
     volumes:

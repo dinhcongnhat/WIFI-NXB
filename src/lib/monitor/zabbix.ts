@@ -179,7 +179,7 @@ export class ZabbixClient {
         });
       }
     items = await this.items(hostid);
-    await this.ensureTriggers(hostid, host, items);
+    await this.ensureTriggers(hostid, host, items.filter(item => Object.prototype.hasOwnProperty.call(metrics,item.key_)));
     return { hostid, items };
   }
   provisionAgentHost() {
@@ -343,6 +343,21 @@ export class ZabbixClient {
           priority: 3,
         },
       );
+    const operationalSpecs: [string,string,string,number][] = [
+      ['dhcp.free.percent','DHCP pool below 20% free','<20',3],
+      ['dhcp.conflicts.count','DHCP address conflicts detected','>0',3],
+      ['uplink.mbps','AP wired uplink below 1 Gbps','<1000',2],
+      ['tls.remaining.days','Portal TLS certificate expires within 30 days','<30',4],
+      ['tls.check.failed','Portal TLS certificate observation failed','=1',3],
+      ['worker.age.seconds','WiFi worker heartbeat older than 120 seconds','>120',3],
+      ['worker.heartbeat.missing','WiFi worker heartbeat missing','=1',3],
+      ['worker.failed.count','WiFi worker reports failures','>0',3],
+      ['worker.blocked.count','WiFi worker reports blocked work','>0',2],
+    ];
+    for(const [metric,description,condition,priority] of operationalSpecs){
+      const key=metricKeys[metric]||metric;
+      if(items.some(i=>i.key_===key))specs.push({description,expression:`last(/${host}/${key})${condition}`,priority});
+    }
     for (const spec of specs)
       if (!existing.some((t) => t.description === spec.description))
         await this.call("trigger.create", spec);

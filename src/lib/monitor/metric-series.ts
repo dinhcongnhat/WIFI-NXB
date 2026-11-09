@@ -39,6 +39,7 @@ export async function metricSeries(
   let thresholds: { value: number; severity: string; name: string }[] = [];
   let thresholdQuality = "fresh";
   let dataSource = "direct";
+  let unsupported = false;
 
   // 1. Try Zabbix if configured and target is mapped
   if (
@@ -51,6 +52,7 @@ export async function metricSeries(
       const item = items.find(
         (i) => i.key_ === (target.metadata?.itemKeys?.[metric] || metric),
       );
+      unsupported = !item;
       if (item) {
         itemUnits = item.units;
         const zabbixPoints = (
@@ -122,8 +124,10 @@ export async function metricSeries(
           .map((r) => {
             try {
               const p = JSON.parse(r);
-              return typeof p?.at === "number" && p?.value !== undefined
-                ? { at: p.at, value: p.value }
+              return Number.isFinite(p?.at) && (p.value === null || Number.isFinite(p.value))
+                ? { at: p.at, value: p.value,
+                    ...(Number.isFinite(p.samples) && p.samples >= 0 ? { samples: p.samples } : {}),
+                    ...(Number.isFinite(p.maximum) ? { maximum: p.maximum } : {}) }
                 : null;
             } catch {
               return null;
@@ -138,6 +142,8 @@ export async function metricSeries(
       }
     } catch {}
   }
+
+  if (unsupported && points.length === 0) throw new Error("Chỉ số không được hỗ trợ trên thiết bị này");
 
   // Current metadata snapshots cannot establish historical measurements.
   // Only recorded Zabbix or collector points belong in this series.
@@ -167,7 +173,7 @@ export async function metricSeries(
       average: values.length
         ? values.reduce((a, b) => a + b, 0) / values.length
         : null,
-      max: values.length ? Math.max(...values) : null,
+      max: values.length ? Math.max(...points.flatMap(p => p.value === null ? [] : [Number.isFinite(p.maximum) ? p.maximum! : p.value])) : null,
     },
     targetId: target.id,
     name: target.name,

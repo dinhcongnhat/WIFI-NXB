@@ -1,3 +1,4 @@
+import {runCampaignHotspotTick} from '@/lib/network/campaign-hotspot-worker';
 export const dynamic = 'force-dynamic';
 import { withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
@@ -88,7 +89,9 @@ async function handlePOST(req: NextRequest) {
       include: { template: { select: { id: true, name: true } } },
     });
 
-    return NextResponse.json({ success: true, data: campaign }, { status: 201 });
+    const sync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?await runCampaignHotspotTick():undefined;
+    const portalSync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?(sync?.siteReady[campaign.unifiSite||'default']?'ready':'pending'):undefined;
+    return NextResponse.json({ success: true, data: campaign, portalSync }, { status: 201 });
   } catch (error) {
     if (error instanceof CampaignHotspotError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     console.error('Campaigns POST error:', error);

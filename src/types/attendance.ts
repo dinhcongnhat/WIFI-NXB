@@ -67,7 +67,17 @@ export interface TargetAccessPoint {
   status?: string;
 }
 
+export interface MeetingBreakDto {
+  id: string;
+  startedAt: string;
+  endedAt: string;
+  durationMinutes: number;
+}
+
 export interface AttendanceSessionDto {
+  attendanceEnabled?: boolean;
+  manageRoomWifi?: boolean;
+  breaks?: MeetingBreakDto[];
   id: string;
   name: string;
   location?: string | null;

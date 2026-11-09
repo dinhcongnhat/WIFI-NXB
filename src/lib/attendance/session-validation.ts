@@ -1,3 +1,4 @@
+import {MEETING_ROOM_APS,readMeetingSettings} from './meeting-settings';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { DEFAULT_FORM_FIELDS } from './constants';
 import { isAttendanceTemplateReady } from './runtime';
@@ -12,10 +13,13 @@ const requiredString = (value: unknown, label: string): string => {
   if (!result) throw new AttendanceInputError(`Thiếu ${label}.`);
   return result;
 };
+export const OPEN_ENDED_MEETING_END_ISO = '2099-12-31T23:59:59.000Z';
 // Merge existing fields before validation so partial PATCH and create obey identical rules.
 export function validateSessionInput(body: Record<string, unknown>, current?: Record<string, any>) {
   if(!body || typeof body!=='object' || Array.isArray(body))throw new AttendanceInputError('Dữ liệu buổi họp không hợp lệ.');
-  const value: Record<string, any> = { status: 'DRAFT', unifiSite: 'default', targetApMacs: [], formSchema: DEFAULT_FORM_FIELDS, nameFieldKey: 'fullname', idFieldKey: 'fullname', dialogTitle: 'Điểm danh cuộc họp', confirmButtonText: 'Xác nhận điểm danh và kết nối', successMessage: 'Điểm danh thành công! Đang cấp quyền truy cập Internet...', warningThresholdMinutes: 15, ...current, ...body };
+  const rawBody = { ...body };
+  if (rawBody.endTime === null || rawBody.endTime === '') delete rawBody.endTime;
+  const value: Record<string, any> = { status: 'DRAFT', unifiSite: 'default', targetApMacs: current ? [] : MEETING_ROOM_APS.map(ap=>ap.mac), formSchema: DEFAULT_FORM_FIELDS, nameFieldKey: 'fullname', idFieldKey: 'fullname', dialogTitle: 'Điểm danh cuộc họp', confirmButtonText: 'Xác nhận điểm danh và kết nối', successMessage: 'Điểm danh thành công! Đang cấp quyền truy cập Internet...', warningThresholdMinutes: 15, endTime: OPEN_ENDED_MEETING_END_ISO, ...current, ...rawBody };
   const name = requiredString(value.name, 'tên buổi họp');
   const ssid = requiredString(value.ssid, 'SSID');
   const startTime = new Date(value.startTime as string | Date);
@@ -36,20 +40,22 @@ export function validateSessionInput(body: Record<string, unknown>, current?: Re
     nameFieldKey: requiredString(value.nameFieldKey, 'trường tên'), idFieldKey: requiredString(value.idFieldKey, 'trường định danh'),
     dialogTitle: requiredString(value.dialogTitle, 'tiêu đề'), dialogDescription: nullableString(value.dialogDescription, 'mô tả'), confirmButtonText: requiredString(value.confirmButtonText, 'nút xác nhận'), successMessage: requiredString(value.successMessage, 'thông báo thành công') };
 }
-export async function validateSessionRelations(db: Pick<PrismaClient, 'attendanceSession' | 'campaign' | 'template'>, data: ReturnType<typeof validateSessionInput>, current?: Record<string, any>) {
+export async function validateSessionRelations(db: Pick<PrismaClient, 'attendanceSession' | 'campaign' | 'template'> & Partial<Pick<PrismaClient,'systemSetting'>>, data: ReturnType<typeof validateSessionInput>, current?: Record<string, any>, attendanceEnabled=true) {
   const campaign = data.campaignId ? await db.campaign.findUnique({ where: { id: data.campaignId }, include: { template: { include: { publishedRevision: true } } } }) : null;
   if (data.campaignId && !campaign) throw new AttendanceInputError('Không tìm thấy chiến dịch.');
   const direct = data.templateId ? await db.template.findUnique({ where: { id: data.templateId }, include: { publishedRevision: true } }) : null;
   if (data.templateId && !direct) throw new AttendanceInputError('Không tìm thấy mẫu trực tiếp.');
   // Only new activation (or changing an active meeting's template) needs the publication gate.
-  if (data.status === 'ACTIVE' && (current?.status !== 'ACTIVE' || current?.templateId !== data.templateId || current?.campaignId !== data.campaignId)) {
+  if (attendanceEnabled && data.status === 'ACTIVE' && (current?.attendanceEnabled===false || current?.status !== 'ACTIVE' || current?.templateId !== data.templateId || current?.campaignId !== data.campaignId)) {
     const template = direct || campaign?.template;
-    if (!template?.publishedRevision || !isAttendanceTemplateReady(template.publishedRevision.layoutJson)) throw new AttendanceInputError('Hãy xuất bản mẫu có bật Điểm danh họp trước khi kích hoạt.');
+    if (!template?.publishedRevision || !isAttendanceTemplateReady(template.publishedRevision.layoutJson)) throw new AttendanceInputError('Hãy xuất bản mẫu có bố cục Điểm danh họp trước khi kích hoạt.');
   }
-  if (data.status === 'READY' || data.status === 'ACTIVE') {
+  if (attendanceEnabled && (data.status === 'READY' || data.status === 'ACTIVE')) {
     if(campaign && ((campaign.ssid && campaign.ssid!==data.ssid) || (campaign.unifiSite && campaign.unifiSite!==data.unifiSite)))throw new AttendanceInputError('SSID hoặc site của buổi họp không khớp chiến dịch. Chọn lại chiến dịch hoặc bỏ liên kết.');
     const overlaps = await db.attendanceSession.findMany({ where: { ...(current?.id ? { id: { not: current.id } } : {}), ssid: data.ssid, unifiSite: data.unifiSite, status: { in: ['READY', 'ACTIVE'] }, startTime: { lt: data.endTime }, endTime: { gt: data.startTime } } });
     for (const other of overlaps) {
+      if (current?.id && other.id === current.id) continue;
+      if(!(await readMeetingSettings(db,other.id)).attendanceEnabled)continue;
       const targets = Array.isArray(other.targetApMacs) ? other.targetApMacs as string[] : [];
       if (!data.targetApMacs.length || !targets.length || data.targetApMacs.some(mac => targets.map(item => item.toLowerCase().replace(/-/g, ':')).includes(mac))) throw new AttendanceInputError(`Buổi họp "${other.name}" trùng thời gian, SSID và AP.`);
     }

@@ -1,0 +1,119 @@
+--- a/src/lib/network/roaming-ap-observer.ts
++++ b/src/lib/network/roaming-ap-observer.ts
+@@ -3,22 +3,27 @@
+ type Row=Record<string,any>;
+ interface Controller {siteRequest(path:string):Promise<unknown>}
+ const rows=(response:unknown):Row[]=>{const data=(response as {data?:unknown})?.data;if(!Array.isArray(data))throw Error('Invalid Controller response');return data;};
+-/** Opt-in pilot: at most four adopted, online, pinned APs; no network-wide SSH sweep. */
++/** Explicit fleet opt-in; bounded concurrency, existing pins and fresh control-socket proof. */
+ export async function observeRoamingAps(client:Controller,connectionId:string,site:string):Promise<{stations:Row[];read:number;failed:number}>{
+- const configured=(process.env.UNIFI_ROAMING_OBSERVER_APS??'').split(',').map(normalizeMac).filter(Boolean);
++ const setting=(process.env.UNIFI_ROAMING_OBSERVER_APS??'').trim();
++ const fleet=setting==='all';
++ const configured=setting.split(',').map(normalizeMac).filter(Boolean);
+  if(!configured.length)return {stations:[],read:0,failed:0};
+  const allowed=Array.from(new Set(configured));
+- if(allowed.length>4||allowed.some(mac=>!validMac(mac)))return {stations:[],read:0,failed:1};
++ if(!fleet&&(allowed.length>4||allowed.some(mac=>!validMac(mac))))return {stations:[],read:0,failed:1};
+  let read=0,failed=0;
+  try{
+   const [devices,settings]=await Promise.all([client.siteRequest('stat/device').then(rows),client.siteRequest('get/setting').then(rows)]);
+   const mgmt=settings.find(s=>s.key==='mgmt');if(!mgmt)throw Error('Missing AP management settings');
+-  const found=await Promise.all(allowed.map(async mac=>{
++  const targets=fleet?devices.filter(d=>d.type==='uap'&&d.state===1&&Array.isArray(d.vap_table)&&d.vap_table.some((v:Row)=>v.is_guest===true)).map(d=>normalizeMac(d.mac)):allowed;
++  if(targets.length>96||targets.some(mac=>!validMac(mac))||new Set(targets).size!==targets.length)throw Error('Invalid AP observer fleet');
++  const found:Row[][]=[];let next=0;
++  await Promise.all(Array.from({length:Math.min(8,targets.length)},async()=>{while(next<targets.length){const mac=targets[next++];
+    try{
+     const matches=devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===mac);if(matches.length!==1)throw Error('Pilot AP not uniquely online');
+-    const ap=matches[0];const stations=await readManagedApRoamingStations({connectionId,site,apMac:mac,host:ap.ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password,requirePinned:true,controllerVaps:ap.vap_table});read++;return stations;
+-   }catch{failed++;return [];}
+-  }));
++    const ap=matches[0];const stations=await readManagedApRoamingStations({connectionId,site,apMac:mac,host:ap.ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password,requirePinned:true,deadlineMs:6000,controllerVaps:ap.vap_table});read++;found.push(stations);
++   }catch{failed++;}
++  }}));
+   return {stations:found.flat(),read,failed};
+  }catch{return {stations:[],read,failed:failed+1};}
+ }
+--- a/src/lib/network/ap-ssh.ts
++++ b/src/lib/network/ap-ssh.ts
+@@ -8,18 +8,20 @@
+ interface Channel extends Duplex {stderr:Readable}
+ interface Ssh extends EventEmitter {connect(options:Record<string,unknown>):void;exec(command:string,callback:(error:Error|undefined,stream:Channel)=>void):void;end():void;destroy():void}
+ const {Client}=require('ssh2') as {Client:new()=>Ssh};
+-export interface ManagedApConnection {connectionId:string;site:string;apMac:string;host:string;username:string;password:string;requirePinned?:boolean;assertLease?:()=>Promise<void>}
++export interface ManagedApConnection {connectionId:string;site:string;apMac:string;host:string;username:string;password:string;requirePinned?:boolean;assertLease?:()=>Promise<void>;deadlineMs?:number}
+ export interface ApGuestPurge extends ManagedApConnection {mac:string}
+ export function guestMacDeleteInput(mac:string):string{return `del guest_authorized_mac ${canonicalDeviceMac(mac)}\n`;}
+ /** Authenticated AP identity and pinned SSH host key precede all managed AP operations. */
+ async function withManagedAp<T>(input:ManagedApConnection,work:(run:(command:string,stdin?:string)=>Promise<string>,identity:string)=>Promise<T>,identityCommand:'mca-cli-op info'|'mca-dump'='mca-cli-op info'):Promise<T>{
+  const apMac=canonicalDeviceMac(input.apMac);
++ if(input.deadlineMs!==undefined&&(!Number.isInteger(input.deadlineMs)||input.deadlineMs<500||input.deadlineMs>15000))throw Error('Invalid AP observation deadline');
+  if(isIP(input.host)!==4||!(/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(input.host))||![input.connectionId,input.site].every(v=>/^[a-zA-Z\d_-]{1,100}$/.test(v))||!input.username||!input.password)throw Error('Invalid managed AP connection');
+  const key=`unifi:ap-host:${input.connectionId}:${input.site}:${apMac}`;const stored=await prisma.systemSetting.findUnique({where:{key}});const expected=(stored?.value as {sha256?:unknown}|undefined)?.sha256;
+  if(stored&&(typeof expected!=='string'||!/^[a-f\d]{64}$/.test(expected)))throw Error('Invalid AP SSH host identity');
+  if(input.requirePinned&&!stored)throw Error('Managed AP requires an existing SSH host identity');
+- const connection=new Client();let fingerprint='';
++ const connection=new Client();let fingerprint='',expired=false;
+  const run=(command:string,stdin='')=>new Promise<string>((resolve,reject)=>{
++  if(expired){reject(Error('AP observation deadline exceeded'));return;}
+   const timer=setTimeout(()=>{connection.destroy();reject(Error('AP cache operation timed out'));},5000);
+   connection.exec(command,(error,channel)=>{
+    if(error){clearTimeout(timer);reject(Error('AP cache command unavailable'));return;}
+@@ -27,14 +29,19 @@
+    channel.on('error',()=>{clearTimeout(timer);reject(Error('AP cache command failed'));});channel.on('close',(code:number)=>{clearTimeout(timer);if(code===0)resolve(output);else reject(Error('AP cache command refused'));});channel.end(stdin);
+   });
+  });
+- try{
++ const perform=async()=>{
+   await new Promise<void>((resolve,reject)=>{connection.once('ready',resolve);connection.on('error',()=>reject(Error('Cannot authenticate managed AP')));connection.connect({host:input.host,port:22,username:input.username,password:input.password,readyTimeout:5000,hostHash:'sha256',hostVerifier:(hash:string)=>{fingerprint=hash;return !expected||hash===expected;}});});
+   const info=await run(identityCommand);const actual=identityCommand==='mca-dump'?String(JSON.parse(info)?.mac||'').toLowerCase():/MAC(?: Address)?:\s*([a-f\d:]{17})/i.exec(info)?.[1]?.toLowerCase();if(actual!==apMac||!/^[a-f\d]{64}$/.test(fingerprint))throw Error('Managed AP identity mismatch');
+   if(!stored){
+    try{await prisma.systemSetting.create({data:{key,value:{version:1,sha256:fingerprint}}});}catch{const concurrent=await prisma.systemSetting.findUnique({where:{key}});if((concurrent?.value as {sha256?:unknown}|undefined)?.sha256!==fingerprint)throw Error('AP SSH identity changed');}
+   }
+   return await work(run,info);
+- }finally{connection.end();}
++ };
++ let deadline:ReturnType<typeof setTimeout>|undefined;
++ try{
++  if(input.deadlineMs===undefined)return await perform();
++  return await Promise.race([perform(),new Promise<never>((_,reject)=>{deadline=setTimeout(()=>{expired=true;reject(Error('AP observation deadline exceeded'));connection.destroy();},input.deadlineMs);})]);
++ }finally{if(deadline)clearTimeout(deadline);connection.end();}
+ }
+ /** U7 guest forwarding uses this MAC set; a station flag alone can be stale. */
+ export function parseGuestAuthorizedMacs(output:string):string[]{
+--- a/tests/roaming-ap-observer.test.ts
++++ b/tests/roaming-ap-observer.test.ts
+@@ -15,3 +15,19 @@
+ it('refuses cross-WLAN and wired overrides',()=>{for(const p of [{is_wired:true},{essid:'Other'},{wlanconf_id:'other'},{is_guest:false}]){const reported={...row(),...p};expect(mergeRoamingObservations([reported],[row()])).toEqual([reported])}});
+ it('uses an unambiguous attested arrival when Controller still reports the source AP',()=>{expect(mergeRoamingObservations([{...row(),ap_mac:'22:33:44:55:66:77'}],[row()])).toEqual([row()])});
+ it('rejects simultaneous associated reports on two APs',()=>{expect(mergeRoamingObservations([row()],[row(),{...row(),ap_mac:'22:33:44:55:66:77'}])).toEqual([])});
++it('discovers arrivals across an explicitly enabled fleet with bounded SSH concurrency',async()=>{
++ process.env.UNIFI_ROAMING_OBSERVER_APS='all';
++ const devices=Array.from({length:20},(_,i)=>({type:'uap',state:1,mac:`22:33:44:55:66:${i.toString(16).padStart(2,'0')}`,ip:`192.168.0.${i+10}`,vap_table:[{is_guest:true}]}));
++ request.mockImplementation(async path=>({data:path==='stat/device'?[...devices,{...devices[0],mac:'22:33:44:55:67:01',state:2},{...devices[0],mac:'22:33:44:55:67:02',type:'usw'},{...devices[0],mac:'22:33:44:55:67:03',vap_table:[{is_guest:false}]}]:[{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]}));
++ let active=0,maximum=0;m.read.mockImplementation(async input=>{active++;maximum=Math.max(maximum,active);await new Promise(resolve=>setTimeout(resolve,1));active--;return [{...row(),ap_mac:input.apMac}]});
++ const result=await observeRoamingAps(client,'c','s');expect(result).toMatchObject({read:20,failed:0});expect(result.stations).toHaveLength(20);expect(maximum).toBeLessThanOrEqual(8);
++ expect(m.read).toHaveBeenCalledWith(expect.objectContaining({requirePinned:true,deadlineMs:6000}));
++});
++it('rejects an oversized fleet before opening any SSH sessions',async()=>{
++ process.env.UNIFI_ROAMING_OBSERVER_APS='all';request.mockImplementation(async path=>({data:path==='stat/device'?Array.from({length:97},(_,i)=>({type:'uap',state:1,mac:`22:33:44:55:66:${i.toString(16).padStart(2,'0')}`,vap_table:[{is_guest:true}]})):[{key:'mgmt'}]}));
++ expect(await observeRoamingAps(client,'c','s')).toMatchObject({read:0,failed:1,stations:[]});expect(m.read).not.toHaveBeenCalled();
++});
++it('continues observing other fleet APs after one fails without manufacturing evidence',async()=>{
++ process.env.UNIFI_ROAMING_OBSERVER_APS='all';request.mockImplementation(async path=>({data:path==='stat/device'?[{type:'uap',state:1,mac:ap,vap_table:[{is_guest:true}]},{type:'uap',state:1,mac:'22:33:44:55:66:99',vap_table:[{is_guest:true}]}]:[{key:'mgmt'}]}));
++ m.read.mockRejectedValueOnce(Error('timeout')).mockResolvedValueOnce([row()]);expect(await observeRoamingAps(client,'c','s')).toEqual({read:1,failed:1,stations:[row()]});
++});
+--- a/tests/ap-roaming-snapshot.test.ts
++++ b/tests/ap-roaming-snapshot.test.ts
+@@ -14,3 +14,10 @@
+ it('refuses missing pin and never boots trust from an observation',async()=>{m.find.mockResolvedValue(null);await expect(readManagedApRoamingStations(input)).rejects.toThrow('existing SSH host identity');expect(commands).toEqual([])});
+ it.each(['bssid','ssid','state'])('rejects a mismatched %s control socket',async kind=>{status=kind==='bssid'?status.replace('66:79','66:80'):kind==='ssid'?status.replace('Open','Other'):status.replace('ENABLED','DISABLED');expect(await readManagedApRoamingStations(input)).toEqual([])});
+ it('never probes an injected interface or foreign WLAN',async()=>{snapshot.vap_table[0].name='rai1;reboot';expect(await readManagedApRoamingStations(input)).toEqual([]);snapshot.vap_table[0].name='rai1';input.controllerVaps[0].is_guest=false;expect(await readManagedApRoamingStations(input)).toEqual([]);input.controllerVaps[0].is_guest=true;expect(commands).not.toContain(expect.stringContaining('reboot'))});
++it('closes a stalled observer SSH session at its total deadline',async()=>{
++ vi.useFakeTimers();const destroy=vi.spyOn(Client.prototype,'destroy').mockImplementation(function(this:any){return this});
++ vi.mocked(Client.prototype.exec).mockImplementation(function(this:any,_command:any,callback:any){const ch:any=new EventEmitter();ch.stderr=new EventEmitter();ch.end=()=>{};callback(undefined,ch);return this});
++ let failure:string|undefined;const pending=readManagedApRoamingStations({...input,deadlineMs:1000} as any).catch(e=>{failure=e.message});
++ try{await vi.advanceTimersByTimeAsync(1001);expect(failure).toBe('AP observation deadline exceeded');expect(destroy).toHaveBeenCalled();}
++ finally{await vi.advanceTimersByTimeAsync(6000);await pending;vi.useRealTimers();}
++});

@@ -31,9 +31,9 @@ describe('network adapters',()=>{
   vi.stubGlobal('fetch',vi.fn().mockResolvedValue(json({data:[{_id:'d',mac:'AA',name:'Unknown'}]})));
   const client=new UnifiClient({controllerUrl:'https://controller.test',rejectUnauthorized:true});const rows=await client.getDevices();expect(rows[0].status).toBe('unknown');expect(rows[0].uptime).toBeUndefined();
  });
- it('fails MikroTik system resource reads explicitly',async()=>{
-  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(json({message:'No permission'},403)));
-  const client=new MikrotikClient({host:'https://router.test',allowInsecure:false});await expect(client.getSystemResource()).rejects.toThrow('No permission');
+ it('reports unavailable MikroTik system resources as null for callers to handle',async()=>{
+  vi.stubGlobal('fetch',vi.fn().mockImplementation(async()=>json({message:'No permission'},403)));
+  const client=new MikrotikClient({host:'https://router.test',allowInsecure:false});await expect(client.getSystemResource()).resolves.toBeNull();await expect(client.rawGet('/system/resource')).rejects.toThrow('No permission');
  });
 });
 

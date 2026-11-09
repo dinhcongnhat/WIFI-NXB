@@ -1,0 +1,147 @@
+{
+  "image": "wifimarketing:portal93-fleet-20261109",
+  "manifest": "sha256:b9c0d0651ccd7cd813590e863cf415095cffdb9884c15d3757ad8d04e5b58966",
+  "deployedAt": "2026-11-09T03:14:08Z",
+  "tests": {
+    "files": 64,
+    "passed": 791
+  },
+  "tsc": "passed",
+  "productionBuild": "passed",
+  "sourceHashesMatch": true,
+  "postDeploy": {
+    "at": "2026-11-09T03:14:48.537Z",
+    "status": [
+      {
+        "key": "campaign-roaming:status",
+        "value": {
+          "status": "healthy",
+          "lastRunAt": "2026-11-09T03:14:37.977Z",
+          "considered": 11,
+          "audited": 8,
+          "restored": 8,
+          "pending": 3,
+          "failed": 0,
+          "observerReads": 71,
+          "observerFailed": 0,
+          "observedStations": 95,
+          "durationMs": 10422
+        }
+      },
+      {
+        "key": "campaign-session:status",
+        "value": {
+          "status": "needs-attention",
+          "lastRunAt": "2026-11-09T03:14:36.778Z",
+          "revoked": 0,
+          "released": 0,
+          "waiting": 6,
+          "blocked": 11,
+          "failed": 0,
+          "authorizing": 0,
+          "deferred": 284,
+          "failureStages": {
+            "policy": 0,
+            "retarget": 0,
+            "release": 0,
+            "expire": 0,
+            "native-revoke": 0,
+            "native-readback": 0,
+            "cache-cleanup": 0,
+            "reconnect": 0
+          },
+          "failureReasons": {
+            "unknown-station": 0,
+            "ap-timeout": 0,
+            "controller-timeout": 0,
+            "revoke-readback": 0,
+            "controller-refused": 0,
+            "other": 0
+          }
+        }
+      },
+      {
+        "key": "campaign-prewarm:status",
+        "value": {
+          "status": "warming",
+          "lastRunAt": "2026-11-09T03:14:45.899Z",
+          "apReads": 71,
+          "apFailed": 0,
+          "considered": 4,
+          "queued": 4,
+          "confirmed": 7504,
+          "pending": 0,
+          "failed": 0,
+          "remaining": 86,
+          "durationMs": 464
+        }
+      }
+    ],
+    "hints": {
+      "count": 95,
+      "agesMs": [
+        15019,
+        20430
+      ]
+    },
+    "http": [
+      {
+        "mac": "d2:e1:98:68:82:de",
+        "ip": "192.168.3.91",
+        "status": 200,
+        "ms": 598,
+        "contentType": "application/captive+json",
+        "cacheControl": "private, no-store, no-cache, max-age=0, must-revalidate",
+        "body": {
+          "captive": false,
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=d2%3Ae1%3A98%3A68%3A82%3Ade&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3A7d%3A85&unifiSite=default",
+          "seconds-remaining": 9893
+        }
+      },
+      {
+        "mac": "b4:8c:9d:17:60:8f",
+        "ip": "192.168.0.128",
+        "status": 200,
+        "ms": 793,
+        "contentType": "application/captive+json",
+        "cacheControl": "private, no-store, no-cache, max-age=0, must-revalidate",
+        "body": {
+          "captive": false,
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=b4%3A8c%3A9d%3A17%3A60%3A8f&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3Ab8%3Ab0&unifiSite=default",
+          "seconds-remaining": 9888
+        }
+      }
+    ]
+  },
+  "hiddenClientHttp": {
+    "at": "2026-11-09T03:15:43.599Z",
+    "hintCount": 92,
+    "hiddenHints": 2,
+    "checks": [
+      {
+        "mac": "0a:39:b4:e7:80:e9",
+        "ip": "192.168.3.127",
+        "apMac": "a4:f8:ff:32:ce:c7",
+        "http": 200,
+        "ms": 760,
+        "body": {
+          "captive": true,
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=0a%3A39%3Ab4%3Ae7%3A80%3Ae9&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3Ace%3Ac7&unifiSite=default"
+        }
+      },
+      {
+        "mac": "f6:e4:08:83:5a:42",
+        "ip": "192.168.2.182",
+        "apMac": "a4:f8:ff:32:ce:c1",
+        "http": 200,
+        "ms": 704,
+        "body": {
+          "captive": false,
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=f6%3Ae4%3A08%3A83%3A5a%3A42&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3Ace%3Ac1&unifiSite=default",
+          "seconds-remaining": 9804
+        }
+      }
+    ]
+  },
+  "physicalClientAcceptance": "Pending user reconnect; photographed devices were offline"
+}

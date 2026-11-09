@@ -1,7 +1,10 @@
 'use client';
 
+import {portalImageProps} from '@/lib/portal-images';
+
 import React, { useState, useEffect, useRef } from 'react';
 import DocumentRenderer from './DocumentRenderer';
+import {connectPortalInline,PortalConnectionError} from '@/lib/portal-connect-client';
 import { toDocument } from '@/lib/template-document';
 import type { AttendanceContext } from './flow-runtime';
 import type {
@@ -197,7 +200,7 @@ function LogoRenderer({ el, isPreview }: { el: LogoElement; isPreview?: boolean 
             : undefined
         }
       >
-        <img src={el.src} alt="Logo" style={{ width: el.width, height: 'auto', objectFit: 'contain', display: 'block' }} />
+        <img {...portalImageProps(el.src,false,true)} alt="Logo" style={{ width: el.width, height: 'auto', objectFit: 'contain', display: 'block' }} />
       </div>
     </div>
   );
@@ -327,7 +330,7 @@ function ImageRenderer({ el, isDesktop }: { el: ImageElement; isDesktop?: boolea
         }}
       >
         <img
-          src={imgSrc}
+          {...portalImageProps(imgSrc,!!isDesktop)}
           alt={el.alt || 'Hình ảnh'}
           style={{
             width: '100%',
@@ -378,6 +381,8 @@ function ImageRenderer({ el, isDesktop }: { el: ImageElement; isDesktop?: boolea
 
 function ImageSliderRenderer({ el, isDesktop }: { el: ImageSliderElement; isDesktop?: boolean }) {
   const [current, setCurrent] = useState(0);
+  const [visited,setVisited]=useState<number[]>([0]);
+  useEffect(()=>{setVisited(previous=>previous.includes(current)?previous:[...previous,current]);},[current]);
   const images = isDesktop && el.imagesDesktop && el.imagesDesktop.length > 0 ? el.imagesDesktop : (el.images || []);
   const height = isDesktop && el.heightDesktop ? el.heightDesktop : (el.height || '220px');
   const touchStartX = useRef(0);
@@ -451,7 +456,7 @@ function ImageSliderRenderer({ el, isDesktop }: { el: ImageSliderElement; isDesk
         {images.map((img, i) => (
           <img
             key={i}
-            src={img.src}
+            {...((i===current||visited.includes(i))?portalImageProps(img.src,!!isDesktop):{decoding:'async' as const})}
             alt={img.alt || ''}
             style={{
               position: 'absolute',
@@ -650,6 +655,7 @@ function VideoRenderer({ el, isDesktop, autoPlayTrigger }: { el: VideoElement; i
           muted={el.muted}
           loop={el.loop}
           playsInline
+          preload="metadata"
           poster={el.poster || undefined}
           controls={el.controls}
           style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', background: '#000' }}
@@ -1177,7 +1183,15 @@ function ConnectButtonRenderer({
   const [errorMessage, setErrorMessage] = useState('');
   const buttonWidth = isDesktop ? (el.buttonWidthDesktop || el.buttonWidth || '100%') : (el.buttonWidth || '100%');
 
-  const handleConnect = () => {
+  const connectionAbort=useRef<AbortController|null>(null);
+  const [connectPercent,setConnectPercent]=useState(35);
+  const [connectStatus,setConnectStatus]=useState('Đang xác thực kết nối WiFi…');
+  const [freshPortal,setFreshPortal]=useState('');
+  const [canRetryConnect,setCanRetryConnect]=useState(false);
+  useEffect(()=>{setCanRetryConnect(false);if(!submitting||submitted)return;const timer=setTimeout(()=>setCanRetryConnect(true),12000);return()=>clearTimeout(timer);},[submitting,submitted]);
+  useEffect(()=>()=>connectionAbort.current?.abort(),[]);
+  useEffect(()=>{if(!submitting||submitted)return;const start=Date.now();setConnectPercent(35);const timer=setInterval(()=>setConnectPercent(Math.min(94,Math.floor(35+59*(1-Math.exp(-(Date.now()-start)/2500))))),150);return()=>clearInterval(timer);},[submitting,submitted]);
+  const handleConnect = async () => {
     if (el.requireConfirm && !confirmed) return;
     if (onSimulateConnect) { onSimulateConnect(); return; }
     if (isPreview || submitting || pendingConnect.current) return;
@@ -1185,6 +1199,7 @@ function ConnectButtonRenderer({
 
     setErrorMessage('');
     setSubmitting(true);
+    let attemptAbort:AbortController|undefined;
 
     try {
       const rawParams = params as Record<string, string | undefined>;
@@ -1220,24 +1235,19 @@ function ConnectButtonRenderer({
       if (portalSessionId) connectUrl.searchParams.set('portalSessionId', portalSessionId);
 
       onConnectionStart?.();
-      setSubmitted(true);
-      window.location.href = connectUrl.toString();
+      if(params.unifiSite){
+        const abort=new AbortController();attemptAbort=abort;connectionAbort.current=abort;setFreshPortal('');setConnectStatus('Đang xác thực kết nối WiFi…');
+        const target=await connectPortalInline(connectUrl.toString(),abort.signal,()=>setConnectStatus('Đang chờ điểm phát xác nhận Internet…'));
+        if(abort.signal.aborted)return;setSubmitted(true);setConnectPercent(100);setConnectStatus('Đã kết nối. Đang chuyển hướng…');window.location.replace(target);
+      }else{window.location.href=connectUrl.toString();}
     } catch (err) {
-      console.error('Lỗi kết nối:', err);
-      setErrorMessage('Không thể kết nối. Vui lòng thử lại.');
+      if(attemptAbort?.signal.aborted)return;
+      setErrorMessage(err instanceof Error?err.message:'Không thể kết nối. Vui lòng thử lại.');
+      if(err instanceof PortalConnectionError&&err.portalUrl)setFreshPortal(err.portalUrl);
       pendingConnect.current = false;
       setSubmitting(false);
     }
   };
-
-  if (submitted) {
-    return (
-      <div role="status" aria-live="polite" style={{ padding: '12px 0', textAlign: 'center', color: 'inherit' }}>
-        <p style={{ fontSize: '15px', fontWeight: 600 }}>Đang xử lý kết nối WiFi…</p>
-        <p style={{ fontSize: '13px', marginTop: '4px' }}>Vui lòng đợi chuyển hướng.</p>
-      </div>
-    );
-  }
 
   // Button background & borders
   let buttonBg = el.bgColor || '#2563eb';
@@ -1331,6 +1341,7 @@ function ConnectButtonRenderer({
   return (
     <div style={{ padding: '8px 0', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
       <div style={{ width: buttonWidth, maxWidth: '100%' }}>
+        {freshPortal&&<a href={freshPortal} style={{display:'block',padding:'12px 0',color:'#b91c1c'}}>Mở lại trang WiFi</a>}
         {/* Phone number input field preview */}
         {el.showPhone && (
           <div style={{ position: 'relative', marginBottom: '8px', width: '100%' }}>
@@ -1362,6 +1373,7 @@ function ConnectButtonRenderer({
         <button
           type="button"
           className="portal-connect-button"
+          data-inline-connect-progress={submitting || submitted ? true : undefined}
           data-effect={isPreview && !onSimulateConnect ? 'none' : el.buttonEffect || 'none'}
           onClick={handleConnect}
           disabled={submitting || (!!el.requireConfirm && !confirmed)}
@@ -1373,20 +1385,34 @@ function ConnectButtonRenderer({
             background: buttonBg, color: textColor, border: buttonBorder,
             borderRadius: el.radius || '8px', ...btnFontStyle,
             cursor: submitting ? 'wait' : 'pointer',
-            opacity: submitting || (el.requireConfirm && !confirmed) ? 0.6 : 1,
+            opacity: el.requireConfirm && !confirmed ? 0.6 : 1,
             boxShadow: buttonShadow,
             backdropFilter: el.buttonStyle === 'glass' ? 'blur(12px)' : undefined,
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             transition: 'transform 0.15s ease, box-shadow 0.15s ease',
           }}
         >
+          {/* Keep the CMS button's measured footprint while its status changes. */}
+          <span aria-hidden={submitting || submitted ? true : undefined} style={{display:'contents',visibility:submitting || submitted?'hidden':undefined}}>
           {el.imageSrc && !imageFailed ? <img src={el.imageSrc} alt="" onError={() => setImageFailed(true)} style={{width: isDesktop ? (el.imageWidthDesktop || el.imageWidth || '100%') : (el.imageWidth || '100%'), maxWidth:'100%', display:'block', borderRadius:'inherit'}} /> : <>
             {el.buttonEffect === 'shimmer' && <span aria-hidden="true" className="portal-connect-shimmer" />}
             {el.buttonIcon !== 'arrow' && renderIcon()}
-            <span style={{position:'relative'}}>{submitting ? 'Đang kết nối WiFi…' : el.text || 'Kết nối ngay'}</span>
+            <span style={{position:'relative'}}>{el.text || 'Kết nối ngay'}</span>
             {el.buttonIcon === 'arrow' && renderIcon()}
           </>}
+          </span>
+          {(submitting || submitted) && <span style={{position:'absolute',inset:0,padding:'6px 12px',display:'flex',flexDirection:'column',justifyContent:'center',gap:5,boxSizing:'border-box',textTransform:'none',letterSpacing:'normal',fontFamily:'system-ui,-apple-system,sans-serif'}}>
+            <span style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,minWidth:0}}>
+              <span role="status" aria-live="polite" title={connectStatus} style={{fontSize:11,lineHeight:'16px',fontWeight:600,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{connectStatus}</span>
+              <strong style={{fontSize:15,lineHeight:'18px',fontWeight:700,fontVariantNumeric:'tabular-nums',flexShrink:0,whiteSpace:'nowrap',overflowWrap:'normal'}}>{connectPercent}%</strong>
+            </span>
+            <span role="progressbar" aria-label="Tiến trình kết nối WiFi" aria-valuemin={0} aria-valuemax={100} aria-valuenow={connectPercent} aria-valuetext={`Ước tính ${connectPercent}%. ${connectStatus}`} style={{position:'relative',display:'block',height:4,flexShrink:0,borderRadius:999,overflow:'hidden'}}>
+              <span style={{position:'absolute',inset:0,background:'currentColor',opacity:0.2}} />
+              <span style={{position:'absolute',inset:'0 auto 0 0',width:`${connectPercent}%`,background:'currentColor',borderRadius:'inherit'}} />
+            </span>
+          </span>}
         </button>
+        {submitting&&canRetryConnect&&<button type="button" onClick={()=>{connectionAbort.current?.abort();pendingConnect.current=false;setSubmitting(false);setErrorMessage('Bạn có thể thử lại ngay, không cần tắt WiFi hoặc Quên mạng.');}} style={{display:'block',margin:'10px auto 0',padding:'8px 12px',minHeight:44,border:'1px solid currentColor',borderRadius:8,background:'transparent',color:'inherit',fontSize:14,cursor:'pointer'}}>Thử lại kết nối</button>}
         {el.requireConfirm && <label style={{display:'flex', gap:8, alignItems:'flex-start', marginTop:12, fontSize:13, lineHeight:1.5, color:'inherit', cursor:'pointer'}}>
           <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} style={{marginTop:3, width:16, height:16, flexShrink:0}} />
           <span>Tôi đồng ý với {el.termsText || 'điều khoản truy cập WiFi.'}</span>

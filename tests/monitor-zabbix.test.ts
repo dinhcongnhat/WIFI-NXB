@@ -148,11 +148,13 @@ describe("Zabbix 7 transport", () => {
     });
     const client = new ZabbixClient("http://local", "token", transport as any);
     await client.provision("router1", "Router", {
+      available: 1,
       "cpu.percent": 40,
       "disk.percent": 20,
     });
     const count = created.length;
     await client.provision("router1", "Router", {
+      available: 1,
       "cpu.percent": 42,
       "disk.percent": 30,
     });
@@ -172,6 +174,9 @@ describe("Zabbix 7 transport", () => {
     expect(
       triggers.some((t) => t.description === "Offline for three polls"),
     ).toBe(true);
+    triggers.length = 0;
+    await client.provision("router1", "Router", {"tls.remaining.days": 190});
+    expect(triggers.some(t=>t.description === "Collector data is stale")).toBe(false);
   });
 });
 
@@ -262,4 +267,19 @@ describe("Zabbix explicit history bounds", () => {
       params: { time_from: end / 1000 - 604800, time_till: end / 1000 },
     });
   });
+});
+
+describe('operational triggers',()=>{
+ it('provisions actionable DHCP, uplink, certificate and worker alerts only for observed metrics',async()=>{
+  const triggers:any[]=[];const client=new ZabbixClient('http://local','token',async(_url,request)=>{const {method,params}=JSON.parse(String(request?.body));if(method==='trigger.create')triggers.push(params);return reply(method==='trigger.get'?[]:{triggerids:['1']});});
+  const keys=['dhcp.free.percent','dhcp.conflicts.count','uplink.mbps','tls.remaining.days','tls.check.failed','worker.age.seconds','worker.heartbeat.missing','worker.failed.count','worker.blocked.count'];
+  await client.ensureTriggers('1','test',keys.map(key=>({key_:key,itemid:key,name:key,value_type:'0'})));
+  expect(triggers.some(t=>t.expression.includes('/dhcp.free.percent')&&t.expression.includes('<20'))).toBe(true);
+  expect(triggers.some(t=>t.expression.includes('/dhcp.conflicts.count')&&t.expression.includes('>0'))).toBe(true);
+  expect(triggers.some(t=>t.expression.includes('/uplink.mbps')&&t.expression.includes('<1000'))).toBe(true);
+  expect(triggers.some(t=>t.expression.includes('/tls.remaining.days')&&t.expression.includes('<30'))).toBe(true);
+  expect(triggers.some(t=>t.expression.includes('/worker.age.seconds')&&t.expression.includes('>120'))).toBe(true);
+  expect(triggers.some(t=>t.expression.includes('/worker.heartbeat.missing')&&t.expression.includes('=1'))).toBe(true);
+  triggers.length=0;await client.ensureTriggers('2','empty',[]);expect(triggers).toEqual([]);
+ });
 });

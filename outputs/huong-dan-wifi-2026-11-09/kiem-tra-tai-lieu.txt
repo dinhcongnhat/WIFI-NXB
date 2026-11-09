@@ -1,0 +1,4 @@
+12 trang theo ngắt trang A4; 9 ảnh nhúng; mục lục số trang điền sẵn.
+Ảnh thiết bị: minh họa. Ảnh điểm danh: giao diện hệ thống đã chụp trước đây, dữ liệu mẫu.
+Chính sách kiểm tra: NXBST-2026 workSessionEnabled=true, mốc 13:00 UTC+7.
+Không thay đổi lịch reset, phiên họp hoặc ngắt thiết bị khi làm tài liệu.

@@ -4,7 +4,8 @@ import { withPermission,AccessError } from '@/lib/api-access';
 import { resolveConnection } from '@/lib/network/connections';
 import { redact } from '@/lib/network/audit';
 export const dynamic='force-dynamic';
-export const POST=withPermission('admin',async(req:NextRequest,{params}:{params:{id:string}})=>{
+export const POST=withPermission('admin',async(req:NextRequest,{params: routeParams}:{params:Promise<{id:string}>})=>{
+  const params = await routeParams;
  const row=await prisma.networkConnection.findUnique({where:{id:params.id}});if(!row)throw new AccessError(404,'Kết nối không tồn tại.');
  const c=await resolveConnection(row.provider as 'UNIFI'|'MIKROTIK',undefined,row.id);
  try{

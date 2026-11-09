@@ -5,7 +5,7 @@ vi.mock('@/lib/api-access',()=>({getIdentity:async()=>({id:'admin',username:'adm
 vi.mock('@/lib/prisma',()=>{const db={campaign:{findUnique:m.campaign},systemSetting:{findUnique:m.find,upsert:m.upsert},auditLog:{create:m.audit}};return {prisma:{...db,$transaction:async(fn:any)=>fn(db)}};});
 vi.mock('@/lib/network/campaign-session-management',()=>({queueCampaignDisconnect:m.queue}));
 import {GET,PUT,POST} from '@/app/api/campaigns/[id]/session-policy/route';
-const context={params:{id:'c1'}};
+const context={params:Promise.resolve({id:'c1'})};
 const req=(method='GET',data?:unknown)=>new NextRequest('https://portal.test/api/campaigns/c1/session-policy',{method,...(data!==undefined?{body:JSON.stringify(data)}:{})});
 beforeEach(()=>{vi.resetAllMocks();m.role='ADMIN';m.campaign.mockResolvedValue({id:'c1'});m.find.mockResolvedValue(null);m.queue.mockResolvedValue({queued:2});});
 it('reads the existing default and saves 30/60 minute policies with audit, without kicking anyone implicitly',async()=>{
@@ -21,3 +21,18 @@ it('rejects missing campaigns, anonymous/read-only writes and non-admin disconne
  m.role='OPERATOR';expect((await POST(req('POST'),context)).status).toBe(403);expect(m.queue).not.toHaveBeenCalled();
 });
 it('queues a reset only for the selected campaign',async()=>{const r=await POST(req('POST'),context);expect(r.status).toBe(202);expect(m.queue).toHaveBeenCalledWith('c1');expect((await r.json()).data.queued).toBe(2);});
+it('persists and audits the work-session toggle with a stable activation time',async()=>{
+ const response=await PUT(req('PUT',{sessionMinutes:60,workSessionEnabled:true}),context);expect(response.status).toBe(200);
+ const value=m.upsert.mock.calls[0][0].create.value;expect(value.workSessionEnabled).toBe(true);expect(value.workSessionEnabledAt).toEqual(expect.any(Number));
+ expect(m.audit.mock.calls[0][0].data.after).toEqual(value);
+ m.find.mockResolvedValue({value});await PUT(req('PUT',{sessionMinutes:30,workSessionEnabled:true}),context);
+ expect(m.upsert.mock.calls[1][0].create.value.workSessionEnabledAt).toBe(value.workSessionEnabledAt);
+});
+it.each(['true',1,null])('rejects invalid toggle %s',async workSessionEnabled=>{
+ expect((await PUT(req('PUT',{sessionMinutes:30,workSessionEnabled}),context)).status).toBe(400);expect(m.upsert).not.toHaveBeenCalled();
+});
+it('preserves a saved work-session toggle for legacy clients that only send minutes',async()=>{
+ m.find.mockResolvedValue({value:{version:1,sessionMinutes:60,workSessionEnabled:true,workSessionEnabledAt:123}});
+ await PUT(req('PUT',{sessionMinutes:30}),context);
+ expect(m.upsert.mock.calls[0][0].create.value).toMatchObject({workSessionEnabled:true,workSessionEnabledAt:123});
+});

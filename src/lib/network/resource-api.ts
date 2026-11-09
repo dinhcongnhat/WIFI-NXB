@@ -25,6 +25,7 @@ function records(payload:any):Record<string,any>[] {
  return rows.filter((r:any)=>r&&typeof r==='object');
 }
 function displayRecords(provider:Provider,resource:Resource,rows:Record<string,any>[]):Record<string,any>[] {
+ if(provider==='unifi'&&resource.id==='devices')return rows.filter(row=>row.adopted!==false);
  if(provider!=='unifi'||!['ports','radio'].includes(resource.id))return rows;
  return rows.flatMap(device=>{
   const entries=resource.id==='ports'?(device.port_table||device.portTable||[]):(device.radio_table||device.radioTable||[]);

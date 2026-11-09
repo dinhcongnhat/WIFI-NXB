@@ -2,17 +2,25 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { signToken } from '@/lib/auth';
+import {redis} from '@/lib/redis';
+import {adminLoginSource,consumeAdminLoginAttempt} from '@/lib/auth-rate-limit';
 
 export async function POST(req: NextRequest) {
   try {
     const { username, password } = await req.json();
 
-    if (!username || !password) {
+    if (typeof username!=='string'||!username.trim()||username.length>128||typeof password!=='string'||!password||password.length>1024) {
       return NextResponse.json(
         { success: false, error: 'Username and password required' },
         { status: 400 }
       );
     }
+
+    const attempt=await consumeAdminLoginAttempt(username,adminLoginSource(req),redis);
+    if(!attempt.allowed)return NextResponse.json(
+      {success:false,error:attempt.unavailable?'Authentication temporarily unavailable':'Too many login attempts. Try again later.'},
+      {status:attempt.unavailable?503:429,headers:{'Retry-After':String(attempt.retryAfter),'Cache-Control':'no-store'}}
+    );
 
     const admin = await prisma.admin.findUnique({ where: { username } });
     if (!admin || admin.disabled) {
@@ -47,7 +55,7 @@ export async function POST(req: NextRequest) {
 
     return response;
   } catch (error) {
-    console.error('Auth error:', error);
+    console.error('Admin authentication failed');
     return NextResponse.json(
       { success: false, error: 'Internal server error' },
       { status: 500 }

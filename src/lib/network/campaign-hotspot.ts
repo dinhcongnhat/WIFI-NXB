@@ -1,13 +1,14 @@
 import {readUnifiPortalAssociation} from './unifi-portal-association';
-import {reconnectUniFiGuest} from './unifi-guest-reconnect';
+import {reconnectUniFiGuest,resetUniFiGuestWithPulse} from './unifi-guest-reconnect';
 import {clearUniFiGuestCache} from './unifi-guest-cache';
 import type {CampaignSessionScope} from './campaign-sessions';
 import { prisma } from '@/lib/prisma';
 import { UnifiClient } from '@/lib/unifi';
-import { readPortalSessionId } from '@/lib/attendance/runtime';
+import { readPortalSessionId,readEffectiveMeetingCampaigns,resolvePortalRuntime } from '@/lib/attendance/runtime';
+import {withMeetingCampaigns} from '@/lib/attendance/meeting-campaign';
 import { normalizeRedirectUrl, resolvePortalFallbackUrl } from '@/lib/redirect-url';
 import { resolveConnection, type ResolvedConnection } from './connections';
-import { CampaignHotspotError, GuestClientPendingError, hotspotOwnershipKey, matchCampaign, parseHotspotOwnership, validGuestClient, type GuestContext, type HotspotCampaign, type Wlan } from './campaign-hotspot-policy';
+import { CampaignHotspotError, GuestClientPendingError, GuestPortalChangedError, normalizeMac, hotspotOwnershipKey, matchCampaign, parseHotspotOwnership, validGuestClient, type GuestContext, type HotspotCampaign, type Wlan } from './campaign-hotspot-policy';
 
 import {authorizeTimedGuest} from './campaign-sessions';
 
@@ -17,11 +18,29 @@ export function configuredHotspotSites(connection: ResolvedConnection): string[]
   if (sites.some(site => typeof site !== 'string' || !/^[a-zA-Z\d_-]{1,100}$/.test(site))) throw new CampaignHotspotError('Invalid configured UniFi site', 503);
   return Array.from(new Set(sites as string[]));
 }
-export function hotspotClient(connection: ResolvedConnection, site: string): UnifiClient {
+export function hotspotClient(connection: ResolvedConnection, site: string, requestSignal?: AbortSignal): UnifiClient {
   if (!connection.isDefault || !configuredHotspotSites(connection).includes(site)) throw new CampaignHotspotError('Unknown UniFi portal site');
   const client=new UnifiClient({ controllerUrl: connection.baseUrl, username: connection.username || '', password: connection.credentials.password || '', site,
-    rejectUnauthorized: connection.config.allowInsecure !== true, apiMode: 'legacy', apiPrefix: connection.config.apiPrefix as string | undefined, version: connection.version });
-  return Object.assign(client,{reconnectGuest:(scope:CampaignSessionScope,assertLease?:()=>Promise<void>)=>reconnectUniFiGuest(client,scope,assertLease),clearGuestCache:(scope:CampaignSessionScope,pending?:string[],assertLease?:()=>Promise<void>)=>clearUniFiGuestCache(client,scope,pending,assertLease)});
+    requestSignal, rejectUnauthorized: connection.config.allowInsecure !== true, apiMode: 'legacy', apiPrefix: connection.config.apiPrefix as string | undefined, version: connection.version });
+  // Share one session preparation across the parallel WLAN/client/settings reads.
+  // Authentication state is never cached here: only the controller login handshake.
+  const siteRequest=client.siteRequest.bind(client);
+  let ready:Promise<unknown>|undefined;
+  const preparedSiteRequest:typeof client.siteRequest=async(...args)=>{
+    ready??=client.login();
+    await ready;
+    requestSignal?.throwIfAborted();
+    return siteRequest(...args);
+  };
+  // A temporary block must not arrive after its durable release deadline.
+  // Give the whole mutation (including re-login) its own bounded client;
+  // release uses the original client and is never cancelled by this deadline.
+  const blockClient=async(mac:string)=>{
+    const bounded=new UnifiClient({controllerUrl:connection.baseUrl,username:connection.username||'',password:connection.credentials.password||'',site,
+      requestSignal:AbortSignal.timeout(10000),rejectUnauthorized:connection.config.allowInsecure!==true,apiMode:'legacy',apiPrefix:connection.config.apiPrefix as string|undefined,version:connection.version});
+    await bounded.login();return bounded.blockClient(mac);
+  };
+  return Object.assign(client,{siteRequest:preparedSiteRequest,blockClient,resetGuestWithPulse:(scope:import('./campaign-sessions').CampaignGuestSession,revoke:()=>Promise<void>,check:()=>Promise<void>)=>resetUniFiGuestWithPulse(client,scope,revoke,check),reconnectGuest:(scope:CampaignSessionScope,assertLease?:()=>Promise<void>)=>reconnectUniFiGuest(client,scope,assertLease),clearGuestCache:(scope:CampaignSessionScope,pending?:string[],assertLease?:()=>Promise<void>)=>clearUniFiGuestCache(client,scope,pending,assertLease)});
 }
 export function controllerRows(response: unknown): Record<string, unknown>[] {
   const rows = (response as { data?: unknown })?.data;
@@ -40,20 +59,21 @@ export async function hotspotPortalReady(client: UnifiClient): Promise<boolean> 
   return settings.length === 1 && settings[0].portal_enabled === true && settings[0].auth === 'custom' && settings[0].custom_ip === expected;
 }
 export async function effectiveHotspotCampaigns(now = new Date()) {
-  return prisma.campaign.findMany({ where: { active: true, startTime: { lte: now }, endTime: { gt: now }, template: { publishedRevisionId: { not: null } } }, include: { template: { include: { publishedRevision: true } } } });
+  const [campaigns,meetings]=await Promise.all([prisma.campaign.findMany({ where: { active: true, startTime: { lte: now }, endTime: { gt: now }, template: { publishedRevisionId: { not: null } } }, include: { template: { include: { publishedRevision: true } } } }),readEffectiveMeetingCampaigns(prisma,now)]);
+  return withMeetingCampaigns(campaigns,meetings);
 }
 export function isUnifiPortalRequest(portalSessionId: unknown, site: string): boolean {
   return !!site || !!readPortalSessionId(portalSessionId)?.unifiSite;
 }
 /** Validate the live context before minting a signed session, and again before granting access. */
-export async function inspectUnifiPortal(context: GuestContext,allowPending=false) {
+export async function inspectUnifiPortal(context: GuestContext,allowPending=false,followLocation=false) {
   if (process.env.CAMPAIGN_HOTSPOT_ENABLED !== 'true') throw new CampaignHotspotError('Campaign hotspot is disabled', 503);
   try {
     const connection = await resolveConnection('UNIFI'); // never accept request-selected connection/site credentials
     const client = hotspotClient(connection, context.unifiSite);
     const [wlans, clients, campaigns, ready] = await Promise.all([readHotspotWlans(client), client.siteRequest('stat/sta').then(controllerRows), effectiveHotspotCampaigns(), hotspotPortalReady(client)]);
     if (!ready) throw new CampaignHotspotError('UniFi external portal is not ready', 503);
-    const matches = wlans.filter(wlan => (wlan.ssid || wlan.name) === context.ssid && matchCampaign(wlan, wlans, campaigns, context.unifiSite, new Date(), configuredHotspotSites(connection)[0]));
+    const matches = wlans.filter(wlan => (wlan.ssid || wlan.name)?.trim() === context.ssid.trim() && matchCampaign(wlan, wlans, campaigns, context.unifiSite, new Date(), configuredHotspotSites(connection)[0]));
     if (matches.length !== 1 || !(matches[0].is_guest === true || matches[0].isGuest === true)) throw new CampaignHotspotError('No effective open WLAN campaign');
     const ownershipKey = hotspotOwnershipKey(connection.id, context.unifiSite);
     const record = await prisma.systemSetting.findUnique({ where: { key: ownershipKey } });
@@ -62,9 +82,20 @@ export async function inspectUnifiPortal(context: GuestContext,allowPending=fals
       || !ownership.wlans.some(entry => entry.wlanId === matches[0]._id)) {
       throw new CampaignHotspotError('WLAN is not managed by campaign hotspot');
     }
-    let liveVerified=true;try{if(allowPending)validGuestClient(context,clients,context.unifiSite);else await readUnifiPortalAssociation(client,connection.id,context,matches[0]._id,clients);}catch(error){if(!allowPending||!(error instanceof GuestClientPendingError))throw error;liveVerified=false;}
+    let liveVerified=true,resolvedApMac=context.apMac;try{
+      // A saved popup is only a location hint. Resolve fresh radio evidence
+      // before selecting the policy that the visitor will actually consent to.
+      // Authorization keeps its separate comparison under the MAC lease.
+      if(followLocation){
+        const current=await readUnifiPortalAssociation(client,connection.id,context,matches[0]._id,clients,true,true);
+        resolvedApMac=normalizeMac(current.ap_mac);
+      }else if(allowPending){
+        try{validGuestClient(context,clients,context.unifiSite);}
+        catch(error){if(error instanceof GuestClientPendingError)throw error;await readUnifiPortalAssociation(client,connection.id,context,matches[0]._id,clients);}
+      }else await readUnifiPortalAssociation(client,connection.id,context,matches[0]._id,clients);
+    }catch(error){if(!allowPending||!(error instanceof GuestClientPendingError))throw error;liveVerified=false;}
     const campaign = matchCampaign(matches[0], wlans, campaigns, context.unifiSite, new Date(), configuredHotspotSites(connection)[0])!;
-    return { client, campaign, wlan: matches[0], connectionId: connection.id,liveVerified };
+    return { client, campaign, wlan: matches[0], connectionId: connection.id,liveVerified,resolvedApMac };
   } catch (error) {
     if (error instanceof CampaignHotspotError) throw error;
     throw new CampaignHotspotError('UniFi controller unavailable', 502);
@@ -77,7 +108,23 @@ export async function authorizeUnifiPortal(portalSessionId: unknown): Promise<{ 
   const { client, campaign, wlan, connectionId } = await inspectUnifiPortal(signed,true);
   if (campaign.id !== signed.campaignId) throw new CampaignHotspotError('The signed campaign is no longer effective');
   try {
-    await authorizeTimedGuest({campaignId:campaign.id,connectionId,site:signed.unifiSite,wlanId:wlan._id,ssid:signed.ssid,mac:signed.mac,apMac:signed.apMac},client,new Date(campaign.endTime),async(confirmOnAp)=>readUnifiPortalAssociation(client,connectionId,signed,wlan._id,undefined,confirmOnAp),false,signed.resetEpoch||'');
+    const scope={campaignId:campaign.id,connectionId,site:signed.unifiSite,wlanId:wlan._id,ssid:signed.ssid,mac:signed.mac,apMac:signed.apMac};
+    let context:GuestContext=signed;
+    await authorizeTimedGuest(scope,client,new Date(campaign.endTime),async(confirmOnAp)=>{
+      const current=await readUnifiPortalAssociation(client,connectionId,context,wlan._id,undefined,confirmOnAp,true);
+      const apMac=normalizeMac(current.ap_mac);
+      if(apMac!==context.apMac){
+        const nextContext={...signed,apMac};
+        // Consent belongs to the published policy, not a particular radio. Follow
+        // a verified roam only when every signed gate/reset field is identical.
+        const runtime=await resolvePortalRuntime(prisma,{...nextContext,sessionId:signed.attendanceSessionId});
+        const next=readPortalSessionId(runtime.portalSessionId);
+        if(!next||runtime.attendanceAmbiguous||runtime.attendanceScopeExcluded||Object.keys({...signed,...next}).some(k=>k!=='apMac'&&signed[k as keyof typeof signed]!==next[k as keyof typeof next]))throw new GuestPortalChangedError(nextContext);
+        context=nextContext;scope.apMac=apMac;
+        console.info('[portal-association]',{outcome:'verified-roam',mac:signed.mac,from:signed.apMac,to:apMac});
+      }
+      return current;
+    },false,signed.resetEpoch||'');
     return {redirect:normalizeRedirectUrl((campaign as HotspotCampaign & {redirectUrl?:string}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)};
   } catch(error) {
     if(error instanceof CampaignHotspotError)throw error;
@@ -98,7 +145,7 @@ export async function validateCampaignTarget(input: { ssid: unknown; unifiSite?:
     const effectiveSite = site || configuredHotspotSites(connection)[0];
     if (!configuredHotspotSites(connection).includes(effectiveSite)) throw new CampaignHotspotError('Unknown campaign UniFi site', 400);
     const wlans = await readHotspotWlans(hotspotClient(connection, effectiveSite));
-    const matches = wlans.filter(wlan => (wlan.ssid || wlan.name) === ssid && (!wlanId || wlan._id === wlanId));
+    const matches = wlans.filter(wlan => (wlan.ssid || wlan.name)?.trim() === ssid && (!wlanId || wlan._id === wlanId));
     if (matches.length !== 1) throw new CampaignHotspotError('Campaign SSID/WLAN target is missing or ambiguous', 400);
     return { ssid, unifiSite: effectiveSite, wlanConfId: matches[0]._id };
   } catch (error) {

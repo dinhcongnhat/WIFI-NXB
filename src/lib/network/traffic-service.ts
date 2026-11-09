@@ -12,8 +12,15 @@ export interface TopologyTraffic {
   warnings: string[];
 }
 function updateSample(current: TrafficSample, previous?: TrafficSample) {
-  return sampleTraffic(
+  if(current.reason === "stale-sample") return current;
+  if(current.scope && previous?.source === current.source && previous.perspective === current.perspective && previous.sampledAt === current.sampledAt && previous.downloadBytes === current.downloadBytes && previous.uploadBytes === current.uploadBytes){
+    const sample={...current,downloadBps:current.downloadBps??previous.downloadBps,uploadBps:current.uploadBps??previous.uploadBps};
+    if(sample.downloadBps!==null&&sample.uploadBps!==null)delete sample.reason;
+    return sample;
+  }
+  return {...sampleTraffic(
     {
+      maxIntervalSeconds: current.scope ? 120 : 30,
       perspective: current.perspective,
       downloadBytes: current.downloadBytes,
       uploadBytes: current.uploadBytes,
@@ -29,7 +36,7 @@ function updateSample(current: TrafficSample, previous?: TrafficSample) {
       previous?.perspective === current.perspective
       ? previous
       : undefined,
-  );
+  ), ...(current.scope ? {scope:current.scope,collectedAt:current.collectedAt}: {})};
 }
 export function sampleTopology(
   topology: Topology,
@@ -82,7 +89,7 @@ export async function getSampledTopology(
       ]),
     )
     .digest("hex");
-  const key = `topology:v3:${scope}`;
+  const key = `topology:v4:${scope}`;
   if (pending.has(key)) return pending.get(key)!;
   const work = (async () => {
     let cacheAvailable = true;

@@ -1,0 +1,585 @@
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+DÀNH CHO NGƯỜI SỬ DỤNG
+
+
+KẾT NỐI WIFI
+VÀ ĐIỂM DANH HỌP
+Hướng dẫn từng bước bằng hình ảnh
+Laptop Windows • iPhone / iPad • Android
+
+Chọn đúng tên mạng
+Tên mạng                                                 Mục đích
+
+NXBST-2026                                               Kết nối WiFi cơ quan và xác thực Internet.
+
+WIFI PHÒNG HỌP                                           Điểm danh khi ban tổ chức mở phiên họp /
+                                                         tập huấn.
+
+
+Cách đọc tài liệu
+Mỗi trang thể hiện một bước. Làm theo vùng khoanh đỏ và chú thích mũi tên. Chọn phần đúng
+với thiết bị bạn đang sử dụng trong mục lục ở trang sau.
+
+Đã nối WiFi chưa chắc đã có Internet: cần mở trang đăng nhập và nhấn KẾT NỐI NGAY. Đã
+có Internet chưa chắc đã điểm danh: người dự họp cần gửi biểu mẫu họ tên và đơn vị thành
+công.
+
+Sau 13:00
+Hệ thống làm mới phiên Internet thông thường trên NXBST-2026 từ mốc 13:00 giờ Việt Nam.
+Người dùng cần mở lại trang đăng nhập và nhấn KẾT NỐI NGAY. Nếu không thấy cửa sổ, tắt
+WiFi, chờ vài giây rồi bật lại.
+Toàn bộ hình trong bản này là màn hình demo được dựng để chỉ rõ thao tác, dùng tên WiFi thực tế và bố cục
+portal tham chiếu của hệ thống. Biểu tượng cảnh báo, vị trí nút và tên menu có thể khác theo phiên bản thiết bị.
+Không ghi điểm danh hoặc ngắt thiết bị khi tạo tài liệu.
+
+
+
+
+                                                                                               09/11/2026 • Trang 1
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+
+
+MỤC LỤC
+Nhấp tên bước để chuyển đến phần hướng dẫn tương ứng trong Word / PDF.
+
+01. Laptop Windows — Mở danh sách WiFi trên toàn màn hình Windows                    3
+02. Laptop Windows — Chọn đúng mạng và bật kết nối tự động                           4
+03. Laptop Windows — Mở thông báo cần đăng nhập                                      5
+04. Laptop Windows — Bấm KẾT NỐI NGAY trong trình duyệt                              6
+05. iPhone / iPad — Chọn mạng NXBST-2026                                             7
+06. iPhone / iPad — Nhận biết dấu chấm than và mở thông tin mạng                     8
+07. iPhone / iPad — Chạm nút thông tin cạnh tên mạng                                 9
+08. iPhone / iPad — Bật Tự động kết nối                                              10
+09. iPhone / iPad — Xác thực trên cửa sổ đăng nhập WiFi                              11
+10. Android — Chọn mạng NXBST-2026                                                   12
+11. Android — Nhấn nút Đăng nhập vào mạng                                            13
+12. Android — Hoặc mở đăng nhập từ thanh thông báo                                   14
+13. Android — Bật Tự động kết nối lại                                                15
+14. Android — Bấm KẾT NỐI NGAY trên portal                                           16
+15. Sau 13:00 — Mở yêu cầu xác thực lại                                              17
+16. Sau 13:00 — Xác thực phiên Internet mới                                          18
+17. Khắc phục sự cố — Tắt WiFi trong Cài đặt                                         19
+18. Khắc phục sự cố — Bật WiFi và chọn lại đúng mạng                                 20
+19. Khắc phục sự cố — Quên mạng khi tắt / bật chưa khắc phục                         21
+20. Điểm danh họp — Chọn WIFI PHÒNG HỌP                                              22
+21. Điểm danh họp — Nhập Họ và tên                                                   23
+22. Điểm danh họp — Nhập Phòng ban / Đơn vị                                          24
+23. Điểm danh họp — Xác nhận điểm danh                                               25
+24. Điểm danh họp — Kết nối Internet sau điểm danh                                   26
+
+
+
+
+                                                                         09/11/2026 • Trang 2
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+LAPTOP WINDOWS
+
+
+
+Bước 01. Mở danh sách WiFi trên toàn màn hình
+Windows
+Nhấp biểu tượng mạng ở góc dưới bên phải thanh tác vụ; trong Cài đặt nhanh, bật WiFi và
+mở danh sách mạng.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                       09/11/2026 • Trang 3
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+LAPTOP WINDOWS
+
+
+
+Bước 02. Chọn đúng mạng và bật kết nối tự động
+Chọn NXBST-2026. Tích Kết nối tự động để máy nhớ mạng, sau đó bấm Kết nối.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                       09/11/2026 • Trang 4
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+LAPTOP WINDOWS
+
+
+
+Bước 03. Mở thông báo cần đăng nhập
+Chọn Mở trình duyệt và kết nối / Action needed. Nếu chưa có thông báo, tắt WiFi rồi bật lại
+hoặc mở một trang HTTP để gọi trang đăng nhập.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                       09/11/2026 • Trang 5
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+LAPTOP WINDOWS
+
+
+
+Bước 04. Bấm KẾT NỐI NGAY trong trình duyệt
+Kiểm tra đang mở wifi.nxbctqg.net, cuộn xuống nếu cần và bấm KẾT NỐI NGAY một lần. Chờ
+hệ thống cấp quyền Internet.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                       09/11/2026 • Trang 6
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+IPHONE / IPAD
+
+
+
+Bước 05. Chọn mạng NXBST-2026
+Vào Cài đặt → Wi-Fi, bật Wi-Fi rồi chạm NXBST-2026. Chờ điện thoại mở cửa sổ đăng
+nhập.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                       09/11/2026 • Trang 7
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+IPHONE / IPAD
+
+
+
+Bước 06. Nhận biết dấu chấm than và mở thông tin
+mạng
+Dấu chấm than / cảnh báo không có Internet có thể xuất hiện trước khi xác thực. Biểu tượng ⓘ
+là nút thông tin mạng; chạm nút này để xem tùy chọn tự động kết nối. Hình cảnh báo có thể
+khác theo phiên bản iOS.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                       09/11/2026 • Trang 8
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+IPHONE / IPAD
+
+
+
+Bước 07. Chạm nút thông tin cạnh tên mạng
+Chạm nút thông tin (i) ở bên phải NXBST-2026 để mở chi tiết mạng. Nút này khác với dấu
+chấm than cảnh báo Internet.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                       09/11/2026 • Trang 9
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+IPHONE / IPAD
+
+
+
+Bước 08. Bật Tự động kết nối
+Trong chi tiết mạng NXBST-2026, bật Tự động kết nối / Auto-Join. Bật thêm Tự động đăng
+nhập / Auto-Login nếu máy có mục này.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                      09/11/2026 • Trang 10
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+IPHONE / IPAD
+
+
+
+Bước 09. Xác thực trên cửa sổ đăng nhập WiFi
+Khi cửa sổ đăng nhập mở, nhấn KẾT NỐI NGAY và chờ xử lý. Cửa sổ có thể tự đóng hoặc
+chuyển website khi thành công.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                       09/11/2026 • Trang 11
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+ANDROID
+
+
+
+Bước 10. Chọn mạng NXBST-2026
+Mở Cài đặt → Kết nối / Mạng và Internet → Wi-Fi. Bật WiFi và chọn NXBST-2026. Tên menu
+thay đổi theo hãng máy.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                      09/11/2026 • Trang 12
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+ANDROID
+
+
+
+Bước 11. Nhấn nút Đăng nhập vào mạng
+Nếu máy báo Cần đăng nhập / Không có Internet, chạm nút Đăng nhập vào mạng hoặc Sign
+in để mở portal.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                      09/11/2026 • Trang 13
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+ANDROID
+
+
+
+Bước 12. Hoặc mở đăng nhập từ thanh thông báo
+Kéo thanh thông báo xuống và chạm Đăng nhập vào mạng Wi-Fi NXBST-2026. Đây là cách
+thay thế nếu chưa thấy nút đăng nhập trong Cài đặt.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                      09/11/2026 • Trang 14
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+ANDROID
+
+
+
+Bước 13. Bật Tự động kết nối lại
+Mở bánh răng / chi tiết cạnh NXBST-2026, bật Tự động kết nối lại hoặc Auto reconnect. Tên
+tùy chọn có thể khác trên Samsung, OPPO, Xiaomi…
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                      09/11/2026 • Trang 15
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+ANDROID
+
+
+
+Bước 14. Bấm KẾT NỐI NGAY trên portal
+Giữ kết nối NXBST-2026 và chạm KẾT NỐI NGAY. Chờ xử lý; nếu máy hỏi có giữ kết nối WiFi
+chưa có Internet, chọn giữ kết nối để hoàn tất xác thực.
+
+
+
+
+Màn hình demo hướng dẫn thao tác. Nếu thông báo đăng nhập không tự hiện, xem phần Khắc phục sự cố trong
+mục lục. Bật tự động kết nối không thay thế việc xác thực lại Internet.
+
+
+
+
+                                                                                      09/11/2026 • Trang 16
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+SAU 13:00
+
+
+
+Bước 15. Mở yêu cầu xác thực lại
+Từ mốc 13:00 giờ Việt Nam, phiên Internet thông thường trên NXBST-2026 được làm mới. Mở
+thông báo đăng nhập (Android), cửa sổ WiFi (iPhone) hoặc thông báo mạng (laptop).
+
+
+
+
+Quy định này áp dụng cho phiên Internet thông thường trên NXBST-2026. Việc xử lý reset có thể mất một khoảng
+ngắn; thiết bị được phê duyệt miễn xác thực có thể có chính sách riêng.
+
+
+
+
+                                                                                        09/11/2026 • Trang 17
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+SAU 13:00
+
+
+
+Bước 16. Xác thực phiên Internet mới
+Sau khi portal mở lại, nhấn KẾT NỐI NGAY. Tự động kết nối chỉ nối lại WiFi; không thay thế
+xác thực Internet. Máy được quản trị viên miễn xác thực có thể có chính sách riêng.
+
+
+
+
+Quy định này áp dụng cho phiên Internet thông thường trên NXBST-2026. Việc xử lý reset có thể mất một khoảng
+ngắn; thiết bị được phê duyệt miễn xác thực có thể có chính sách riêng.
+
+
+
+
+                                                                                        09/11/2026 • Trang 18
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+KHẮC PHỤC SỰ CỐ
+
+
+
+Bước 17. Tắt WiFi trong Cài đặt
+Khi không có Internet hoặc portal không mở, tắt WiFi trong Cài đặt rồi chờ vài giây. Trên
+iPhone nên thao tác trong Cài đặt; nút ở Trung tâm điều khiển có thể chỉ ngắt tạm kết nối.
+
+
+
+
+Nếu chưa mở portal: thử mở một trang HTTP, ví dụ http://neverssl.com. Không bỏ qua cảnh báo chứng chỉ HTTPS.
+Nếu vẫn lỗi, báo quản trị viên kèm ảnh lỗi, SSID, thiết bị, thời gian và vị trí.
+
+
+
+
+                                                                                       09/11/2026 • Trang 19
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+KHẮC PHỤC SỰ CỐ
+
+
+
+Bước 18. Bật WiFi và chọn lại đúng mạng
+Bật lại WiFi, chọn đúng NXBST-2026 và mở yêu cầu đăng nhập. Android nhớ nhấn Đăng
+nhập vào mạng. Người dự họp chọn WIFI PHÒNG HỌP thay cho mạng thường.
+
+
+
+
+Nếu chưa mở portal: thử mở một trang HTTP, ví dụ http://neverssl.com. Không bỏ qua cảnh báo chứng chỉ HTTPS.
+Nếu vẫn lỗi, báo quản trị viên kèm ảnh lỗi, SSID, thiết bị, thời gian và vị trí.
+
+
+
+
+                                                                                       09/11/2026 • Trang 20
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+KHẮC PHỤC SỰ CỐ
+
+
+
+Bước 19. Quên mạng khi tắt / bật chưa khắc phục
+Nếu vẫn lỗi, vào chi tiết mạng và chọn Quên mạng / Forget network. Chọn lại WiFi, bật tự
+động kết nối và đăng nhập. Nếu chưa được, gửi ảnh lỗi, SSID, loại máy, thời gian và vị trí cho
+quản trị viên.
+
+
+
+
+Nếu chưa mở portal: thử mở một trang HTTP, ví dụ http://neverssl.com. Không bỏ qua cảnh báo chứng chỉ HTTPS.
+Nếu vẫn lỗi, báo quản trị viên kèm ảnh lỗi, SSID, thiết bị, thời gian và vị trí.
+
+
+
+
+                                                                                        09/11/2026 • Trang 21
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+ĐIỂM DANH HỌP
+
+
+
+Bước 20. Chọn WIFI PHÒNG HỌP
+Tại khu vực tổ chức họp, chọn WIFI PHÒNG HỌP. Laptop và Android dùng cùng cách chọn
+mạng trong phần hướng dẫn tương ứng. Android cần nhấn Đăng nhập vào mạng.
+
+
+
+
+Biểu mẫu chỉ hiển thị khi có phiên họp đang mở và thiết bị thuộc phạm vi buổi họp. Nếu không thấy biểu mẫu hoặc
+đổi điện thoại, liên hệ ban tổ chức; không tự nhập thay người khác.
+
+
+
+
+                                                                                          09/11/2026 • Trang 22
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+ĐIỂM DANH HỌP
+
+
+
+Bước 21. Nhập Họ và tên
+Khi phiên họp đang mở, trang điểm danh hiển thị. Nhập họ tên chính người tham dự, ví dụ
+Nguyễn Văn An. Không nhập tên người khác.
+
+
+
+
+Biểu mẫu chỉ hiển thị khi có phiên họp đang mở và thiết bị thuộc phạm vi buổi họp. Nếu không thấy biểu mẫu hoặc
+đổi điện thoại, liên hệ ban tổ chức; không tự nhập thay người khác.
+
+
+
+
+                                                                                          09/11/2026 • Trang 23
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+ĐIỂM DANH HỌP
+
+
+
+Bước 22. Nhập Phòng ban / Đơn vị
+Nhập phòng ban hoặc đơn vị của người tham dự, ví dụ Phòng Hành chính. Kiểm tra lại thông
+tin trước khi gửi.
+
+
+
+
+Biểu mẫu chỉ hiển thị khi có phiên họp đang mở và thiết bị thuộc phạm vi buổi họp. Nếu không thấy biểu mẫu hoặc
+đổi điện thoại, liên hệ ban tổ chức; không tự nhập thay người khác.
+
+
+
+
+                                                                                          09/11/2026 • Trang 24
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+ĐIỂM DANH HỌP
+
+
+
+Bước 23. Xác nhận điểm danh
+Chạm Xác nhận Điểm danh và chờ chuyển bước. Không chọn Tiếp tục với tư cách khách mời
+nếu cần ghi nhận điểm danh. Nếu có lỗi, sửa thông tin theo thông báo rồi gửi lại.
+
+
+
+
+Biểu mẫu chỉ hiển thị khi có phiên họp đang mở và thiết bị thuộc phạm vi buổi họp. Nếu không thấy biểu mẫu hoặc
+đổi điện thoại, liên hệ ban tổ chức; không tự nhập thay người khác.
+
+
+
+
+                                                                                          09/11/2026 • Trang 25
+WIFI NHÀ XUẤT BẢN | HƯỚNG DẪN TỪNG BƯỚC
+
+
+ĐIỂM DANH HỌP
+
+
+
+Bước 24. Kết nối Internet sau điểm danh
+Sau khi điểm danh được chấp nhận và trang kết nối xuất hiện, chạm KẾT NỐI NGAY để sử
+dụng Internet. Chỉ nối WiFi không đồng nghĩa đã điểm danh; phải gửi biểu mẫu thành công.
+
+
+
+
+Biểu mẫu chỉ hiển thị khi có phiên họp đang mở và thiết bị thuộc phạm vi buổi họp. Nếu không thấy biểu mẫu hoặc
+đổi điện thoại, liên hệ ban tổ chức; không tự nhập thay người khác.
+
+
+
+
+                                                                                          09/11/2026 • Trang 26
+

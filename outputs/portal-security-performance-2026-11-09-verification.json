@@ -1,0 +1,439 @@
+{
+  "at": "2026-11-09T10:17:12.251023+00:00",
+  "windowStart": "2026-11-09T09:29:52Z",
+  "baselineImage": "wifimarketing:portal-discovery-dhcp-20261109",
+  "http": [
+    {
+      "path": "/api/captive",
+      "status": 200,
+      "count": 345,
+      "p50Ms": 681.0,
+      "p95Ms": 3732.2,
+      "maxMs": 10858.8
+    },
+    {
+      "path": "/api/portal",
+      "status": 200,
+      "count": 10,
+      "p50Ms": 842.2,
+      "p95Ms": 1273.1,
+      "maxMs": 1273.1
+    },
+    {
+      "path": "/api/captive",
+      "status": 503,
+      "count": 54,
+      "p50Ms": 1282.0,
+      "p95Ms": 10166.0,
+      "maxMs": 11217.0
+    },
+    {
+      "path": "/api/portal",
+      "status": 499,
+      "count": 1,
+      "p50Ms": 438.5,
+      "p95Ms": 438.5,
+      "maxMs": 438.5
+    },
+    {
+      "path": "/api/connect",
+      "status": 202,
+      "count": 4,
+      "p50Ms": 601.4,
+      "p95Ms": 1023.9,
+      "maxMs": 1023.9
+    },
+    {
+      "path": "/api/connect",
+      "status": 200,
+      "count": 9,
+      "p50Ms": 1472.4,
+      "p95Ms": 1714.5,
+      "maxMs": 1714.5
+    },
+    {
+      "path": "/api/captive",
+      "status": 499,
+      "count": 14,
+      "p50Ms": 9994.2,
+      "p95Ms": 12217.4,
+      "maxMs": 12217.4
+    }
+  ],
+  "tests": {
+    "files": 52,
+    "passed": 752,
+    "redReproduced": true,
+    "typecheckPassed": true,
+    "imageFocusedFiles": 3,
+    "imageFocusedPassed": 48,
+    "imageFullRun": {
+      "passed": 728,
+      "failed": 24,
+      "filesPassed": 50,
+      "filesFailed": 2
+    },
+    "baselineReproducedCapportMockFailures": 23,
+    "transportTimeoutStandalonePassed": true,
+    "buildPassed": true,
+    "hostNode": "22.21.1",
+    "imageNode": "20.20.2",
+    "physicalResetRunThisTurn": false
+  },
+  "changes": [
+    "Parallel read-only target AP attestation; no authorization cache",
+    "Loopback host binding for PostgreSQL/Redis"
+  ],
+  "fleet": {
+    "guestApReads": 73,
+    "sshFailed": 0,
+    "controllerStationCount": 116,
+    "dhcpStates": {
+      "waiting": 70,
+      "bound": 260,
+      "conflict": 2
+    },
+    "pool": {
+      ".id": "*3",
+      "available": "657",
+      "name": "pool-lan",
+      "ranges": "192.168.0.100-192.168.1.0,192.168.1.2-192.168.1.252,192.168.1.255-192.168.3.25,192.168.3.27-192.168.3.254",
+      "total": "919",
+      "used": "262"
+    },
+    "workers": [
+      {
+        "key": "campaign-roaming:status",
+        "value": {
+          "status": "healthy",
+          "lastRunAt": "2026-11-09T10:08:01.031Z",
+          "considered": 8,
+          "audited": 8,
+          "restored": 8,
+          "pending": 0,
+          "failed": 0,
+          "observerReads": 73,
+          "observerFailed": 0,
+          "observedStations": 113,
+          "durationMs": 10894
+        }
+      },
+      {
+        "key": "campaign-session:status",
+        "value": {
+          "status": "needs-attention",
+          "lastRunAt": "2026-11-09T10:08:03.358Z",
+          "revoked": 0,
+          "released": 0,
+          "waiting": 6,
+          "blocked": 11,
+          "failed": 0,
+          "authorizing": 0,
+          "deferred": 268,
+          "failureStages": {
+            "policy": 0,
+            "retarget": 0,
+            "release": 0,
+            "expire": 0,
+            "native-revoke": 0,
+            "native-readback": 0,
+            "cache-cleanup": 0,
+            "reconnect": 0
+          },
+          "failureReasons": {
+            "unknown-station": 0,
+            "ap-timeout": 0,
+            "controller-timeout": 0,
+            "revoke-readback": 0,
+            "controller-refused": 0,
+            "other": 0
+          }
+        }
+      },
+      {
+        "key": "campaign-prewarm:status",
+        "value": {
+          "status": "healthy",
+          "lastRunAt": "2026-11-09T10:08:08.818Z",
+          "apReads": 73,
+          "apFailed": 0,
+          "considered": 0,
+          "queued": 0,
+          "confirmed": 9088,
+          "pending": 0,
+          "failed": 0,
+          "remaining": 0,
+          "durationMs": 155
+        }
+      }
+    ]
+  },
+  "apBenchmark": [
+    {
+      "ap": "HL - T6",
+      "parallel": false,
+      "identityMs": 339,
+      "totalMs": 473
+    },
+    {
+      "ap": "HL - T6",
+      "parallel": true,
+      "identityMs": 322,
+      "totalMs": 347
+    },
+    {
+      "ap": "HL - T6",
+      "parallel": false,
+      "identityMs": 355,
+      "totalMs": 469
+    },
+    {
+      "ap": "HL - T6",
+      "parallel": true,
+      "identityMs": 359,
+      "totalMs": 417
+    },
+    {
+      "ap": "T2 - 204",
+      "parallel": false,
+      "identityMs": 361,
+      "totalMs": 432
+    },
+    {
+      "ap": "T2 - 204",
+      "parallel": true,
+      "identityMs": 296,
+      "totalMs": 310
+    },
+    {
+      "ap": "T2 - 204",
+      "parallel": false,
+      "identityMs": 296,
+      "totalMs": 412
+    },
+    {
+      "ap": "T2 - 204",
+      "parallel": true,
+      "identityMs": 344,
+      "totalMs": 361
+    },
+    {
+      "ap": "T4 - 404",
+      "parallel": false,
+      "identityMs": 309,
+      "totalMs": 378
+    },
+    {
+      "ap": "T4 - 404",
+      "parallel": true,
+      "identityMs": 260,
+      "totalMs": 318
+    },
+    {
+      "ap": "T4 - 404",
+      "parallel": false,
+      "identityMs": 265,
+      "totalMs": 294
+    },
+    {
+      "ap": "T4 - 404",
+      "parallel": true,
+      "identityMs": 413,
+      "totalMs": 469
+    }
+  ],
+  "tlsLan": {
+    "handshakeMs": 77.3,
+    "httpPortalStatus": 200,
+    "certificateExpires": "2027-05-15T23:59:59Z"
+  },
+  "deployed": {
+    "image": "wifimarketing:portal-security-perf-20261109",
+    "servicesRecreated": true,
+    "seconds": 4.9,
+    "hardeningError": null,
+    "at": "2026-11-09T10:21:19Z",
+    "imageDigest": "sha256:4306b36128c1a58f4eb9a6af0913db14155f15a53411ee16ea493bccf57cdda5"
+  },
+  "verifiedAt": "2026-11-09T10:24:45.446696+00:00",
+  "postHardening": [
+    {
+      "host": "127.0.0.1",
+      "port": 5432,
+      "reachable": true
+    },
+    {
+      "host": "127.0.0.1",
+      "port": 6379,
+      "reachable": true
+    },
+    {
+      "host": "192.168.1.253",
+      "port": 5432,
+      "reachable": false
+    },
+    {
+      "host": "192.168.1.253",
+      "port": 6379,
+      "reachable": false
+    },
+    {
+      "path": "/api/monitor/health",
+      "status": 200
+    },
+    {
+      "path": "/portal",
+      "status": 200
+    }
+  ],
+  "postCaptive": [
+    {
+      "ip": "192.168.3.42",
+      "status": 200,
+      "ms": 2041,
+      "captive": false
+    },
+    {
+      "ip": "192.168.2.51",
+      "status": 200,
+      "ms": 1080,
+      "captive": false
+    },
+    {
+      "ip": "192.168.3.174",
+      "status": 200,
+      "ms": 776,
+      "captive": false
+    },
+    {
+      "ip": "192.168.3.135",
+      "status": 503,
+      "ms": 1438,
+      "captive": null
+    }
+  ],
+  "unavailableProbeContext": {
+    "ip": "192.168.3.135",
+    "boundLease": [
+      "bound"
+    ],
+    "controllerMatches": 0,
+    "recentHints": 0
+  },
+  "postWorkers": [
+    {
+      "key": "campaign-roaming:status",
+      "value": {
+        "status": "healthy",
+        "lastRunAt": "2026-11-09T10:23:16.528Z",
+        "considered": 13,
+        "audited": 8,
+        "restored": 10,
+        "pending": 3,
+        "failed": 0,
+        "observerReads": 73,
+        "observerFailed": 0,
+        "observedStations": 103,
+        "durationMs": 12521
+      }
+    },
+    {
+      "key": "campaign-session:status",
+      "value": {
+        "status": "needs-attention",
+        "lastRunAt": "2026-11-09T10:23:27.598Z",
+        "revoked": 0,
+        "released": 0,
+        "waiting": 6,
+        "blocked": 11,
+        "failed": 0,
+        "authorizing": 0,
+        "deferred": 266,
+        "failureStages": {
+          "policy": 0,
+          "retarget": 0,
+          "release": 0,
+          "expire": 0,
+          "native-revoke": 0,
+          "native-readback": 0,
+          "cache-cleanup": 0,
+          "reconnect": 0
+        },
+        "failureReasons": {
+          "unknown-station": 0,
+          "ap-timeout": 0,
+          "controller-timeout": 0,
+          "revoke-readback": 0,
+          "controller-refused": 0,
+          "other": 0
+        }
+      }
+    },
+    {
+      "key": "campaign-prewarm:status",
+      "value": {
+        "status": "healthy",
+        "lastRunAt": "2026-11-09T10:23:29.304Z",
+        "apReads": 73,
+        "apFailed": 0,
+        "considered": 0,
+        "queued": 0,
+        "confirmed": 9088,
+        "pending": 0,
+        "failed": 0,
+        "remaining": 0,
+        "durationMs": 162
+      }
+    }
+  ],
+  "networkConfigurationUnchanged": {
+    "guestSettings": true,
+    "guestWlans": true,
+    "policies": true,
+    "dhcpOptions": true,
+    "dhcpNetworks": true
+  },
+  "securityAudit": {
+    "dependencyCounts": {
+      "info": 0,
+      "low": 0,
+      "moderate": 4,
+      "high": 8,
+      "critical": 2,
+      "total": 14
+    },
+    "criticalDirectPackages": [
+      "next",
+      "swiper"
+    ],
+    "remainingDependencyWarnings": true,
+    "unsupportedNextMajor": "14",
+    "anonymousAdminProbes": [
+      {
+        "path": "/api/network/connections",
+        "status": 401
+      },
+      {
+        "path": "/api/unifi/clients",
+        "status": 401
+      },
+      {
+        "path": "/api/settings",
+        "status": 401
+      },
+      {
+        "path": "/api/campaigns",
+        "status": 401
+      },
+      {
+        "path": "/api/logs",
+        "status": 404
+      }
+    ]
+  },
+  "sourceHashes": {
+    "src/lib/network/ap-ssh.ts": "f6be43cf91ca329e6652a2ab93551ca42c1f5d25d94d0122a39a979d29440ecd",
+    "tests/ap-roaming-snapshot.test.ts": "8cb478e98805ca7dd9d44f043f01b5b1d3fc04e4f1a5fd97144cd5e52700a1fc"
+  },
+  "productionHashesMatch": true
+}

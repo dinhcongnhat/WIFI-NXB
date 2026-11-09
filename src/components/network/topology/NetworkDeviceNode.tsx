@@ -35,6 +35,7 @@ export const NetworkDeviceNode = memo(function NetworkDeviceNode({
       className={`network-device-card ${selected ? "is-selected" : ""} ${group ? "is-group" : ""} ${client ? "is-client" : ""}`}
       aria-label={device.name}
     >
+      {data.floorSection && <div className="network-floor-heading" data-floor-section={data.floorSection.label} title={data.floorSection.inferred ? "Nhóm hiển thị · tầng suy đoán từ tên AP, metadata được ưu tiên; không phải uplink" : "Nhóm hiển thị theo metadata vị trí; không phải uplink"}><strong>{data.floorSection.label}</strong><span>{data.floorSection.count} AP · Phải → trái{data.floorSection.inferred ? " · Theo tên / metadata" : ""}</span></div>}
       <Handle
         type="target"
         position={targetPosition}

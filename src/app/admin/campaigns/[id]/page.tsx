@@ -138,7 +138,7 @@ export default function EditCampaignPage() {
     if (!canOperate) return;
     setSaving(true);
     try {
-      await api.put(
+      const saved=await api.put<{portalSync?:'ready'|'pending'}>(
         `/api/campaigns/${id}`,
         {
           name,
@@ -154,7 +154,8 @@ export default function EditCampaignPage() {
         },
         token!
       );
-      toast.success('Cập nhật chiến dịch thành công');
+      if(saved.portalSync==='pending')toast.error('Đã lưu chiến dịch nhưng portal chưa sẵn sàng. Vui lòng kiểm tra đồng bộ UniFi.');
+      else toast.success('Cập nhật chiến dịch thành công');
       router.push('/admin/campaigns');
     } catch {
       toast.error('Cập nhật thất bại');

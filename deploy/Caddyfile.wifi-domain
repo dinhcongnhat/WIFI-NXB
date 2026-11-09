@@ -1,0 +1,52 @@
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://wifi.nxbctqg.net {
+	# Bounded diagnostics: keep path/status only, never query strings or headers.
+	log {
+		output file /data/portal-access.json {
+			roll_size 5MiB
+			roll_keep 2
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>uri delete
+				resp_headers delete
+			}
+		}
+	}
+	log_append <portal_path {http.request.uri.path}
+	encode zstd gzip
+	# Static wildcard certificate; renewal is managed by the operator.
+	tls /etc/caddy/certs/wifi.nxbctqg.net.fullchain.crt /etc/caddy/certs/wifi.nxbctqg.net.key
+
+	@capport path /api/captive
+	handle @capport {
+		# Always overwrite client-supplied headers. The backend also verifies
+		# this secret and requires a source-preserving LAN path before enabling.
+		reverse_proxy 127.0.0.1:3000 {
+			header_up X-Portal-Client-IP {remote_host}
+			header_up X-Portal-Proxy-Token {$CAPPORT_PROXY_TOKEN}
+			header_up X-Portal-Proto https
+			header_up X-Portal-Authority wifi.nxbctqg.net
+			header_up X-Capport-Client-IP {remote_host}
+			header_up X-Capport-Proxy-Token {$CAPPORT_PROXY_TOKEN}
+			header_up X-Capport-Proto https
+			header_up X-Capport-Authority wifi.nxbctqg.net
+		}
+	}
+	handle {
+		# Seal every HTTPS request, including standalone Portal, legacy callback
+		# redirects, and admin login. Never copy incoming forwarded identities.
+		reverse_proxy 127.0.0.1:3000 {
+			header_up X-Portal-Client-IP {remote_host}
+			header_up X-Portal-Proxy-Token {$CAPPORT_PROXY_TOKEN}
+			header_up X-Portal-Proto https
+			header_up X-Portal-Authority wifi.nxbctqg.net
+		}
+	}
+}

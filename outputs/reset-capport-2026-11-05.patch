@@ -1,0 +1,715 @@
+--- a/src/lib/network/campaign-session-policy.ts
++++ b/src/lib/network/campaign-session-policy.ts
+@@ -36,7 +36,12 @@
+  return policy.workSessionEnabled&&session.accessMode!=='exempt'?Math.min(session.expiresAt,nextWorkSessionBoundary(Math.max(session.authorizedAt,policy.workSessionEnabledAt!))):session.expiresAt;
+ }
+ 
+-/** The worker owns the exact cutoff; a whole-minute native timeout keeps access alive until that cutoff. */
++/** Reserve the controller request timeout before rounding its relative minute API down. */
++export const NATIVE_GRANT_BUDGET_MS=15000;
++export function nativeGrantMinutes(deadline:number,now:number):number {
++ return Math.max(0,Math.floor((deadline-now-NATIVE_GRANT_BUDGET_MS)/60000));
++}
++/** A native timeout may end early, but must never extend the Portal deadline. */
+ export function hasWorkSessionNativeCap(session:{nativeExpiresAt?:number},deadline:number):boolean {
+- return session.nativeExpiresAt!==undefined&&session.nativeExpiresAt>=deadline&&session.nativeExpiresAt<deadline+60000;
++ return session.nativeExpiresAt!==undefined&&session.nativeExpiresAt>0&&session.nativeExpiresAt<=deadline;
+ }
+--- a/src/lib/network/campaign-sessions.ts
++++ b/src/lib/network/campaign-sessions.ts
+@@ -7,9 +7,18 @@
+ import {campaignResetEpoch} from './campaign-reset-policy';
+ import {readDeviceExemption} from './unifi-exempt-store';
+ import {CampaignHotspotError,GuestClientPendingError,GuestAuthorizationPendingError,normalizeMac,validMac} from './campaign-hotspot-policy';
+-import {readSessionPolicyConfig,nextWorkSessionBoundary,workSessionDeadline,hasWorkSessionNativeCap,sessionPolicyKey,SESSION_PREFIX} from './campaign-session-policy';
++import {readSessionPolicyConfig,nextWorkSessionBoundary,workSessionDeadline,hasWorkSessionNativeCap,nativeGrantMinutes,NATIVE_GRANT_BUDGET_MS,sessionPolicyKey,SESSION_PREFIX} from './campaign-session-policy';
++export type SessionFailureReason='unknown-station'|'ap-timeout'|'controller-timeout'|'revoke-readback'|'controller-refused'|'other';
++export function sessionFailureReason(error:unknown):SessionFailureReason{
++ const e=error as {message?:string;sessionStage?:string};const message=e?.message??'';
++ if(/UnknownStation|unknown station/i.test(message))return 'unknown-station';
++ if(/timeout|timed out|abort/i.test(message))return e?.sessionStage==='reconnect'||e?.sessionStage==='cache-cleanup'?'ap-timeout':'controller-timeout';
++ if(e?.sessionStage==='native-readback')return 'revoke-readback';
++ if(e?.sessionStage==='native-revoke')return 'controller-refused';
++ return 'other';
++}
+ export interface CampaignSessionScope {campaignId:string;connectionId:string;site:string;wlanId:string;ssid:string;mac:string;apMac:string}
+-export interface CampaignGuestSession extends CampaignSessionScope {version:1;state:'pending'|'active'|'waiting'|'revoked'|'released';authorizedAt:number;expiresAt:number;revokedAt?:number;accessMode?:'exempt';resetRequired?:boolean;cachePending?:string[];authorizationPendingUntil?:number;nativeExpiresAt?:number}
++export interface CampaignGuestSession extends CampaignSessionScope {version:1;state:'pending'|'active'|'waiting'|'revoked'|'released';authorizedAt:number;expiresAt:number;revokedAt?:number;accessMode?:'exempt';resetRequired?:boolean;cachePending?:string[];authorizationPendingUntil?:number;nativeExpiresAt?:number;authorizationResetEpoch?:string;relativeGrantPending?:boolean;relativeGrantMinutes?:number;resetQueuedAt?:number;retryAttempts?:number;retryAt?:number;lastFailureReason?:SessionFailureReason}
+ export interface SessionController {
+  authorizeGuest(mac:string,minutes:number,apMac?:string):Promise<boolean>;
+  unauthorizeGuest(mac:string):Promise<boolean>;
+@@ -26,7 +35,7 @@
+ }
+ export function parseGuestSession(value:unknown):CampaignGuestSession {
+  const s=value as CampaignGuestSession;
+- if(!s||(s.nativeExpiresAt!==undefined&&(!Number.isFinite(s.nativeExpiresAt)||s.nativeExpiresAt<0))||(s.authorizationPendingUntil!==undefined&&(!Number.isFinite(s.authorizationPendingUntil)||s.authorizationPendingUntil<0))||(s.cachePending!==undefined&&(!Array.isArray(s.cachePending)||s.cachePending.length>500||s.cachePending.some(mac=>!validMac(mac))))||(s.resetRequired!==undefined&&typeof s.resetRequired!=='boolean')||(s.accessMode!==undefined&&s.accessMode!=='exempt')||s.version!==1||!['pending','active','waiting','revoked','released'].includes(s.state)||!Number.isFinite(s.authorizedAt)||!Number.isFinite(s.expiresAt)||![s.campaignId,s.wlanId].every(id=>typeof id==='string'&&/^[a-zA-Z\d_-]{1,100}$/.test(id))||typeof s.ssid!=='string'||!s.ssid||!validMac(normalizeMac(s.apMac)))throw new CampaignHotspotError('Dữ liệu phiên WiFi không hợp lệ.',503);
++ if(!s||(s.relativeGrantMinutes!==undefined&&(!Number.isInteger(s.relativeGrantMinutes)||s.relativeGrantMinutes<1||s.relativeGrantMinutes>1440))||(s.relativeGrantPending!==undefined&&typeof s.relativeGrantPending!=='boolean')||(s.resetQueuedAt!==undefined&&(!Number.isFinite(s.resetQueuedAt)||s.resetQueuedAt<0))||(s.lastFailureReason!==undefined&&!['unknown-station','ap-timeout','controller-timeout','revoke-readback','controller-refused','other'].includes(s.lastFailureReason))||(s.retryAttempts!==undefined&&(!Number.isInteger(s.retryAttempts)||s.retryAttempts<0||s.retryAttempts>1000))||(s.retryAt!==undefined&&(!Number.isFinite(s.retryAt)||s.retryAt<0))||(s.authorizationResetEpoch!==undefined&&(typeof s.authorizationResetEpoch!=='string'||s.authorizationResetEpoch.length>300))||(s.nativeExpiresAt!==undefined&&(!Number.isFinite(s.nativeExpiresAt)||s.nativeExpiresAt<0))||(s.authorizationPendingUntil!==undefined&&(!Number.isFinite(s.authorizationPendingUntil)||s.authorizationPendingUntil<0))||(s.cachePending!==undefined&&(!Array.isArray(s.cachePending)||s.cachePending.length>500||s.cachePending.some(mac=>!validMac(mac))))||(s.resetRequired!==undefined&&typeof s.resetRequired!=='boolean')||(s.accessMode!==undefined&&s.accessMode!=='exempt')||s.version!==1||!['pending','active','waiting','revoked','released'].includes(s.state)||!Number.isFinite(s.authorizedAt)||!Number.isFinite(s.expiresAt)||![s.campaignId,s.wlanId].every(id=>typeof id==='string'&&/^[a-zA-Z\d_-]{1,100}$/.test(id))||typeof s.ssid!=='string'||!s.ssid||!validMac(normalizeMac(s.apMac)))throw new CampaignHotspotError('Dữ liệu phiên WiFi không hợp lệ.',503);
+  sessionKey(s);return s;
+ }
+ export async function withGuestLease<T>(key:string,work:(assertLease:()=>Promise<void>)=>Promise<T>):Promise<T> {
+@@ -45,6 +54,23 @@
+ async function confirmGuestAuthorization(readLive:(confirmOnAp?:boolean)=>Promise<Record<string,unknown>>):Promise<boolean>{
+  try{return (await readLive(true)).authorized===true;}catch(error){if(error instanceof CampaignHotspotError&&!(error instanceof GuestClientPendingError)&&error.status<500)throw error;return false;}
+ }
++export async function assertNativeGrantBudget(client:SessionController,scope:CampaignSessionScope,sentAt:number,check:()=>Promise<void>):Promise<void>{
++ if(Date.now()-sentAt>NATIVE_GRANT_BUDGET_MS){await check();await client.unauthorizeGuest(scope.mac);throw new CampaignHotspotError('UniFi phản hồi quá thời hạn cấp quyền. Sẽ đối soát lại phiên WiFi.',502);}
++}
++async function initialRelativeNativeEnd(client:SessionController,scope:CampaignSessionScope,campaignEnd:number,check:()=>Promise<void>):Promise<number|null>{
++ const grants=stationRows(await client.siteRequest('stat/guest')).filter(g=>normalizeMac(g.mac)===normalizeMac(scope.mac)&&g.expired===false);
++ if(grants.length!==1||typeof grants[0].end!=='number'||!Number.isFinite(grants[0].end)||grants[0].end<=0)return null;
++ const end=grants[0].end*1000;if(end>campaignEnd){await check();await client.unauthorizeGuest(scope.mac);throw new CampaignHotspotError('UniFi cấp quyền vượt thời hạn chiến dịch.',502);}
++ return end;
++}
++/** Reject controller evidence of an overlong native grant while the caller holds its MAC lease. */
++export async function verifyNativeDeadline(client:SessionController,scope:CampaignSessionScope,deadline:number,check:()=>Promise<void>):Promise<void>{
++ const grants=stationRows(await client.siteRequest('stat/guest')).filter(g=>normalizeMac(g.mac)===normalizeMac(scope.mac)&&g.expired===false);
++ if(grants.some(g=>typeof g.end==='number'&&Number.isFinite(g.end)&&g.end*1000>deadline)){
++  await check();if(!await client.unauthorizeGuest(scope.mac))throw new CampaignHotspotError('Không thể thu hồi quyền WiFi vượt thời hạn portal.',502);
++  throw new CampaignHotspotError('UniFi cấp quyền vượt thời hạn portal. Vui lòng kết nối lại.',502);
++ }
++}
+ function workSessionEndingError(deadline:number):CampaignHotspotError {
+  const time=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit'}).format(new Date(deadline));
+  return new CampaignHotspotError(`Phiên làm việc ${deadline>Date.now()?'sắp':'đã'} Reset lúc ${time} (giờ Việt Nam). Vui lòng kết nối lại sau mốc này.`);
+@@ -53,12 +79,12 @@
+  const key=sessionKey(scope);
+  await withGuestLease(key,async check=>{
+   const record=await prisma.systemSetting.findUnique({where:{key}});let prior=record?parseGuestSession(record.value):null;const policy=readSessionPolicyConfig((await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(scope.campaignId)}}))?.value);if(prior?.campaignId===scope.campaignId)prior={...prior,expiresAt:workSessionDeadline(prior,policy)};
+-  const startingEpoch=policy.workSessionEnabled||expectedResetEpoch!==undefined?await campaignResetEpoch(prisma,scope.campaignId):undefined;
++  const startingEpoch=await campaignResetEpoch(prisma,scope.campaignId);
+   if(expectedResetEpoch!==undefined&&startingEpoch!==expectedResetEpoch)throw new CampaignHotspotError('Phiên portal đã bị Reset. Vui lòng mở lại trang WiFi.',403);
+   const current=await readLive(prior?.state==='pending');
+   const exempt=await readDeviceExemption(scope);
+   const assertWorkSessionCurrent=async(deadline:number)=>{
+-   if(!policy.workSessionEnabled||exempt)return;
++   if(exempt)return;
+    if(Date.now()>=deadline)throw workSessionEndingError(deadline);
+    if(await campaignResetEpoch(prisma,scope.campaignId)!==startingEpoch)throw new CampaignHotspotError('Phiên portal đã bị Reset. Vui lòng mở lại trang WiFi và kết nối lại.',403);
+    if(Date.now()>=deadline)throw workSessionEndingError(deadline);
+@@ -66,10 +92,14 @@
+   await assertWorkSessionCurrent(Infinity);
+   if(requireExempt&&prior?.resetRequired)throw new CampaignHotspotError('Vui lòng bấm Kết nối để xác thực lại sau Reset WiFi.',403);
+   if(requireExempt&&!exempt)throw new CampaignHotspotError('Thiết bị không còn được miễn xác thực.',409);
+-  const resuming=prior?.state==='pending'&&prior.authorizationPendingUntil!==undefined&&prior.campaignId===scope.campaignId&&prior.wlanId===scope.wlanId&&prior.ssid===scope.ssid&&prior.expiresAt>Date.now()&&Boolean(prior.accessMode==='exempt')===Boolean(exempt)&&!prior.resetRequired?prior:null;
++  let resuming=prior?.state==='pending'&&prior.authorizationPendingUntil!==undefined&&prior.campaignId===scope.campaignId&&prior.wlanId===scope.wlanId&&prior.ssid===scope.ssid&&prior.expiresAt>Date.now()&&Boolean(prior.accessMode==='exempt')===Boolean(exempt)&&!prior.resetRequired?prior:null;
+   if(resuming){
++   if(resuming.relativeGrantPending){
++    const end=await initialRelativeNativeEnd(client,resuming,campaignEnd.getTime(),check);if(end===null)throw new GuestAuthorizationPendingError();
++    resuming={...resuming,authorizedAt:end-(resuming.relativeGrantMinutes??policy.sessionMinutes)*60000,expiresAt:Math.min(end,workSessionDeadline(resuming,policy)),nativeExpiresAt:end,relativeGrantPending:false};await check();await assertWorkSessionCurrent(end);await saveGuestSession(key,resuming);
++   }
+    if(current.authorized===true){
+-    if(!policy.workSessionEnabled||exempt||hasWorkSessionNativeCap(resuming,resuming.expiresAt)){await check();await assertWorkSessionCurrent(resuming.expiresAt);await saveGuestSession(key,{...resuming,apMac:scope.apMac,state:'active'});await assertWorkSessionCurrent(resuming.expiresAt);return;}
++    if(!policy.workSessionEnabled||exempt||hasWorkSessionNativeCap(resuming,resuming.expiresAt)){if(!exempt)await verifyNativeDeadline(client,resuming,resuming.expiresAt,check);await check();await assertWorkSessionCurrent(resuming.expiresAt);await saveGuestSession(key,{...resuming,apMac:scope.apMac,state:'active'});await assertWorkSessionCurrent(resuming.expiresAt);return;}
+     prior={...resuming,state:'active'};
+    }else {
+     if((resuming.authorizationPendingUntil??0)>Date.now())throw new GuestAuthorizationPendingError();
+@@ -78,7 +108,7 @@
+   }
+   if(exempt){
+    if(prior?.accessMode==='exempt'&&prior.state==='active'&&prior.campaignId===scope.campaignId&&prior.wlanId===scope.wlanId&&prior.expiresAt>Date.now()+12*60*60000&&current.authorized===true)return;
+-   const value:CampaignGuestSession={...scope,mac:normalizeMac(scope.mac),version:1,state:'pending',accessMode:'exempt',authorizedAt:Date.now(),expiresAt:Date.now()+1440*60000,authorizationPendingUntil:Date.now()+45000};
++   const value:CampaignGuestSession={...scope,mac:normalizeMac(scope.mac),version:1,state:'pending',authorizationResetEpoch:startingEpoch,accessMode:'exempt',authorizedAt:Date.now(),expiresAt:Date.now()+1440*60000,authorizationPendingUntil:Date.now()+45000};
+    await check();await saveGuestSession(key,value);
+    await check();let accepted:boolean;try{accepted=await client.authorizeGuest(value.mac,1440,normalizeMac(current.ap_mac??scope.apMac));}catch{throw new GuestAuthorizationPendingError();}if(!accepted){await check();await saveGuestSession(key,{...value,expiresAt:0,authorizationPendingUntil:0});throw new CampaignHotspotError('UniFi từ chối miễn xác thực WiFi.',502);}
+    if(await confirmGuestAuthorization(readLive)){await check();await saveGuestSession(key,{...value,state:'active'});return;}
+@@ -86,24 +116,30 @@
+   }
+   // Repeated clicks and reconnecting with an active grant do not reset the deadline.
+   const continuing=prior?.accessMode!=='exempt'&&prior?.state==='active'&&prior.campaignId===scope.campaignId&&prior.wlanId===scope.wlanId&&prior.expiresAt>Date.now()?prior:null;
+-  if(continuing&&current.authorized===true&&(!policy.workSessionEnabled||hasWorkSessionNativeCap(continuing,continuing.expiresAt))){await assertWorkSessionCurrent(continuing.expiresAt);return;}
++  if(continuing&&current.authorized===true&&(!policy.workSessionEnabled||hasWorkSessionNativeCap(continuing,continuing.expiresAt))){await verifyNativeDeadline(client,continuing,continuing.expiresAt,check);await assertWorkSessionCurrent(continuing.expiresAt);return;}
+   const deadline=continuing?Math.min(continuing.expiresAt,campaignEnd.getTime()):policy.workSessionEnabled?Math.min(nextWorkSessionBoundary(Date.now()),campaignEnd.getTime()):null;
+-  // Never expire native access before the worker's exact cutoff. A stopped worker can leave <60s of native grace.
+-  const minutes=policy.workSessionEnabled?Math.ceil((deadline!-Date.now())/60000):Math.min(deadline?Math.ceil((deadline-Date.now())/60000):policy.sessionMinutes,Math.floor((campaignEnd.getTime()-Date.now())/60000));
++  // Native minute precision ends access early rather than crossing the Portal cutoff.
++  const minutes=policy.workSessionEnabled?nativeGrantMinutes(deadline!,Date.now()):Math.min(deadline?nativeGrantMinutes(deadline,Date.now()):policy.sessionMinutes,nativeGrantMinutes(campaignEnd.getTime(),Date.now()));
+   if(minutes<1)throw policy.workSessionEnabled?workSessionEndingError(deadline!):new CampaignHotspotError('Chiến dịch sắp kết thúc. Vui lòng thử lại sau.');
+-  const started=continuing?.authorizedAt??Date.now();
+-  let value:CampaignGuestSession={...scope,mac:normalizeMac(scope.mac),version:1,state:'pending',authorizedAt:started,expiresAt:deadline??(started+minutes*60000),authorizationPendingUntil:Math.min(deadline??(started+minutes*60000),Date.now()+45000)};
++  const started=continuing?.authorizedAt??Date.now();const initialRelative=!continuing&&!policy.workSessionEnabled;
++  let value:CampaignGuestSession={...scope,mac:normalizeMac(scope.mac),version:1,state:'pending',authorizationResetEpoch:startingEpoch,authorizedAt:started,expiresAt:deadline??(started+minutes*60000+NATIVE_GRANT_BUDGET_MS),...(initialRelative?{relativeGrantPending:true,relativeGrantMinutes:minutes}:{}),authorizationPendingUntil:Math.min(deadline??(started+minutes*60000),Date.now()+45000)};
+   await check();await saveGuestSession(key,value); // durable intent before any grant, including ambiguous timeouts
+-  await check();await assertWorkSessionCurrent(value.expiresAt);const grantAt=Date.now();const grantMinutes=policy.workSessionEnabled?Math.ceil((value.expiresAt-grantAt)/60000):minutes;
++  await check();await assertWorkSessionCurrent(value.expiresAt);const grantAt=Date.now();const grantMinutes=initialRelative?Math.min(minutes,nativeGrantMinutes(campaignEnd.getTime(),grantAt)):nativeGrantMinutes(value.expiresAt,grantAt);
+   if(grantMinutes<1){await check();await saveGuestSession(key,{...value,expiresAt:0,authorizationPendingUntil:0});throw workSessionEndingError(value.expiresAt);}
+   let accepted:boolean;try{accepted=await client.authorizeGuest(value.mac,grantMinutes,normalizeMac(current.ap_mac??scope.apMac));}catch{throw new GuestAuthorizationPendingError();}if(!accepted){await check();await saveGuestSession(key,{...value,expiresAt:0,authorizationPendingUntil:0});throw new CampaignHotspotError('UniFi từ chối cấp quyền WiFi.',502);}
+-  if(policy.workSessionEnabled){
++  await assertNativeGrantBudget(client,value,grantAt,check);
++  {
+    // A durable intent is not proof that UniFi accepted its native timeout.
+-   value={...value,nativeExpiresAt:grantAt+grantMinutes*60000};
++   value={...value,nativeExpiresAt:grantAt+NATIVE_GRANT_BUDGET_MS+grantMinutes*60000};
++   if(initialRelative){
++    const end=await initialRelativeNativeEnd(client,value,campaignEnd.getTime(),check);
++    if(end===null){await check();await saveGuestSession(key,value);throw new GuestAuthorizationPendingError();}
++    value={...value,authorizedAt:end-grantMinutes*60000,expiresAt:end,nativeExpiresAt:end,relativeGrantPending:false,relativeGrantMinutes:grantMinutes};
++   }
+    await check();await assertWorkSessionCurrent(value.expiresAt);await saveGuestSession(key,value);await assertWorkSessionCurrent(value.expiresAt);
+   }
+   const confirmed=await confirmGuestAuthorization(readLive);await assertWorkSessionCurrent(value.expiresAt);
+-  if(confirmed){await check();await assertWorkSessionCurrent(value.expiresAt);await saveGuestSession(key,{...value,state:'active'});await assertWorkSessionCurrent(value.expiresAt);return;}
++  if(confirmed){await verifyNativeDeadline(client,value,value.expiresAt,check);await check();await assertWorkSessionCurrent(value.expiresAt);await saveGuestSession(key,{...value,state:'active'});await assertWorkSessionCurrent(value.expiresAt);return;}
+   throw new GuestAuthorizationPendingError();
+  });
+ }
+@@ -121,10 +157,14 @@
+  try{return await work();}catch(error){throw Object.assign(error instanceof Error?error:new CampaignHotspotError('Không thể xử lý phiên WiFi.',502),{sessionStage:stage});}
+ }
+ /** The caller first verifies that this site/WLAN is still an owned open campaign WLAN. */
+-export async function expireTimedGuest(key:string,client:SessionController,expected?:CampaignSessionScope):Promise<'revoked'|'waiting'|'skipped'|'not-due'> {
++export async function expireTimedGuest(key:string,client:SessionController,expected?:CampaignSessionScope & Partial<Pick<CampaignGuestSession,'authorizedAt'|'expiresAt'|'state'|'resetRequired'|'authorizationResetEpoch'>>):Promise<'revoked'|'waiting'|'skipped'|'not-due'> {
+  return withGuestLease(key,async check=>{
+   const record=await prisma.systemSetting.findUnique({where:{key}});if(!record)return 'not-due';
+   let value=parseGuestSession(record.value);if(expected&&(value.campaignId!==expected.campaignId||value.wlanId!==expected.wlanId||value.ssid!==expected.ssid||value.site!==expected.site||value.connectionId!==expected.connectionId))return 'not-due';if(sessionKey(value)!==key)throw new CampaignHotspotError('Định danh phiên WiFi không khớp.',503);
++  if(expected&&'authorizedAt' in expected&&expected.authorizationResetEpoch!==value.authorizationResetEpoch)return 'not-due';
++  if(expected&&(['authorizedAt','expiresAt','state','resetRequired','authorizationResetEpoch'] as const).some(field=>field in expected&&value[field]!==expected[field]))return 'not-due';
++  if((value.retryAt??0)>Date.now())return 'not-due';
++  try{
+   if(!value.resetRequired&&await readDeviceExemption(value))return 'not-due';
+   const policy=readSessionPolicyConfig((await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(value.campaignId)}}))?.value);
+   if(policy.workSessionEnabled&&value.accessMode!=='exempt'&&['active','pending'].includes(value.state)&&!value.resetRequired){
+@@ -132,13 +172,13 @@
+    if(expiresAt!==value.expiresAt){value={...value,expiresAt};await check();await saveGuestSession(key,value);}
+    // Legacy grants need a bounded native timeout as well as the durable worker deadline.
+    if(value.state==='active'&&value.expiresAt>Date.now()&&!hasWorkSessionNativeCap(value,value.expiresAt)){
+-    const minutes=Math.ceil((value.expiresAt-Date.now())/60000);
++    const minutes=nativeGrantMinutes(value.expiresAt,Date.now());
+     if(minutes<1){value={...value,expiresAt:Date.now()};await check();await saveGuestSession(key,value);}
+     else {const live=uniqueStation(await client.siteRequest('stat/sta'),value.mac);
+      if(live&&normalizeSsid(live.essid??live.ssid)===normalizeSsid(value.ssid)&&live.is_wired===false&&(!(live.wlanconf_id??live.wlan_id)||(live.wlanconf_id??live.wlan_id)===value.wlanId)&&live.authorized===true){
+-      await check();const grantMinutes=Math.ceil((value.expiresAt-Date.now())/60000);
++      await check();const grantMinutes=nativeGrantMinutes(value.expiresAt,Date.now());
+       if(grantMinutes<1){value={...value,expiresAt:Date.now()};await saveGuestSession(key,value);}
+-      else {const nativeExpiresAt=Date.now()+grantMinutes*60000;if(!await client.authorizeGuest(value.mac,grantMinutes,normalizeMac(live.ap_mac??value.apMac)))throw new CampaignHotspotError('Không thể áp dụng mốc Reset phiên WiFi.',502);await check();value={...value,nativeExpiresAt};await saveGuestSession(key,value);}
++      else {const sentAt=Date.now(),nativeExpiresAt=sentAt+NATIVE_GRANT_BUDGET_MS+grantMinutes*60000;if(!await client.authorizeGuest(value.mac,grantMinutes,normalizeMac(live.ap_mac??value.apMac)))throw new CampaignHotspotError('Không thể áp dụng mốc Reset phiên WiFi.',502);await assertNativeGrantBudget(client,value,sentAt,check);await verifyNativeDeadline(client,value,value.expiresAt,check);await check();value={...value,nativeExpiresAt};await saveGuestSession(key,value);}
+      }
+     }
+    }
+@@ -152,7 +192,11 @@
+   // A browser may close as soon as Internet opens. Reconcile the accepted grant instead of undoing it.
+   if(value.state==='pending'&&value.accessMode!=='exempt'&&!value.resetRequired&&value.expiresAt>Date.now()&&value.authorizationPendingUntil!==undefined&&live&&!outside&&live.authorized===true){
+    let confirmed=false;try{confirmed=(await readUnifiPortalAssociation(client,value.connectionId,{mac:value.mac,ssid:value.ssid,apMac:cacheScope.apMac,unifiSite:value.site},value.wlanId,undefined,true)).authorized===true;}catch{}
+-   if(confirmed){await check();if(!policy.workSessionEnabled||value.expiresAt>Date.now()){await saveGuestSession(key,{...cacheScope,state:'active'});return 'not-due';}}
++   if(confirmed&&value.relativeGrantPending){
++    const end=await initialRelativeNativeEnd(client,value,value.expiresAt,check);
++    if(end===null)confirmed=false;else{value={...value,authorizedAt:end-(value.relativeGrantMinutes??policy.sessionMinutes)*60000,expiresAt:Math.min(end,workSessionDeadline(value,policy)),nativeExpiresAt:end,relativeGrantPending:false};await check();await saveGuestSession(key,value);}
++   }
++   if(confirmed&&(!policy.workSessionEnabled||hasWorkSessionNativeCap(value,value.expiresAt))){await verifyNativeDeadline(client,value,value.expiresAt,check);await check();if(value.expiresAt>Date.now()){await saveGuestSession(key,{...cacheScope,state:'active'});return 'not-due';}}
+   }
+   // A non-guest association must not retain this old campaign's site-wide guest grant. Never kick it.
+   if(outside&&live.is_guest!==false)return 'skipped';
+@@ -186,9 +230,17 @@
+   const after=uniqueStation(await client.siteRequest('stat/sta'),value.mac);
+   if(after&&(normalizeSsid(after.essid??after.ssid)!==normalizeSsid(value.ssid)||after.is_wired!==false))return 'skipped';
+   if(after?.authorized===true)throw new CampaignHotspotError('Thiết bị vẫn còn quyền truy cập; sẽ thử lại.',502);
+-  const observed=Boolean(reconnected||live||beforeKick);
++  const observed=client.reconnectGuest?reconnected:Boolean(live||beforeKick);
+   await check();await saveGuestSession(key,{...cacheScope,state:observed?'revoked':'waiting',cachePending,revokedAt:Date.now()});
+   return observed&&!cachePending.length?'revoked':'waiting';
++  }catch(error){
++   // The lease still fences this generation; failed ownership checks never write retry metadata.
++   await check();const current=await prisma.systemSetting.findUnique({where:{key}});
++   if(current){const stored=parseGuestSession(current.value);if(stored.authorizedAt===value.authorizedAt&&stored.campaignId===value.campaignId&&stored.wlanId===value.wlanId&&stored.authorizationResetEpoch===value.authorizationResetEpoch){
++    const retryAttempts=Math.min((stored.retryAttempts??0)+1,1000);await check();await saveGuestSession(key,{...stored,retryAttempts,retryAt:retryAttempts>=3?Date.now()+60000:Date.now(),lastFailureReason:sessionFailureReason(error)});
++   }}
++   throw error;
++  }
+  });
+ }
+ 
+--- a/src/lib/network/campaign-session-management.ts
++++ b/src/lib/network/campaign-session-management.ts
+@@ -35,7 +35,8 @@
+   liveTargets.add(mac);
+   if(!targets.has(mac))targets.set(mac,{version:1,state:'pending',campaignId,connectionId:connection.id,site,wlanId:wlan._id,ssid:campaign.ssid,mac,apMac,authorizedAt:Date.now(),expiresAt:0});
+  }
+- if(options.forceReauth){await options.assertLease?.();const key=campaignResetKey(campaignId);const value={version:1,epoch:randomUUID(),resetAt:Date.now()};await prisma.systemSetting.upsert({where:{key},create:{key,value},update:{value}});}
++ let resetEpoch:string|undefined;
++ if(options.forceReauth){await options.assertLease?.();const key=campaignResetKey(campaignId);const value={version:1,epoch:randomUUID(),resetAt:Date.now()};resetEpoch=value.epoch;await prisma.systemSetting.upsert({where:{key},create:{key,value},update:{value}});}
+  let queued=0,notQueued=0;
+  for(const target of Array.from(targets.values())){
+   const key=sessionKey(target);
+@@ -44,6 +45,7 @@
+    if(!options.forceReauth&&await readDeviceExemption(target))return;
+    await options.assertLease?.();
+    const row=await prisma.systemSetting.findUnique({where:{key}});let current=row?parseGuestSession(row.value):target;
++   if(resetEpoch&&row&&(current.authorizationResetEpoch===resetEpoch||current.authorizationResetEpoch?.startsWith(resetEpoch+'-w-'))&&!current.resetRequired)return;
+    if(options.workSessionAdopt&&row&&current.campaignId===campaignId&&current.wlanId===wlan._id&&current.ssid===campaign.ssid&&['active','pending'].includes(current.state))return;
+    if(row&&options.workSessionBoundary!==undefined&&current.campaignId===campaignId&&current.authorizedAt>=options.workSessionBoundary&&!current.resetRequired)return;
+    if(current.campaignId!==campaignId||current.site!==site||current.wlanId!==wlan._id||current.ssid!==campaign.ssid){
+@@ -53,7 +55,7 @@
+     current={...target,apMac:normalizeMac(fresh[0].ap_mac)};if(!validMac(current.apMac))return;
+    }
+    if(options.workSessionAdopt){if(!liveTargets.has(current.mac))return;await options.assertLease?.();await check();await saveGuestSession(key,{...target,apMac:current.apMac,state:'active',authorizedAt:options.workSessionAdopt.enabledAt,expiresAt:options.workSessionAdopt.deadline});queued++;return;}
+-   await options.assertLease?.();await check();await saveGuestSession(key,{...Object.fromEntries(Object.entries(current).filter(([k])=>k!=='cachePending')) as CampaignGuestSession,state:'pending',expiresAt:0,...(options.forceReauth?{resetRequired:true}:{})});queued++;
++   await options.assertLease?.();await check();await saveGuestSession(key,{...Object.fromEntries(Object.entries(current).filter(([k])=>k!=='cachePending')) as CampaignGuestSession,state:'pending',expiresAt:0,resetQueuedAt:Date.now(),retryAttempts:0,retryAt:0,...(options.forceReauth?{resetRequired:true}:{})});queued++;
+   });handled=true;}catch(error){if(!options.forceReauth&&options.workSessionBoundary===undefined&&!options.workSessionAdopt)throw error;if(error instanceof CampaignHotspotError&&error.status===409&&attempt<2){await new Promise(resolve=>setTimeout(resolve,250));}else{notQueued++;handled=true;}}}
+  }
+  return options.forceReauth||options.workSessionBoundary!==undefined||options.workSessionAdopt?{queued,notQueued}:{queued};
+--- a/src/lib/network/campaign-session-worker.ts
++++ b/src/lib/network/campaign-session-worker.ts
+@@ -1,4 +1,4 @@
+-import {normalizeSsid} from './campaign-hotspot-policy';
++import {CampaignHotspotError,normalizeSsid} from './campaign-hotspot-policy';
+ import {prisma} from '@/lib/prisma';
+ import {redis} from '@/lib/redis';
+ import {readDeviceExemption} from './unifi-exempt-store';
+@@ -7,7 +7,7 @@
+ import {hotspotOwnershipKey,isOpenWlan,matchCampaign,normalizeMac,parseHotspotOwnership,validGuestClient,validMac,wlanName} from './campaign-hotspot-policy';
+ import {CampaignSessionPolicy,SESSION_PREFIX,SESSION_POLICY_PREFIX,readSessionPolicyConfig,previousWorkSessionBoundary,workSessionDeadline,hasWorkSessionNativeCap,sessionPolicyKey} from './campaign-session-policy';
+ import {resetWorkSessionCampaign} from './campaign-session-management';
+-import {expireTimedGuest,releaseTimedGuest,retargetExemptSession,parseGuestSession,sessionKey} from './campaign-sessions';
++import {expireTimedGuest,releaseTimedGuest,retargetExemptSession,parseGuestSession,sessionKey,sessionFailureReason} from './campaign-sessions';
+ export const CAMPAIGN_SESSION_STATUS_KEY='campaign-session:status';
+ // Stable-key rotation survives changing result order and does not pin cleanup to
+ // the same permanently offline APs at the head of the database result.
+@@ -21,6 +21,7 @@
+ export async function runCampaignSessionTick():Promise<void> {
+  if(process.env.CAMPAIGN_HOTSPOT_ENABLED!=='true'||process.env.APP_SERVER_MODE!=='backend')return;
+  let revoked=0,released=0,waiting=0,blocked=0,failed=0,authorizing=0,deferred=0;
++ const failureReasons={'unknown-station':0,'ap-timeout':0,'controller-timeout':0,'revoke-readback':0,'controller-refused':0,other:0};
+  const failureStages={policy:0,retarget:0,release:0,expire:0,'native-revoke':0,'native-readback':0,'cache-cleanup':0,reconnect:0};
+  try {
+   const policyRows=await prisma.systemSetting.findMany({where:{key:{startsWith:SESSION_POLICY_PREFIX}}});
+@@ -28,7 +29,7 @@
+   for(const row of policyRows){try{const id=row.key.slice(SESSION_POLICY_PREFIX.length);if(sessionPolicyKey(id)!==row.key)throw Error('Invalid policy key');const policy=readSessionPolicyConfig(row.value);policies.set(id,policy);if(policy.workSessionEnabled){const result=await resetWorkSessionCampaign(id,policy,previousWorkSessionBoundary(Date.now()));failed+=result.notQueued;failureStages.policy+=result.notQueued;}}catch{failed++;failureStages.policy++;}}
+   const records=await prisma.systemSetting.findMany({where:{key:{startsWith:SESSION_PREFIX}}});
+   const candidates=records.flatMap(record=>{
+-   try{const s=parseGuestSession(record.value);const policy=policies.get(s.campaignId);const capped=policy?workSessionDeadline(s,policy):s.expiresAt;const needsCap=policy?.workSessionEnabled&&s.accessMode!=='exempt'&&['pending','active'].includes(s.state)&&(capped<s.expiresAt||!hasWorkSessionNativeCap(s,capped));if(!needsCap&&s.state==='pending'&&s.accessMode!=='exempt'&&!s.resetRequired&&s.expiresAt>Date.now()&&(s.authorizationPendingUntil??0)>Date.now()){authorizing++;return [];}return (needsCap||s.state==='revoked'&&s.cachePending?.length||s.state!=='revoked'&&(s.accessMode==='exempt'||(s.state!=='released'&&(s.state!=='active'||s.expiresAt<=Date.now()))))?[{key:record.key,session:s}]:[];}catch{blocked++;return [];}
++   try{const s=parseGuestSession(record.value);if((s.retryAt??0)>Date.now()){deferred++;return [];}const policy=policies.get(s.campaignId);const capped=policy?workSessionDeadline(s,policy):s.expiresAt;const needsCap=policy?.workSessionEnabled&&s.accessMode!=='exempt'&&['pending','active'].includes(s.state)&&(capped<s.expiresAt||!hasWorkSessionNativeCap(s,capped));if(!needsCap&&s.state==='pending'&&s.accessMode!=='exempt'&&!s.resetRequired&&s.expiresAt>Date.now()&&(s.authorizationPendingUntil??0)>Date.now()){authorizing++;return [];}return (needsCap||s.state==='revoked'&&s.cachePending?.length||s.state!=='revoked'&&(s.accessMode==='exempt'||(s.state!=='released'&&(s.state!=='active'||s.expiresAt<=Date.now()))))?[{key:record.key,session:s}]:[];}catch{blocked++;return [];}
+   });
+   const due=[];for(const record of candidates){try{if(record.session.accessMode==='exempt'&&!record.session.resetRequired&&await readDeviceExemption(record.session))continue;due.push(record);}catch{blocked++;}}
+   if(due.length){
+@@ -38,8 +39,9 @@
+     const client=hotspotClient(connection,site);
+     const [wlans,record,stations]=await Promise.all([readHotspotWlans(client),prisma.systemSetting.findUnique({where:{key:hotspotOwnershipKey(connection.id,site)}}),client.siteRequest('stat/sta').then(controllerRows)]);
+     const online=new Set(stations.map(station=>normalizeMac(station.mac)));
+-    const foreground=siteDue.filter(r=>r.session.state!=='revoked'&&online.has(r.session.mac));
+-    const offline=siteDue.filter(r=>r.session.state!=='revoked'&&!online.has(r.session.mac));
++    const recent=(r:(typeof siteDue)[number])=>r.session.state!=='waiting'&&Math.max(r.session.expiresAt,r.session.resetQueuedAt??0)>=Date.now()-120000;
++    const foreground=siteDue.filter(r=>r.session.state!=='revoked'&&(online.has(r.session.mac)||recent(r)));
++    const offline=siteDue.filter(r=>r.session.state!=='revoked'&&!online.has(r.session.mac)&&!recent(r));
+     const cursorScope=connection.id+':'+site;
+     const background=[...cleanupBatch(cursorScope+':offline',offline.filter(r=>r.session.state!=='waiting')),...cleanupBatch(cursorScope+':waiting',offline.filter(r=>r.session.state==='waiting')),...cleanupBatch(cursorScope+':cache',siteDue.filter(r=>r.session.state==='revoked'))];
+     deferred+=siteDue.length-foreground.length-background.length;
+@@ -72,7 +74,7 @@
+       try{await releaseTimedGuest(key,session);released++;}catch{failed++;failureStages.release++;}return;
+      }
+      if(key!==sessionKey(session)||!ownership||ownership.connectionId!==connection.id||ownership.site!==site||!ownership.wlans.some(w=>w.wlanId===session.wlanId)||!wlan||!isOpenWlan(wlan)||wlan.is_guest!==true||wlanName(wlan)!==normalizeSsid(session.ssid)){blocked++;return;}
+-     try{const status=await expireTimedGuest(key,client,session);if(status==='revoked')revoked++;else if(status==='waiting')waiting++;else if(status==='skipped')blocked++;}catch(error){failed++;const stage=(error as {sessionStage?:unknown})?.sessionStage;const operation=typeof stage==='string'&&['native-revoke','native-readback','cache-cleanup','reconnect'].includes(stage)?stage as keyof typeof failureStages:'expire';failureStages[operation]++;}
++     try{const status=await expireTimedGuest(key,client,session);if(status==='revoked')revoked++;else if(status==='waiting')waiting++;else if(status==='skipped')blocked++;}catch(error){if(error instanceof CampaignHotspotError&&error.status===409){deferred++;return;}failed++;failureReasons[sessionFailureReason(error)]++;const stage=(error as {sessionStage?:unknown})?.sessionStage;const operation=typeof stage==='string'&&['native-revoke','native-readback','cache-cleanup','reconnect'].includes(stage)?stage as keyof typeof failureStages:'expire';failureStages[operation]++;}
+     };
+     // MAC leases remain inside the operations; distinct live clients must not
+     // wait for a serial chain of AP SSH reads at a shared session boundary.
+@@ -86,7 +88,7 @@
+    }
+    blocked+=due.filter(r=>r.session.connectionId!==connection.id||!configuredHotspotSites(connection).includes(r.session.site)).length;
+   }
+-  await redis.set(CAMPAIGN_SESSION_STATUS_KEY,JSON.stringify({status:blocked||failed?'needs-attention':'healthy',lastRunAt:new Date().toISOString(),revoked,released,waiting,blocked,failed,authorizing,deferred,failureStages}),'EX',60);
++  await redis.set(CAMPAIGN_SESSION_STATUS_KEY,JSON.stringify({status:blocked||failed?'needs-attention':'healthy',lastRunAt:new Date().toISOString(),revoked,released,waiting,blocked,failed,authorizing,deferred,failureStages,failureReasons}),'EX',60);
+  }catch{await redis.set(CAMPAIGN_SESSION_STATUS_KEY,JSON.stringify({status:'error',lastRunAt:new Date().toISOString(),error:'Không thể xử lý hết hạn phiên WiFi; sẽ thử lại.'}),'EX',60).catch(()=>{});}
+ }
+ const state=globalThis as unknown as {campaignSessionTimer?:ReturnType<typeof setTimeout>};
+--- a/src/lib/network/campaign-session-roaming.ts
++++ b/src/lib/network/campaign-session-roaming.ts
+@@ -2,8 +2,8 @@
+ import {normalizeSsid} from './campaign-hotspot-policy';
+ import {CampaignHotspotError,GuestClientPendingError,normalizeMac,validGuestClient,type GuestContext} from './campaign-hotspot-policy';
+ import {campaignResetEpoch,campaignResetKey} from './campaign-reset-policy';
+-import {hasWorkSessionNativeCap,readSessionPolicyConfig,sessionPolicyKey,workSessionDeadline} from './campaign-session-policy';
+-import {parseGuestSession,saveGuestSession,sessionKey,withGuestLease,type CampaignGuestSession,type CampaignSessionScope,type SessionController} from './campaign-sessions';
++import {hasWorkSessionNativeCap,nativeGrantMinutes,NATIVE_GRANT_BUDGET_MS,readSessionPolicyConfig,sessionPolicyKey,workSessionDeadline} from './campaign-session-policy';
++import {parseGuestSession,saveGuestSession,sessionKey,withGuestLease,verifyNativeDeadline,assertNativeGrantBudget,type CampaignGuestSession,type CampaignSessionScope,type SessionController} from './campaign-sessions';
+ 
+ type RoamingSession=CampaignGuestSession & {roamingPending?:boolean;roamingResetEpoch?:string};
+ export type ResumeGuestResult='ineligible'|'authorized'|'pending';
+@@ -38,11 +38,11 @@
+   };
+   if(!await stillCurrent())return invalidate();
+   if(current.authorized===true&&(!policy.workSessionEnabled||hasWorkSessionNativeCap(prior,deadline))){
+-   await check();await saveGuestSession(key,{...value,roamingPending:false,authorizationPendingUntil:0} as RoamingSession);
++   await verifyNativeDeadline(client,value,deadline,check);await check();await saveGuestSession(key,{...value,roamingPending:false,authorizationPendingUntil:0} as RoamingSession);
+    return await stillCurrent()?'authorized':invalidate();
+   }
+   if(prior.roamingPending&&normalizeMac(prior.apMac)===normalizeMac(scope.apMac)&&(prior.authorizationPendingUntil??0)>Date.now())return 'pending';
+-  const grantedAt=Date.now(),minutes=Math.ceil((deadline-grantedAt)/60000);
++  const grantedAt=Date.now(),minutes=nativeGrantMinutes(deadline,grantedAt);
+   if(minutes<1||!await stillCurrent())return 'ineligible';
+   let pending:RoamingSession={...value,roamingPending:true,authorizationPendingUntil:Math.min(deadline,grantedAt+15000)};
+   await check();await saveGuestSession(key,pending); // persist retry intent before an ambiguous controller call
+@@ -50,10 +50,10 @@
+   try{
+    await check();
+    if(await stillCurrent()){
+-    const sentAt=Date.now(),remainingMinutes=Math.ceil((deadline-sentAt)/60000);
+-    if(remainingMinutes>0){nativeExpiresAt=sentAt+remainingMinutes*60000;accepted=await client.authorizeGuest(scope.mac,remainingMinutes,value.apMac);}
++    const sentAt=Date.now(),remainingMinutes=nativeGrantMinutes(deadline,sentAt);
++    if(remainingMinutes>0){nativeExpiresAt=sentAt+NATIVE_GRANT_BUDGET_MS+remainingMinutes*60000;accepted=await client.authorizeGuest(scope.mac,remainingMinutes,value.apMac);if(accepted)await assertNativeGrantBudget(client,value,sentAt,check);}
+    }
+-  }catch(error){if(error instanceof CampaignHotspotError&&error.status===503)throw error;}
++  }catch(error){accepted=false;if(error instanceof CampaignHotspotError&&error.status===503)throw error;}
+   if(!await stillCurrent())return invalidate();
+   if(!accepted)return 'pending';
+   // An attempted timeout is not proof that the native deadline was accepted.
+@@ -63,6 +63,7 @@
+   try{const fresh=validGuestClient({mac:scope.mac,ssid:scope.ssid,apMac:scope.apMac,unifiSite:scope.site},[await readLive(true)],scope.site);confirmed=fresh.authorized===true&&(fresh.wlanconf_id??fresh.wlan_id)===scope.wlanId;}catch(error){if(error instanceof CampaignHotspotError&&error.status!==409&&error.status<500)throw error;}
+   if(!await stillCurrent())return invalidate();
+   if(!confirmed)return 'pending';
++  await verifyNativeDeadline(client,value,deadline,check);
+   await check();await saveGuestSession(key,{...pending,roamingPending:false,authorizationPendingUntil:0} as RoamingSession);
+   return await stillCurrent()?'authorized':invalidate();
+  }).catch(error=>{
+--- /dev/null
++++ b/src/lib/network/capport.ts
+@@ -0,0 +1,98 @@
++import type {CampaignGuestSession,CampaignSessionScope} from './campaign-sessions';
++import {type CampaignSessionPolicy,previousWorkSessionBoundary,workSessionDeadline,readSessionPolicyConfig,sessionPolicyKey,SESSION_PREFIX} from './campaign-session-policy';
++import {normalizeMac,normalizeSsid,validMac,validGuestClient,hotspotOwnershipKey,parseHotspotOwnership,matchCampaign} from './campaign-hotspot-policy';
++import {CAPPORT_ORIGIN,resolveCapportSource,uniqueCapportStation,verifyCapportLease,type CapportEnvironment} from './capport-identity';
++export interface CapportEvidence {
++ scope:CampaignSessionScope;campaignEnd:number;controllerAuthorized:boolean;apAuthorized:boolean;
++ session:(CampaignGuestSession & {roamingResetEpoch?:string;roamingPending?:boolean})|null;
++ policy:CampaignSessionPolicy;resetEpoch:string;resetAt:number|null;exempt:boolean;nativeEnd?:number;
++}
++export interface CapportState {captive:boolean;'user-portal-url':string;'seconds-remaining'?:number}
++/** Read-only projection. Neither reporting nor polling may create, resume, renew or revoke a grant. */
++export function capportState(e:CapportEvidence,now=Date.now()):CapportState{
++ const url=new URL('/portal',CAPPORT_ORIGIN);
++ for(const [key,value] of Object.entries({mac:e.scope.mac,ssid:e.scope.ssid,apMac:e.scope.apMac,unifiSite:e.scope.site}))url.searchParams.set(key,value);
++ const result:CapportState={captive:true,'user-portal-url':url.href},s=e.session;
++ if(!s||s.version!==1||s.state!=='active'||s.resetRequired||s.roamingPending||(s.authorizationPendingUntil??0)>now||!e.controllerAuthorized||!e.apAuthorized)return result;
++ if(['connectionId','site','campaignId','wlanId'].some(k=>s[k as keyof CampaignSessionScope]!==e.scope[k as keyof CampaignSessionScope])||normalizeMac(s.mac)!==e.scope.mac||normalizeSsid(s.ssid)!==normalizeSsid(e.scope.ssid))return result;
++ if(!Number.isFinite(s.authorizedAt)||s.authorizedAt>now||!Number.isFinite(s.expiresAt)||e.exempt!==(s.accessMode==='exempt'))return result;
++ // Older grants have no persisted epoch; their authorization time must follow every applicable reset fence.
++ const legacyWorkStale=e.policy.workSessionEnabled&&s.authorizedAt<Math.max(e.policy.workSessionEnabledAt!,previousWorkSessionBoundary(now));
++ const epochStale=s.authorizationResetEpoch!==undefined?s.authorizationResetEpoch!==e.resetEpoch:legacyWorkStale;
++ if((!e.exempt&&(epochStale||(s.roamingResetEpoch!==undefined&&s.roamingResetEpoch!==e.resetEpoch)))||(e.resetAt!==null&&(!Number.isFinite(e.resetAt)||e.resetAt>=s.authorizedAt)))return result;
++ const nativeEnd=Math.min(s.nativeExpiresAt??Infinity,e.nativeEnd??Infinity);
++ if(!Number.isFinite(nativeEnd))return result;
++ const deadline=Math.min(workSessionDeadline(s,e.policy),e.exempt?Infinity:e.campaignEnd,nativeEnd);
++ const seconds=Math.floor((deadline-now)/1000);
++ if(!Number.isFinite(seconds)||seconds<1)return result;
++ return {...result,captive:false,'seconds-remaining':seconds};
++}
++/** Drain parallel reads before returning an error; failed polls leave no detached controller reads. */
++async function settled<const T extends readonly unknown[]>(values:T):Promise<{[K in keyof T]:Awaited<T[K]>}>{
++ const results=await Promise.allSettled(values);
++ const failure=results.find(r=>r.status==='rejected');
++ if(failure?.status==='rejected')throw failure.reason;
++ return results.map(r=>(r as PromiseFulfilledResult<unknown>).value) as {[K in keyof T]:Awaited<T[K]>};
++}
++const unavailable=()=>new Error('CAPPORT unavailable');
++/** Saved defaults only: resolveConnection's legacy import is intentionally unavailable to this GET. */
++async function savedConnection(provider:'UNIFI'|'MIKROTIK'){
++ const [{prisma},{decryptCredentials}]=await settled([import('@/lib/prisma'),import('./secrets')]);
++ const rows=await prisma.networkConnection.findMany({where:{provider,isDefault:true}});
++ if(rows.length!==1)throw unavailable();
++ const row=rows[0];return {...row,provider,config:(row.config??{}) as Record<string,unknown>,credentials:decryptCredentials(row.encryptedCredentials)};
++}
++/** Fresh controller + DHCP + authenticated, pre-pinned AP evidence on an owned campaign WLAN. */
++export async function readCapportEvidence(source:string):Promise<CapportEvidence>{
++ if(process.env.CAMPAIGN_HOTSPOT_ENABLED!=='true')throw unavailable();
++ const started=Date.now(),requestSignal=AbortSignal.timeout(15000);const checkpoint=()=>{requestSignal.throwIfAborted();if(Date.now()-started>15000)throw unavailable();};
++ const [{prisma},hotspot,{MikrotikClient},{readManagedApSnapshot},{stationFromApSnapshot},{campaignResetEpoch,campaignResetKey},{readDeviceExemption}]=await settled([
++  import('@/lib/prisma'),import('./campaign-hotspot'),import('@/lib/mikrotik'),import('./ap-ssh'),import('./unifi-portal-association'),import('./campaign-reset-policy'),import('./unifi-exempt-store')]);
++ const [connection,router,campaigns]=await settled([savedConnection('UNIFI'),savedConnection('MIKROTIK'),hotspot.effectiveHotspotCampaigns()]);checkpoint();
++ if([connection.baseUrl,router.baseUrl].some(base=>new URL(base).hostname===source))throw unavailable();
++ const sites=hotspot.configuredHotspotSites(connection);if(sites.length>8)throw unavailable();
++ const routerClient=new MikrotikClient({host:router.baseUrl,username:router.username||'',password:router.credentials.password||'',timeoutMs:5000,allowInsecure:router.config.allowInsecure===true});
++ const [siteEvidence,leases]=await settled([
++  settled(sites.map(async site=>{const client=hotspot.hotspotClient(connection,site,requestSignal);const [stations,devices,settings,wlans]=await settled([client.siteRequest('stat/sta').then(hotspot.controllerRows),client.siteRequest('stat/device').then(hotspot.controllerRows),client.siteRequest('get/setting').then(hotspot.controllerRows),hotspot.readHotspotWlans(client)]);return {site,client,stations,devices,settings,wlans};})),
++  routerClient.rawGet('/ip/dhcp-server/lease')]);checkpoint();
++ if(siteEvidence.some(site=>site.devices.some(d=>d.ip===source)))throw unavailable();
++ const station=uniqueCapportStation(siteEvidence.flatMap(s=>s.stations),source),owner=siteEvidence.find(s=>s.stations.includes(station))!;
++ const mac=normalizeMac(station.mac),apMac=normalizeMac(station.ap_mac),ssid=normalizeSsid(station.essid??station.ssid),wlanId=station.wlanconf_id??station.wlan_id;
++ if(!validMac(apMac)||typeof wlanId!=='string')throw unavailable();
++ const context={mac,apMac,ssid,unifiSite:owner.site};validGuestClient(context,owner.stations,owner.site);
++ const wlans=owner.wlans.filter(w=>w._id===wlanId&&(w.is_guest===true||w.isGuest===true)&&normalizeSsid(w.ssid??w.name)===ssid);
++ if(wlans.length!==1)throw unavailable();
++ const campaign=matchCampaign(wlans[0],owner.wlans,campaigns,owner.site,new Date(),sites[0]);if(!campaign)throw unavailable();
++ const ownershipKey=hotspotOwnershipKey(connection.id,owner.site),ownershipRow=await prisma.systemSetting.findUnique({where:{key:ownershipKey}}),ownership=parseHotspotOwnership(ownershipRow?.value);
++ if(!ownership||ownership.connectionId!==connection.id||ownership.site!==owner.site||!ownership.wlans.some(w=>w.wlanId===wlanId))throw unavailable();
++ const portal=owner.settings.filter(s=>s.key==='guest_access');
++ if(portal.length!==1||portal[0].portal_enabled!==true||portal[0].auth!=='custom'||!process.env.UNIFI_PORTAL_SERVER||portal[0].custom_ip!==process.env.UNIFI_PORTAL_SERVER)throw unavailable();
++ verifyCapportLease(leases,source,mac,process.env.CAPPORT_DHCP_SERVER);
++ const aps=owner.devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===apMac),mgmt=owner.settings.filter(s=>s.key==='mgmt');
++ if(aps.length!==1||mgmt.length!==1)throw unavailable();
++ const pin=await prisma.systemSetting.findUnique({where:{key:`unifi:ap-host:${connection.id}:${owner.site}:${apMac}`}});
++ if(!/^[a-f\d]{64}$/.test(String((pin?.value as {sha256?:unknown})?.sha256??'')))throw unavailable();
++ checkpoint();
++ const snapshot=await readManagedApSnapshot({connectionId:connection.id,site:owner.site,apMac,requirePinned:true,host:String(aps[0].ip),username:String(mgmt[0].x_ssh_username??mgmt[0].ssh_username??''),password:String(mgmt[0].x_ssh_password??mgmt[0].ssh_password??'')});checkpoint();
++ const apStation=stationFromApSnapshot(snapshot,context,wlanId,aps[0].vap_table);
++ if(apStation.ip!==source)throw unavailable();
++ const scope={connectionId:connection.id,site:owner.site,campaignId:campaign.id,wlanId,ssid,mac,apMac};
++ const [sessionRow,policyRow,resetRow,resetEpoch,exempt,guests]=await settled([
++  prisma.systemSetting.findUnique({where:{key:`${SESSION_PREFIX}${connection.id}:${owner.site}:${mac}`}}),
++  prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(campaign.id)}}),prisma.systemSetting.findUnique({where:{key:campaignResetKey(campaign.id)}}),campaignResetEpoch(prisma,campaign.id),readDeviceExemption(scope),owner.client.siteRequest('stat/guest').then(hotspot.controllerRows)]);checkpoint();
++ const grants=guests.filter(g=>normalizeMac(g.mac)===mac&&g.expired===false);
++ const nativeEnd=grants.length===1&&typeof grants[0].end==='number'&&Number.isFinite(grants[0].end)?grants[0].end*1000:undefined;
++ // Recheck ledger and reset after network reads, avoiding an older snapshot across a reset.
++ const [latest,finalEpoch]=await settled([prisma.systemSetting.findUnique({where:{key:`${SESSION_PREFIX}${connection.id}:${owner.site}:${mac}`}}),campaignResetEpoch(prisma,campaign.id)]);checkpoint();
++ if(finalEpoch!==resetEpoch||JSON.stringify(latest?.value)!==JSON.stringify(sessionRow?.value))throw unavailable();
++ return {scope,campaignEnd:new Date(campaign.endTime).getTime(),controllerAuthorized:station.authorized===true&&grants.length===1,apAuthorized:apStation.authorized===true,
++  session:(sessionRow?.value??null) as unknown as CapportEvidence['session'],policy:readSessionPolicyConfig(policyRow?.value),resetEpoch,resetAt:resetRow?Number((resetRow.value as {resetAt?:unknown})?.resetAt):null,exempt:!!exempt,nativeEnd};
++}
++export async function handleCapportRequest(request:Request,options:{env?:CapportEnvironment;readEvidence?:(source:string)=>Promise<CapportEvidence>;now?:()=>number}={}):Promise<Response>{
++ const headers={'Content-Type':'application/captive+json','Cache-Control':'private, no-store, no-cache, max-age=0, must-revalidate',Pragma:'no-cache',Expires:'0','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
++ try{
++  const source=resolveCapportSource(request,options.env??process.env);
++  const evidence=await (options.readEvidence??readCapportEvidence)(source);
++  return new Response(JSON.stringify(capportState(evidence,(options.now??Date.now)())),{status:200,headers});
++ }catch{return new Response(JSON.stringify({error:'Captive portal status temporarily unavailable'}),{status:503,headers:{...headers,'Retry-After':'5'}});}
++}
+--- /dev/null
++++ b/src/lib/network/capport-identity.ts
+@@ -0,0 +1,47 @@
++import {createHash,timingSafeEqual} from 'node:crypto';
++import {isIP} from 'node:net';
++import {normalizeMac,validMac} from './campaign-hotspot-policy';
++export const CAPPORT_ORIGIN='https://wifi.nxbctqg.net';
++export type CapportEnvironment=Record<string,string|undefined>;
++const unavailable=()=>new Error('CAPPORT unavailable');
++const ipv4Number=(ip:string)=>ip.split('.').reduce((n,v)=>n*256+Number(v),0);
++function privateIp(ip:string):boolean{return isIP(ip)===4&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);}
++function cidrContains(cidr:string,ip:string):boolean{
++ const [network,bits,...extra]=cidr.split('/');const prefix=Number(bits);
++ if(extra.length||!privateIp(network)||bits===undefined||!/^\d+$/.test(bits)||prefix<8||prefix>32)throw unavailable();
++ const size=2**(32-prefix),start=ipv4Number(network);
++ if(start%size!==0)throw unavailable();
++ return Math.floor(ipv4Number(ip)/size)===Math.floor(start/size);
++}
++/** The dedicated proxy seals peer, TLS and external authority; a frontend relay may rewrite its internal Host. */
++export function resolveCapportSource(request:Request,env:CapportEnvironment=process.env):string{
++ if(env.CAPPORT_ENABLED!=='true'||env.CAPPORT_SOURCE_PRESERVED!=='true')throw unavailable();
++ const secret=env.CAPPORT_PROXY_TOKEN??'',provided=request.headers.get('x-capport-proxy-token')??'';
++ if(Buffer.byteLength(secret)<32||Buffer.byteLength(secret)>512||Buffer.byteLength(provided)>512||!timingSafeEqual(createHash('sha256').update(secret).digest(),createHash('sha256').update(provided).digest()))throw unavailable();
++ if(request.headers.get('x-capport-proto')!=='https'||request.headers.get('x-capport-authority')!==new URL(CAPPORT_ORIGIN).host)throw unavailable();
++ const source=request.headers.get('x-capport-client-ip')??'';
++ if(!privateIp(source))throw unavailable();
++ const cidrs=(env.CAPPORT_CLIENT_CIDRS??'').split(',').map(v=>v.trim()).filter(Boolean);
++ const excluded=(env.CAPPORT_INFRASTRUCTURE_IPS??'').split(',').map(v=>v.trim()).filter(Boolean);
++ if(!cidrs.length||!excluded.length||excluded.some(ip=>isIP(ip)!==4)||excluded.includes(source))throw unavailable();
++ // Evaluate every configured CIDR so malformed trailing configuration cannot be ignored.
++ if(!cidrs.map(cidr=>cidrContains(cidr,source)).some(Boolean))throw unavailable();
++ return source;
++}
++export function uniqueCapportStation(stations:Record<string,unknown>[],source:string,now=Date.now()):Record<string,unknown>{
++ const matches=stations.filter(s=>s.ip===source);
++ if(matches.length!==1)throw unavailable();
++ const station=matches[0],mac=normalizeMac(station.mac),seen=station.last_seen;
++ if(!validMac(mac)||(parseInt(mac.slice(0,2),16)&1)!==0||stations.filter(s=>normalizeMac(s.mac)===mac).length!==1||station.is_wired!==false||typeof seen!=='number'||!Number.isFinite(seen)||seen*1000>now+5000||seen*1000<now-120000)throw unavailable();
++ return station;
++}
++/** Prefer actual bound identity over a static reservation's configured address. */
++export function verifyCapportLease(leases:unknown,source:string,mac:string,server?:string):void{
++ if(!Array.isArray(leases)||leases.some(l=>!l||typeof l!=='object'))throw unavailable();
++ const address=(l:Record<string,unknown>)=>l['active-address']||l.address;
++ const matches=leases.filter(l=>address(l)===source);
++ if(matches.length!==1)throw unavailable();
++ const lease=matches[0],actualMac=normalizeMac(lease['active-mac-address']||lease['mac-address']);
++ if(lease.status!=='bound'||lease.disabled===true||lease.disabled==='true'||lease.blocked===true||lease.blocked==='true'||actualMac!==normalizeMac(mac)||(server&&(lease['active-server']||lease.server)!==server))throw unavailable();
++ if(leases.filter(l=>l.status==='bound'&&normalizeMac(l['active-mac-address']||l['mac-address'])===actualMac).length!==1)throw unavailable();
++}
+--- a/src/lib/network/ap-ssh.ts
++++ b/src/lib/network/ap-ssh.ts
+@@ -8,7 +8,7 @@
+ interface Channel extends Duplex {stderr:Readable}
+ interface Ssh extends EventEmitter {connect(options:Record<string,unknown>):void;exec(command:string,callback:(error:Error|undefined,stream:Channel)=>void):void;end():void;destroy():void}
+ const {Client}=require('ssh2') as {Client:new()=>Ssh};
+-export interface ManagedApConnection {connectionId:string;site:string;apMac:string;host:string;username:string;password:string;assertLease?:()=>Promise<void>}
++export interface ManagedApConnection {connectionId:string;site:string;apMac:string;host:string;username:string;password:string;requirePinned?:boolean;assertLease?:()=>Promise<void>}
+ export interface ApGuestPurge extends ManagedApConnection {mac:string}
+ export function guestMacDeleteInput(mac:string):string{return `del guest_authorized_mac ${canonicalDeviceMac(mac)}\n`;}
+ /** Authenticated AP identity and pinned SSH host key precede all managed AP operations. */
+@@ -17,6 +17,7 @@
+  if(isIP(input.host)!==4||!(/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(input.host))||![input.connectionId,input.site].every(v=>/^[a-zA-Z\d_-]{1,100}$/.test(v))||!input.username||!input.password)throw Error('Invalid managed AP connection');
+  const key=`unifi:ap-host:${input.connectionId}:${input.site}:${apMac}`;const stored=await prisma.systemSetting.findUnique({where:{key}});const expected=(stored?.value as {sha256?:unknown}|undefined)?.sha256;
+  if(stored&&(typeof expected!=='string'||!/^[a-f\d]{64}$/.test(expected)))throw Error('Invalid AP SSH host identity');
++ if(input.requirePinned&&!stored)throw Error('Managed AP requires an existing SSH host identity');
+  const connection=new Client();let fingerprint='';
+  const run=(command:string,stdin='')=>new Promise<string>((resolve,reject)=>{
+   const timer=setTimeout(()=>{connection.destroy();reject(Error('AP cache operation timed out'));},5000);
+--- a/src/lib/network/campaign-hotspot.ts
++++ b/src/lib/network/campaign-hotspot.ts
+@@ -18,10 +18,10 @@
+   if (sites.some(site => typeof site !== 'string' || !/^[a-zA-Z\d_-]{1,100}$/.test(site))) throw new CampaignHotspotError('Invalid configured UniFi site', 503);
+   return Array.from(new Set(sites as string[]));
+ }
+-export function hotspotClient(connection: ResolvedConnection, site: string): UnifiClient {
++export function hotspotClient(connection: ResolvedConnection, site: string, requestSignal?: AbortSignal): UnifiClient {
+   if (!connection.isDefault || !configuredHotspotSites(connection).includes(site)) throw new CampaignHotspotError('Unknown UniFi portal site');
+   const client=new UnifiClient({ controllerUrl: connection.baseUrl, username: connection.username || '', password: connection.credentials.password || '', site,
+-    rejectUnauthorized: connection.config.allowInsecure !== true, apiMode: 'legacy', apiPrefix: connection.config.apiPrefix as string | undefined, version: connection.version });
++    requestSignal, rejectUnauthorized: connection.config.allowInsecure !== true, apiMode: 'legacy', apiPrefix: connection.config.apiPrefix as string | undefined, version: connection.version });
+   return Object.assign(client,{reconnectGuest:(scope:CampaignSessionScope,assertLease?:()=>Promise<void>)=>reconnectUniFiGuest(client,scope,assertLease),clearGuestCache:(scope:CampaignSessionScope,pending?:string[],assertLease?:()=>Promise<void>)=>clearUniFiGuestCache(client,scope,pending,assertLease)});
+ }
+ export function controllerRows(response: unknown): Record<string, unknown>[] {
+--- a/src/lib/unifi.ts
++++ b/src/lib/unifi.ts
+@@ -58,6 +58,8 @@
+ }
+ 
+ export interface UnifiClientConfig {
++  /** Optional caller deadline shared by reads, authentication and response bodies. */
++  requestSignal?: AbortSignal;
+   controllerUrl: string;
+   username: string;
+   password: string;
+@@ -81,6 +83,7 @@
+   public static clearSessionCache(): void {
+     UnifiClient.sessionCache.clear();
+   }
++  private requestSignal?: AbortSignal;
+   private baseUrl: string;
+   private username: string;
+   private password: string;
+@@ -98,6 +101,7 @@
+ 
+   constructor(config: Partial<UnifiClientConfig> = {}) {
+     const dynamic = dynamicUnifiResolver ? dynamicUnifiResolver() : {};
++    this.requestSignal = config.requestSignal;
+     let rawUrl = (config.controllerUrl || dynamic.controllerUrl || DEFAULT_CONTROLLER_URL).trim();
+     if (!/^https?:\/\//i.test(rawUrl)) {
+       rawUrl = `https://${rawUrl}`;
+@@ -452,6 +456,7 @@
+   // ============================================
+ 
+   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
++    this.requestSignal?.throwIfAborted();
+     const { validateRelativePath } = await import('@/lib/network/paths');
+     validateRelativePath(endpoint);
+     if (this.isOfficialApi() && !endpoint.startsWith(this.apiPrefix)) throw new Error('Endpoint này cần kết nối phiên đăng nhập cũ; không được hỗ trợ trong chế độ API chính thức');
+@@ -459,14 +464,16 @@
+     const candidates = read ? this.getEndpointCandidates(endpoint) : [this.legacyPrefix && endpoint.startsWith('/api/s/') ? `${this.legacyPrefix}${endpoint}` : endpoint];
+     let lastError: Error | undefined;
+     for (const candidate of candidates) {
++      this.requestSignal?.throwIfAborted();
+       const response = await deviceFetch(`${this.baseUrl}${candidate}`, {
+-        ...options, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000),
++        ...options, redirect: 'error', cache: 'no-store', signal: this.requestSignal ? AbortSignal.any([this.requestSignal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
+         headers: { Accept: 'application/json', 'Content-Type': 'application/json',
+           ...(this.apiKey ? { 'X-API-Key': this.apiKey } : {}),
+           ...(this.cookie ? { Cookie: this.cookie } : {}),
+           ...(this.csrfToken ? { 'X-CSRF-Token': this.csrfToken } : {}), ...(options.headers || {}) },
+       }, !this.rejectUnauthorized);
+       const text = await response.text();
++      this.requestSignal?.throwIfAborted();
+       let payload: any = {};
+       let isJson = false;
+       try {
+@@ -492,6 +499,7 @@
+             await this.login();
+             return await this.request<T>(endpoint, { ...(options || {}), _retried: true } as RequestInit);
+           } catch {
++            this.requestSignal?.throwIfAborted();
+             // If re-login fails, throw original error
+           }
+         }
+@@ -542,6 +550,7 @@
+   // ============================================
+ 
+   async login(credentials?: UnifiLoginRequest): Promise<UnifiLoginResponse> {
++    this.requestSignal?.throwIfAborted();
+     if (this.apiKey) {
+       const info = await this.officialGet('/info') as {applicationVersion?:string};
+       if (!info.applicationVersion) throw new Error('API chính thức không trả về phiên bản ứng dụng');
+@@ -571,6 +580,7 @@
+     let lastError: Error | null = null;
+ 
+     for (const endpoint of endpoints) {
++      this.requestSignal?.throwIfAborted();
+       try {
+         const response = await this.post<any>(endpoint, {
+           username: loginData.username,
+@@ -612,6 +622,7 @@
+           return response;
+         }
+       } catch (error) {
++        this.requestSignal?.throwIfAborted();
+         lastError = error as Error;
+       }
+     }
+--- a/src/lib/mikrotik.ts
++++ b/src/lib/mikrotik.ts
+@@ -212,8 +212,7 @@
+           this.allowInsecure
+         );
+ 
+-        clearTimeout(timeout);
+-
++        // The timeout covers response headers and the complete body.
+         const text = await response.text();
+         let payload: unknown = null;
+ 
+@@ -242,13 +241,14 @@
+ 
+         return payload as T;
+       } catch (error) {
+-        clearTimeout(timeout);
+         lastError = error instanceof Error ? error : new Error(String(error));
+ 
+         const hasFallback = index < candidates.length - 1;
+         if (!hasFallback) {
+           break;
+         }
++      } finally {
++        clearTimeout(timeout);
+       }
+     }
+ 
+--- /dev/null
++++ b/src/app/api/captive/route.ts
+@@ -0,0 +1,5 @@
++import {handleCapportRequest} from '@/lib/network/capport';
++export const dynamic='force-dynamic';
++export const runtime='nodejs';
++export const revalidate=0;
++export async function GET(request:Request):Promise<Response>{return handleCapportRequest(request);}
+--- a/deploy/Caddyfile.wifi-domain
++++ b/deploy/Caddyfile.wifi-domain
+@@ -12,5 +12,18 @@
+ 		}
+ 	}
+ 
+-	reverse_proxy 127.0.0.1:3000
++	@capport path /api/captive
++	handle @capport {
++		# Always overwrite client-supplied headers. The backend also verifies
++		# this secret and requires a source-preserving LAN path before enabling.
++		reverse_proxy 127.0.0.1:3000 {
++			header_up X-Capport-Client-IP {remote_host}
++			header_up X-Capport-Proxy-Token {$CAPPORT_PROXY_TOKEN}
++			header_up X-Capport-Proto https
++			header_up X-Capport-Authority wifi.nxbctqg.net
++		}
++	}
++	handle {
++		reverse_proxy 127.0.0.1:3000
++	}
+ }
+--- a/compose.wifi-domain.yml
++++ b/compose.wifi-domain.yml
+@@ -4,6 +4,8 @@
+     container_name: wifi-marketing-domain-proxy
+     restart: unless-stopped
+     network_mode: host
++    environment:
++      CAPPORT_PROXY_TOKEN: ${CAPPORT_PROXY_TOKEN:-}
+     read_only: true
+     cap_drop:
+       - ALL
+--- a/.env.example
++++ b/.env.example
+@@ -46,3 +46,12 @@
+ # Enable after configuring the UniFi external portal and LAN callback.
+ CAMPAIGN_HOTSPOT_ENABLED=false
+ UNIFI_PORTAL_SERVER=192.168.1.253
++
++# RFC 8908: keep disabled until a source-preserving LAN HTTPS path is verified.
++# The current public hairpin NAT cannot provide client identity.
++CAPPORT_ENABLED=false
++CAPPORT_SOURCE_PRESERVED=false
++CAPPORT_PROXY_TOKEN=
++CAPPORT_CLIENT_CIDRS=192.168.0.0/22
++CAPPORT_INFRASTRUCTURE_IPS=192.168.0.1,192.168.0.2,192.168.1.1,192.168.1.253
++CAPPORT_DHCP_SERVER=dhcp-lan

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { NextRequest } from "next/server";
 const fixture = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({
@@ -16,6 +16,8 @@ vi.mock("@/lib/api-access", () => ({
 vi.mock("@/lib/network/audit", () => ({ recordAudit: vi.fn() }));
 vi.mock("@/lib/monitor/zabbix", () => ({ zabbix: { call: fixture.call } }));
 import { events } from "@/lib/monitor/api";
+beforeEach(()=>{vi.stubEnv("ZABBIX_API_URL", "http://zabbix.test");vi.stubEnv("ZABBIX_API_TOKEN", "test");});
+afterEach(()=>vi.unstubAllEnvs());
 describe("custom event history boundary", () => {
   it("keeps pre-range active problems but excludes later-created current problems and identifies present state", async () => {
     const end = Date.now() - 86400000,

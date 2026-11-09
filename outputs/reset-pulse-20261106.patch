@@ -1,0 +1,242 @@
+--- a/src/instrumentation.ts
++++ b/src/instrumentation.ts
+@@ -18,6 +18,13 @@
+       startCampaignHotspotWorker(15000);
+       const { startCampaignSessionWorker } = await import('@/lib/network/campaign-session-worker');
+       startCampaignSessionWorker(5000);
++      const {startGuestPulseRecovery}=await import('@/lib/network/unifi-guest-pulse');
++      const {resolveConnection}=await import('@/lib/network/connections');
++      const {hotspotClient}=await import('@/lib/network/campaign-hotspot');
++      startGuestPulseRecovery(async(connectionId,site)=>{
++        const connection=await resolveConnection('UNIFI',undefined,connectionId);
++        return hotspotClient(connection,site);
++      });
+       const {startCampaignRoamingWorker}=await import('@/lib/network/campaign-roaming-worker');
+       startCampaignRoamingWorker(2000);
+       const {startUnifiExemptWorker}=await import('@/lib/network/unifi-exempt-worker');
+--- a/src/lib/network/unifi-guest-reconnect.ts
++++ b/src/lib/network/unifi-guest-reconnect.ts
+@@ -3,7 +3,8 @@
+ import {disconnectApGuest,readManagedApSnapshot,purgeApGuestMac,type ManagedApConnection} from './ap-ssh';
+ import {CampaignHotspotError,normalizeMac} from './campaign-hotspot-policy';
+ import type {CampaignSessionScope} from './campaign-sessions';
+-interface Controller {siteRequest(path:string):Promise<unknown>;kickClient(mac:string):Promise<boolean>}
++import {pulseUniFiGuest} from './unifi-guest-pulse';
++interface Controller {siteRequest(path:string):Promise<unknown>;kickClient(mac:string):Promise<boolean>;blockClient?(mac:string):Promise<boolean>;unblockClient?(mac:string):Promise<boolean>}
+ const rows=(r:unknown):Record<string,any>[]=>{const data=(r as {data?:unknown})?.data;if(!Array.isArray(data))throw new CampaignHotspotError('Không đọc được thông tin AP.',502);return data;};
+ // Share only simultaneous reads across reset clients; no retained authorization cache.
+ const discoveryReads=new Map<string,Promise<unknown>>();
+@@ -65,6 +66,12 @@
+  }
+  if(before.state!=='connected')return before.state;
+  await assertLease?.();
++ if(client.blockClient&&client.unblockClient&&await pulseUniFiGuest({siteRequest:client.siteRequest.bind(client),blockClient:client.blockClient.bind(client),unblockClient:client.unblockClient.bind(client)},scope,async()=>{await assertLease?.();},wait)){
++  const after=await observe();
++  if(after.state==='offline'||after.state==='connected'&&before.uptime!==null&&after.uptime!==null&&after.uptime<before.uptime)return 'reconnected';
++  if(after.state==='skipped')return 'skipped';
++  throw new CampaignHotspotError('Chưa xác nhận thiết bị đã ngắt phiên cũ; sẽ đối soát lại.',502);
++ }
+  try{if(!await client.kickClient(scope.mac))throw new CampaignHotspotError('Điểm phát từ chối kết nối lại thiết bị.',502);}
+  catch(error){
+   if(!(error instanceof Error)||error.message!=='api.err.UnknownStation')throw error;
+--- a/src/lib/network/campaign-hotspot.ts
++++ b/src/lib/network/campaign-hotspot.ts
+@@ -32,7 +32,15 @@
+     requestSignal?.throwIfAborted();
+     return siteRequest(...args);
+   };
+-  return Object.assign(client,{siteRequest:preparedSiteRequest,reconnectGuest:(scope:CampaignSessionScope,assertLease?:()=>Promise<void>)=>reconnectUniFiGuest(client,scope,assertLease),clearGuestCache:(scope:CampaignSessionScope,pending?:string[],assertLease?:()=>Promise<void>)=>clearUniFiGuestCache(client,scope,pending,assertLease)});
++  // A temporary block must not arrive after its durable release deadline.
++  // Give the whole mutation (including re-login) its own bounded client;
++  // release uses the original client and is never cancelled by this deadline.
++  const blockClient=async(mac:string)=>{
++    const bounded=new UnifiClient({controllerUrl:connection.baseUrl,username:connection.username||'',password:connection.credentials.password||'',site,
++      requestSignal:AbortSignal.timeout(10000),rejectUnauthorized:connection.config.allowInsecure!==true,apiMode:'legacy',apiPrefix:connection.config.apiPrefix as string|undefined,version:connection.version});
++    await bounded.login();return bounded.blockClient(mac);
++  };
++  return Object.assign(client,{siteRequest:preparedSiteRequest,blockClient,reconnectGuest:(scope:CampaignSessionScope,assertLease?:()=>Promise<void>)=>reconnectUniFiGuest(client,scope,assertLease),clearGuestCache:(scope:CampaignSessionScope,pending?:string[],assertLease?:()=>Promise<void>)=>clearUniFiGuestCache(client,scope,pending,assertLease)});
+ }
+ export function controllerRows(response: unknown): Record<string, unknown>[] {
+   const rows = (response as { data?: unknown })?.data;
+--- a/tests/unifi-guest-reconnect.test.ts
++++ b/tests/unifi-guest-reconnect.test.ts
+@@ -1,5 +1,5 @@
+ import {beforeEach,it,expect,vi} from 'vitest';
+-const m=vi.hoisted(()=>({read:vi.fn(),disconnect:vi.fn()}));vi.mock('@/lib/network/ap-ssh',()=>({readManagedApSnapshot:m.read,disconnectApGuest:m.disconnect}));
++const m=vi.hoisted(()=>({read:vi.fn(),disconnect:vi.fn(),purge:vi.fn()}));vi.mock('@/lib/network/ap-ssh',()=>({readManagedApSnapshot:m.read,disconnectApGuest:m.disconnect,purgeApGuestMac:m.purge}));
+ import {reconnectUniFiGuest} from '@/lib/network/unifi-guest-reconnect';
+ const scope={connectionId:'conn',campaignId:'c1',site:'s1',wlanId:'w1',ssid:'Open',mac:'aa:bb:cc:dd:ee:ff',apMac:'22:33:44:55:66:88'};
+ const dump=(uptime?:number,ssid='Open')=>({mac:scope.apMac,vap_table:[{id:'w1',essid:ssid,up:true,state:'RUN',sta_table:uptime===undefined?[]:[{mac:scope.mac,authorized:false,uptime}]}]});
+@@ -60,3 +60,45 @@
+  const error=Error('AP rejected deauthentication');client.kickClient.mockRejectedValue(Error('api.err.UnknownStation'));m.disconnect.mockRejectedValue(error);m.read.mockResolvedValueOnce(dump(100));
+  await expect(reconnectUniFiGuest(client,scope)).rejects.toBe(error);expect(m.read).toHaveBeenCalledTimes(1);
+ });
++it('reconnects a revoked MAC even when the AP station flag lags its empty forwarding set',async()=>{
++ const before:any=dump(100);before.vap_table[0].sta_table[0].authorized=true;before.guestAuthorizedMacs=[];
++ const after:any=dump();after.guestAuthorizedMacs=[];
++ m.read.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
++ expect(await reconnectUniFiGuest(client,scope,undefined,async()=>{})).toBe('reconnected');expect(client.kickClient).toHaveBeenCalledWith(scope.mac);
++});
++it('locates a recently expired guest on another owned AP, clears only that MAC and verifies reconnect',async()=>{
++ const next='22:33:44:55:66:99',original=client.siteRequest.getMockImplementation();
++ client.siteRequest.mockImplementation(async(path:string)=>{const r=await original(path);if(path==='stat/device')r.data.push({...r.data[0],mac:next,ip:'192.168.0.81'});return r;});
++ const current:any=dump(100);current.mac=next;current.vap_table[0].sta_table[0].authorized=true;current.guestAuthorizedMacs=[scope.mac];
++ const cleared=structuredClone(current);cleared.guestAuthorizedMacs=[];const left=structuredClone(cleared);left.vap_table[0].sta_table=[];
++ m.read.mockResolvedValueOnce(dump()).mockResolvedValueOnce(current).mockResolvedValueOnce(cleared).mockResolvedValueOnce(left);
++ expect(await reconnectUniFiGuest(client,{...scope,resetQueuedAt:Date.now()} as any,undefined,async()=>{})).toBe('reconnected');
++ expect(m.purge).toHaveBeenCalledWith(expect.objectContaining({apMac:next,mac:scope.mac}));expect(client.kickClient).toHaveBeenCalledWith(scope.mac);
++});
++it('does not scan the fleet for an old offline reset record',async()=>{
++ m.read.mockResolvedValue(dump());
++ expect(await reconnectUniFiGuest(client,{...scope,resetQueuedAt:Date.now()-180000} as any)).toBe('offline');
++ expect(m.read).toHaveBeenCalledTimes(1);expect(m.purge).not.toHaveBeenCalled();expect(client.kickClient).not.toHaveBeenCalled();
++});
++it.each(['foreign-wlan','duplicate','unreadable'])('never mutates after unsafe AP discovery: %s',async kind=>{
++ const original=client.siteRequest.getMockImplementation();const next='22:33:44:55:66:99';
++ client.siteRequest.mockImplementation(async(path:string)=>{const r=await original(path);if(path==='stat/device')r.data.push({...r.data[0],mac:next,ip:'192.168.0.81'});return r;});
++ const d:any=dump(100);d.mac=next;if(kind==='foreign-wlan')d.vap_table[0].essid='Other';if(kind==='duplicate')d.vap_table.push(structuredClone(d.vap_table[0]));
++ m.read.mockResolvedValueOnce(dump());if(kind==='unreadable')m.read.mockRejectedValueOnce(Error('SSH unavailable'));else m.read.mockResolvedValueOnce(d);
++ const call=reconnectUniFiGuest(client,{...scope,resetQueuedAt:Date.now()} as any,undefined,async()=>{});
++ if(kind==='foreign-wlan')expect(await call).toBe('skipped');else await expect(call).rejects.toThrow();
++ expect(m.purge).not.toHaveBeenCalled();expect(client.kickClient).not.toHaveBeenCalled();
++});
++it('allows a fleet discovery taking more than twelve seconds under load while retaining a thirty second deadline',async()=>{
++ const original=client.siteRequest.getMockImplementation(),base=Date.now();let clock=base,reads=0;
++ client.siteRequest.mockImplementation(async(path:string)=>{const r=await original(path);if(path==='stat/device')for(let i=0;i<7;i++)r.data.push({...r.data[0],mac:`22:33:44:55:77:0${i}`,ip:`192.168.0.${90+i}`});return r;});
++ m.read.mockImplementation(async(input:any)=>{reads++;const d:any=dump();d.mac=input.apMac;if(reads===7)clock=base+14000;return d;});
++ const time=vi.spyOn(Date,'now').mockImplementation(()=>clock);
++ try{expect(await reconnectUniFiGuest(client,{...scope,resetQueuedAt:base})).toBe('offline');expect(m.read).toHaveBeenCalledTimes(8);}finally{time.mockRestore();}
++});
++it('uses the durable pulse after AP proof rather than an instantaneous kick',async()=>{
++ process.env.UNIFI_PORTAL_RESET_PULSE_AFTER='2026-11-06T00:00:00Z';
++ const p=await import('@/lib/network/unifi-guest-pulse');const pulse=vi.spyOn(p,'pulseUniFiGuest').mockResolvedValue(true);
++ client.blockClient=vi.fn();client.unblockClient=vi.fn();m.read.mockResolvedValueOnce(dump(100)).mockResolvedValueOnce(dump());
++ try{expect(await reconnectUniFiGuest(client,{...scope,expiresAt:Date.now()-1})).toBe('reconnected');expect(pulse).toHaveBeenCalled();expect(client.kickClient).not.toHaveBeenCalled();}finally{pulse.mockRestore();delete process.env.UNIFI_PORTAL_RESET_PULSE_AFTER;}
++});
+--- a/tests/unifi-login-performance.test.ts
++++ b/tests/unifi-login-performance.test.ts
+@@ -12,3 +12,17 @@
+   expect(logins).toBe(1);expect(unauthenticated).toBe(0);expect(mocks.fetch).toHaveBeenCalledTimes(4);
+  });
+ });
++it('bounds temporary block across reauthentication and keeps unblock usable after cancellation',async()=>{
++ UnifiClient.clearSessionCache();const deadline=new AbortController();const original=AbortSignal.timeout;
++ vi.spyOn(AbortSignal,'timeout').mockImplementation(ms=>ms===10000?deadline.signal:original(ms));
++ let blockStarted:()=>void=()=>{};const started=new Promise<void>(r=>{blockStarted=r;});
++ mocks.fetch.mockImplementation(async(url:string,init:any)=>{
++  if(url.endsWith('/api/login'))return new Response(JSON.stringify({meta:{rc:'ok'}}),{headers:{'set-cookie':'unifises=one; Path=/'}});
++  const body=init.body?JSON.parse(init.body):{};
++  if(body.cmd==='block-sta'){blockStarted();return new Promise((_resolve,reject)=>{init.signal.addEventListener('abort',()=>reject(Error('deadline expired')),{once:true});});}
++  return new Response(JSON.stringify({meta:{rc:'ok'},data:[]}));
++ });
++ const c=hotspotClient({isDefault:true,baseUrl:'https://bounded.test',username:'test',credentials:{password:'test'},config:{site:'default'}} as any,'default');
++ const task=c.blockClient('e2:d7:1e:a5:60:95');await started;deadline.abort();
++ try{await expect(task).rejects.toThrow();expect(await c.unblockClient('e2:d7:1e:a5:60:95')).toBe(true);}finally{vi.restoreAllMocks();}
++},2000);
+--- /dev/null
++++ b/src/lib/network/unifi-guest-pulse.ts
+@@ -0,0 +1,72 @@
++import {prisma} from '@/lib/prisma';
++import {randomUUID} from 'node:crypto';
++import {CampaignHotspotError,normalizeMac,normalizeSsid,validMac} from './campaign-hotspot-policy';
++import type {CampaignSessionScope} from './campaign-sessions';
++const PREFIX='campaignHotspot:reconnectPulse:';
++interface Controller {siteRequest(path:string):Promise<unknown>;blockClient(mac:string):Promise<boolean>;unblockClient(mac:string):Promise<boolean>}
++type Scope=CampaignSessionScope&{expiresAt?:number;resetQueuedAt?:number;authorizedAt?:number;authorizationResetEpoch?:string;accessMode?:string};
++interface Intent {version:1;opId:string;connectionId:string;site:string;mac:string;generation:string;status:'blocking'|'done';releaseAt:number;completed:boolean}
++const rows=(v:unknown):Record<string,any>[]=>{const d=(v as {data?:unknown})?.data;if(!Array.isArray(d))throw new CampaignHotspotError('Không đọc được trạng thái kết nối lại.',502);return d;};
++const keyFor=(s:Pick<Scope,'connectionId'|'site'|'mac'>)=>PREFIX+[s.connectionId,s.site,s.mac].join(':');
++function intent(v:unknown):Intent{
++ const p=v as Intent;if(!p||p.version!==1||!['blocking','done'].includes(p.status)||!validMac(p.mac)||![p.connectionId,p.site].every(s=>typeof s==='string'&&/^[a-zA-Z\d_-]{1,100}$/.test(s))||typeof p.opId!=='string'||typeof p.generation!=='string'||!Number.isFinite(p.releaseAt)||typeof p.completed!=='boolean')throw Error('Invalid reconnect recovery intent');return p;
++}
++async function save(key:string,p:Intent){await prisma.systemSetting.upsert({where:{key},create:{key,value:{...p}},update:{value:{...p}}});}
++const releases=new Map<string,Promise<void>>();
++async function release(client:Controller,key:string,p:Intent):Promise<void>{
++ const id=key+':'+p.opId,existing=releases.get(id);if(existing)return existing;
++ const pending=releaseOwned(client,key,p);releases.set(id,pending);
++ try{await pending;}finally{if(releases.get(id)===pending)releases.delete(id);}
++}
++async function releaseOwned(client:Controller,key:string,p:Intent):Promise<void>{
++ // Recovery only removes a block we own. It never creates a grant or revokes a
++ // newer login; it also runs independently of the expiry worker/MAC lease.
++ const current=await prisma.systemSetting.findUnique({where:{key}});
++ if(!current||intent(current.value).opId!==p.opId||intent(current.value).status==='done')return;
++ let last:unknown;
++ for(let attempt=0;attempt<3;attempt++)try{
++  if(!await client.unblockClient(p.mac))throw Error('Unblock refused');
++  const users=rows(await client.siteRequest('rest/user')).filter(u=>normalizeMac(u.mac)===p.mac);
++  if(users.length!==1||users[0].blocked===true)throw Error('Unblock not confirmed');
++  await prisma.systemSetting.updateMany({where:{key,AND:[{value:{path:['opId'],equals:p.opId}},{value:{path:['status'],equals:'blocking'}}]},data:{value:{...p,status:'done'}}});return;
++ }catch(error){last=error;}
++ throw last??Error('Unblock failed');
++}
++/** Called only after fresh AP proof on the owned WLAN, inside the session lease. */
++export async function pulseUniFiGuest(client:Controller,scope:Scope,check:()=>Promise<void>,wait=(ms:number)=>new Promise<void>(r=>setTimeout(r,ms))):Promise<boolean>{
++ const cutoff=Date.parse(process.env.UNIFI_PORTAL_RESET_PULSE_AFTER??''),resetAt=Math.max(scope.expiresAt??0,scope.resetQueuedAt??0);
++ if(!Number.isFinite(cutoff)||scope.accessMode==='exempt'||!scope.expiresAt||scope.expiresAt>Date.now()||resetAt<cutoff||resetAt>Date.now()+5000)return false;
++ if(!validMac(scope.mac)||![scope.connectionId,scope.site].every(s=>/^[a-zA-Z\d_-]{1,100}$/.test(s)))throw Error('Invalid pulse scope');
++ const key=keyFor(scope),generation=JSON.stringify([scope.campaignId,scope.wlanId,scope.authorizedAt,scope.expiresAt,scope.resetQueuedAt,scope.authorizationResetEpoch]);
++ const prior=await prisma.systemSetting.findUnique({where:{key}});
++ if(prior){const p=intent(prior.value);if(p.status!=='done')throw new CampaignHotspotError('Đang mở lại kết nối WiFi; vui lòng chờ.',503);if(p.generation===generation&&p.completed===true)return true;}
++ const [users,grants,stations]=await Promise.all(['rest/user','stat/guest','stat/sta'].map(async path=>rows(await client.siteRequest(path))));
++ const user=users.filter(u=>normalizeMac(u.mac)===scope.mac),live=stations.filter(s=>normalizeMac(s.mac)===scope.mac);
++ if(user.length!==1||user[0].blocked===true)throw new CampaignHotspotError('Thiết bị đã bị chặn bởi chính sách khác.',503);
++ if(grants.some(g=>normalizeMac(g.mac)===scope.mac&&g.expired===false))throw new CampaignHotspotError('Có phiên cấp quyền mới; không ngắt kết nối.',503);
++ if(live.length>1||live.some(s=>s.is_wired!==false||normalizeSsid(s.essid??s.ssid)!==normalizeSsid(scope.ssid)||((s.wlanconf_id??s.wlan_id)&&(s.wlanconf_id??s.wlan_id)!==scope.wlanId)))throw new CampaignHotspotError('Thiết bị đã chuyển mạng; không ngắt kết nối.',503);
++ await check();
++ // Persist BEFORE the native mutation. An independent timer recovers an owned
++ // block even if the process crashes before finally, including at startup.
++ let p:Intent={version:1,opId:randomUUID(),connectionId:scope.connectionId,site:scope.site,mac:scope.mac,generation,status:'blocking',releaseAt:Date.now()+20000,completed:false};
++ await save(key,p);
++ try{
++  await check();if(!await client.blockClient(scope.mac))throw new CampaignHotspotError('Không thể ngắt tạm thiết bị.',502);
++  const blocked=rows(await client.siteRequest('rest/user')).filter(u=>normalizeMac(u.mac)===scope.mac);
++  if(blocked.length!==1||blocked[0].blocked!==true)throw Error('Temporary block not confirmed');
++  p={...p,releaseAt:Date.now()+10000};await save(key,p);await wait(8000);p={...p,completed:true};await save(key,p);
++ }finally{await release(client,key,p);}
++ await check();return true;
++}
++export async function recoverGuestPulses(resolveClient:(connectionId:string,site:string)=>Promise<Controller>):Promise<void>{
++ const records=await prisma.systemSetting.findMany({where:{key:{startsWith:PREFIX}}});let next=0,failures=0;
++ const due=records.filter(r=>{try{const p=intent(r.value);return r.key===keyFor(p)&&p.status==='blocking'&&p.releaseAt<=Date.now();}catch{return false;}});
++ await Promise.all(Array.from({length:Math.min(4,due.length)},async()=>{while(next<due.length){const r=due[next++];try{const p=intent(r.value);await release(await resolveClient(p.connectionId,p.site),r.key,p);}catch{failures++;}}}));
++ if(failures)throw Error(`Reconnect release needs retry: ${failures}`);
++}
++const state=globalThis as unknown as {guestPulseTimer?:ReturnType<typeof setTimeout>};
++export function startGuestPulseRecovery(resolveClient:(connectionId:string,site:string)=>Promise<Controller>):void{
++ if(process.env.APP_SERVER_MODE!=='backend'||state.guestPulseTimer)return;
++ const tick=async()=>{try{await recoverGuestPulses(resolveClient);}catch{console.error('Portal reconnect release pending; retrying.');}finally{state.guestPulseTimer=setTimeout(()=>void tick(),1000);state.guestPulseTimer.unref?.();}};
++ state.guestPulseTimer=setTimeout(()=>void tick(),100);state.guestPulseTimer.unref?.();
++}
+--- /dev/null
++++ b/tests/unifi-guest-pulse.test.ts
+@@ -0,0 +1,29 @@
++import {beforeEach,afterEach,it,expect,vi} from 'vitest';
++const store=vi.hoisted(()=>new Map<string,any>());
++vi.mock('@/lib/prisma',()=>({prisma:{systemSetting:{
++ findUnique:async({where}:any)=>store.get(where.key)??null,
++ upsert:async({where,create,update}:any)=>{const row={key:where.key,value:store.has(where.key)?update.value:create.value};store.set(where.key,row);return row;},
++ updateMany:async({where,data}:any)=>{const r=store.get(where.key);if(r&&r.value.opId===where.AND[0].value.equals&&r.value.status==='blocking'){store.set(where.key,{...r,value:data.value});return {count:1};}return {count:0};},
++ findMany:async({where}:any)=>Array.from(store.values()).filter(r=>r.key.startsWith(where.key.startsWith)),
++}}}));
++import {pulseUniFiGuest,recoverGuestPulses} from '@/lib/network/unifi-guest-pulse';
++const scope={connectionId:'conn',site:'default',campaignId:'c',wlanId:'w',ssid:'NXBST-2026',mac:'e2:d7:1e:a5:60:95',apMac:'a4:f8:ff:32:b7:db',expiresAt:2000};
++let blocked=false,native=false,foreign=false,preblocked=false,failBlock=false,failUnblock=false,events:string[];
++const client=()=>({siteRequest:async(path:string)=>({data:path==='rest/user'?[{mac:scope.mac,blocked:blocked||preblocked}]:path==='stat/guest'?(native?[{mac:scope.mac,expired:false}]:[]):path==='stat/sta'?(foreign?[{mac:scope.mac,essid:'Other',is_wired:false}]:[]):[]}),
++ blockClient:async()=>{events.push('block');blocked=true;if(failBlock)throw Error('block timeout');return true;},
++ unblockClient:async()=>{events.push('unblock');if(failUnblock)throw Error('offline');blocked=false;return true;}});
++beforeEach(()=>{vi.useFakeTimers();vi.setSystemTime(3000);process.env.UNIFI_PORTAL_RESET_PULSE_AFTER='1970-01-01T00:00:01.000Z';store.clear();blocked=false;native=false;foreign=false;preblocked=false;failBlock=false;failUnblock=false;events=[];});
++afterEach(()=>{vi.useRealTimers();delete process.env.UNIFI_PORTAL_RESET_PULSE_AFTER;});
++it('holds expired client disconnected for eight seconds and verifies release',async()=>{const task=pulseUniFiGuest(client(),scope,async()=>{});await vi.advanceTimersByTimeAsync(7999);expect(blocked).toBe(true);await vi.advanceTimersByTimeAsync(1);expect(await task).toBe(true);expect(blocked).toBe(false);expect(events).toEqual(['block','unblock']);});
++it.each([{expiresAt:999},{expiresAt:4000},{expiresAt:2000,accessMode:'exempt'}])('does not pulse pre-rollout, current, or exempt sessions %j',async extra=>{expect(await pulseUniFiGuest(client(),{...scope,...extra},async()=>{})).toBe(false);expect(events).toEqual([]);});
++it('does not pulse without an explicit rollout cutoff',async()=>{delete process.env.UNIFI_PORTAL_RESET_PULSE_AFTER;expect(await pulseUniFiGuest(client(),scope,async()=>{})).toBe(false);expect(events).toEqual([]);});
++it('never removes a preexisting administrative block',async()=>{preblocked=true;await expect(pulseUniFiGuest(client(),scope,async()=>{})).rejects.toThrow();expect(events).toEqual([]);});
++it('refuses to block a new active native grant',async()=>{native=true;await expect(pulseUniFiGuest(client(),scope,async()=>{})).rejects.toThrow();expect(events).toEqual([]);});
++it('refuses to block a station that moved to another SSID',async()=>{foreign=true;await expect(pulseUniFiGuest(client(),scope,async()=>{})).rejects.toThrow();expect(events).toEqual([]);});
++it('unblocks even if block acknowledgement times out',async()=>{failBlock=true;await expect(pulseUniFiGuest(client(),scope,async()=>{})).rejects.toThrow('block timeout');expect(blocked).toBe(false);expect(events).toEqual(['block','unblock']);});
++it('retains durable recovery intent when unblock fails and recovers after restart',async()=>{failUnblock=true;const task=pulseUniFiGuest(client(),scope,async()=>{}).catch(e=>e);await vi.advanceTimersByTimeAsync(8000);expect(await task).toBeInstanceOf(Error);expect(blocked).toBe(true);failUnblock=false;await vi.advanceTimersByTimeAsync(2000);await recoverGuestPulses(async()=>client());expect(blocked).toBe(false);expect(Array.from(store.values())[0].value.status).toBe('done');});
++it('does not repeat a completed pulse for the same session generation',async()=>{const task=pulseUniFiGuest(client(),scope,async()=>{});await vi.advanceTimersByTimeAsync(8000);await task;expect(await pulseUniFiGuest(client(),scope,async()=>{})).toBe(true);expect(events).toEqual(['block','unblock']);});
++it('checks the session lease before block but still releases after losing it',async()=>{let checks=0;const task=pulseUniFiGuest(client(),scope,async()=>{checks++;if(checks>1)throw Error('lost');}).catch(e=>e);await vi.advanceTimersByTimeAsync(8000);await task;expect(blocked).toBe(false);});
++it('still pulses a newly expired generation delayed in the boundary queue',async()=>{vi.setSystemTime(300000);const task=pulseUniFiGuest(client(),scope,async()=>{});await vi.advanceTimersByTimeAsync(8000);expect(await task).toBe(true);expect(blocked).toBe(false);});
++it('leaves grants and DHCP untouched throughout recovery',async()=>{const task=pulseUniFiGuest(client(),scope,async()=>{});await vi.advanceTimersByTimeAsync(8000);await task;await recoverGuestPulses(async()=>{throw Error('No recovery should be needed');});expect(events).toEqual(['block','unblock']);});
++it('retries a pulse that was safely released before the eight-second hold completed',async()=>{failBlock=true;await expect(pulseUniFiGuest(client(),scope,async()=>{})).rejects.toThrow();failBlock=false;const retry=pulseUniFiGuest(client(),scope,async()=>{});await vi.advanceTimersByTimeAsync(7999);expect(blocked).toBe(true);await vi.advanceTimersByTimeAsync(1);expect(await retry).toBe(true);expect(events).toEqual(['block','unblock','block','unblock']);});

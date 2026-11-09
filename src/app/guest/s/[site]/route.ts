@@ -4,7 +4,8 @@ import { GuestClientPendingError } from '@/lib/network/campaign-hotspot-policy';
 import { normalizeMac, validMac } from '@/lib/network/campaign-hotspot-policy';
 export const dynamic = 'force-dynamic';
 /** Legacy external-portal callback. Site membership and live identity are validated by /api/portal. */
-export async function GET(req: NextRequest, { params }: { params: { site: string } }) {
+export async function GET(req: NextRequest, { params: routeParams }: { params: Promise<{ site: string }> }) {
+  const params = await routeParams;
   const query = new URL(req.url).searchParams;
   const mac = normalizeMac(query.get('id')), apMac = normalizeMac(query.get('ap'));
   let ssid = query.get('ssid')?.trim() || '';
@@ -23,6 +24,8 @@ export async function GET(req: NextRequest, { params }: { params: { site: string
       return new NextResponse(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${again?`<meta http-equiv="refresh" content="2;url=${href}">`:''}<title>Đăng nhập WiFi</title></head><body style="font:17px system-ui;padding:28px;max-width:440px;margin:15vh auto"><h1>${again?'Đang mở trang WiFi':'Chưa nhận diện được kết nối WiFi'}</h1><p>Hãy giữ kết nối với WiFi này để mở trang xác thực.</p><a href="${href}">Mở lại trang WiFi</a></body></html>`,{status:again?202:408,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"}});
     }
   }
+  // End the native HTTP redirect chain at a portal document. Its API resumes valid
+  // consent before rendering gates, then navigates after AP confirmation.
   try {
     const publicUrl = new URL(process.env.NEXT_PUBLIC_APP_URL || '');
     if (publicUrl.protocol !== 'https:' || publicUrl.username || publicUrl.password) throw new Error('Invalid portal configuration');

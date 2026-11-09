@@ -21,6 +21,7 @@ export interface CurrentRegistrationState {
   status: AttendanceRegistrationStatus;
   currentApMac?: string | null;
   lastSeenAt?: Date | null;
+  createdAt?: Date | string | null;
   absentStartedAt?: Date | null;
   consecutiveMissCount: number;
   totalPresentSeconds: number;
@@ -67,7 +68,8 @@ export function evaluateRegistrationState(
   targetSsid: string,
   now: Date,
   warningThresholdMinutes = 15,
-  isControllerHealthy = true
+  isControllerHealthy = true,
+  breaks?: Array<{ startedAt: Date | string; endedAt: Date | string }>
 ): StateTransitionResult {
   const normTargetAps = targetApMacs.map((m) => m.toLowerCase().trim());
   const normTargetSsid = targetSsid.trim();
@@ -188,7 +190,31 @@ export function evaluateRegistrationState(
   // CASE 2: Client IS NOT DETECTED on target AP
   // =========================================================================
   const nextMissCount = currentState.consecutiveMissCount + 1;
-  const absentStarted = currentState.status === 'UNKNOWN' ? now : currentState.absentStartedAt || now;
+  const mergedBreaks: Array<[number, number]> = [];
+  if (breaks?.length) {
+    const raw = breaks
+      .map(b => [new Date(b.startedAt).getTime(), new Date(b.endedAt).getTime()] as [number, number])
+      .filter(([s, e]) => Number.isFinite(s) && Number.isFinite(e) && e > s)
+      .sort((a, b) => a[0] - b[0]);
+    for (const [s, e] of raw) {
+      const last = mergedBreaks[mergedBreaks.length - 1];
+      if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+      else mergedBreaks.push([s, e]);
+    }
+  }
+
+  let absentStarted = currentState.status === 'UNKNOWN' ? now : currentState.absentStartedAt || now;
+  if (currentState.status === 'PRESENT' && !currentState.absentStartedAt && currentState.lastSeenAt) {
+    const lastSeenMs = new Date(currentState.lastSeenAt).getTime();
+    if (!currentState.currentApMac && currentState.createdAt && new Date(currentState.createdAt).getTime() < lastSeenMs) {
+      // Early pre-start check-in that never appeared on the AP when the meeting started
+      absentStarted = new Date(lastSeenMs);
+    } else if (mergedBreaks.length) {
+      // Attendee disconnected during a break and remained offline after the break ended
+      const endedBreak = mergedBreaks.find(([, be]) => lastSeenMs <= be && be <= now.getTime());
+      if (endedBreak) absentStarted = new Date(endedBreak[1]);
+    }
+  }
 
   let newStatus: AttendanceRegistrationStatus = currentState.status;
   let newWarningCount = currentState.warningCount;
@@ -197,8 +223,9 @@ export function evaluateRegistrationState(
 
   // A fresh, successful Controller snapshot is authoritative. Only enrollment gets
   // a short grace while guest authorization propagates; established clients leave immediately.
+  const enrollmentRef = currentState.createdAt || currentState.lastSeenAt;
   const enrollmentGrace = !currentState.currentApMac && currentState.status === 'PRESENT' &&
-    !!currentState.lastSeenAt && now.getTime() - new Date(currentState.lastSeenAt).getTime() < 6000 && !observedClient;
+    !!enrollmentRef && now.getTime() - new Date(enrollmentRef).getTime() < 6000 && !observedClient;
   if (enrollmentGrace) return { registrationId:currentState.id,newStatus:'PRESENT',currentApMac:currentState.currentApMac,lastSeenAt:currentState.lastSeenAt,absentStartedAt:null,consecutiveMissCount:nextMissCount,deltaPresentSeconds:0,deltaAbsentSeconds:0,deltaUnknownSeconds:0,newWarningCount:currentState.warningCount,logEvents:[] };
   if (currentState.status === 'PRESENT' || currentState.status === 'UNKNOWN') {
     newStatus = 'TEMPORARY_ABSENT';
@@ -207,8 +234,14 @@ export function evaluateRegistrationState(
     logEvents.push({type:'DISCONNECT',message:`${currentState.displayName} đã mất kết nối WiFi trong phạm vi buổi họp.`,details:{absentStartedAt:absentStarted.toISOString(),primaryMac:currentState.primaryMac}});
   }
 
-  // Calculate elapsed absent time from when disconnection started
-  const absentElapsedSeconds = Math.max(0, Math.floor((now.getTime() - absentStarted.getTime()) / 1000));
+  // Calculate elapsed absent time from when disconnection started (excluding break overlap)
+  let breakMs = 0;
+  for (const [bs, be] of mergedBreaks) {
+    const oStart = Math.max(absentStarted.getTime(), bs);
+    const oEnd = Math.min(now.getTime(), be);
+    if (oEnd > oStart) breakMs += oEnd - oStart;
+  }
+  const absentElapsedSeconds = Math.max(0, Math.floor((now.getTime() - absentStarted.getTime() - breakMs) / 1000));
   const warningThresholdSeconds = warningThresholdMinutes * 60;
 
   // Check if absent continuously exceeded warning threshold (e.g. 15 minutes) -> Mark ALERT_ABSENT

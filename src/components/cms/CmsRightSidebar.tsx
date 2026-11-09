@@ -211,11 +211,10 @@ function BrandColorControl({
           <button
             type="button"
             onClick={() => onChange('transparent')}
-            className={`px-2 py-1.5 rounded-lg text-[10px] font-medium border transition-colors ${
-              !value || value === 'transparent'
+            className={`px-2 py-1.5 rounded-lg text-[10px] font-medium border transition-colors ${!value || value === 'transparent'
                 ? 'bg-blue-50 text-blue-700 border-blue-200'
                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
+              }`}
             title="Trong suốt"
           >
             Trong suốt
@@ -229,11 +228,10 @@ function BrandColorControl({
             type="button"
             onClick={() => onChange(sw)}
             style={{ backgroundColor: sw }}
-            className={`w-5 h-5 rounded-md border transition-transform hover:scale-110 ${
-              value?.toLowerCase() === sw.toLowerCase()
+            className={`w-5 h-5 rounded-md border transition-transform hover:scale-110 ${value?.toLowerCase() === sw.toLowerCase()
                 ? 'ring-2 ring-blue-500 border-white'
                 : 'border-slate-300'
-            }`}
+              }`}
             title={`Chọn màu ${sw}`}
           />
         ))}
@@ -303,11 +301,10 @@ function TypographyInspectorGroup({
             <button
               type="button"
               onClick={() => onUpdate((t) => (t.fontWeight = isBold ? '400' : '700'))}
-              className={`flex-1 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
-                isBold
+              className={`flex-1 py-1.5 rounded-lg text-xs font-bold border transition-colors ${isBold
                   ? 'bg-blue-600 text-white border-blue-600'
                   : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-              }`}
+                }`}
               title="In đậm (Bold)"
             >
               B
@@ -315,11 +312,10 @@ function TypographyInspectorGroup({
             <button
               type="button"
               onClick={() => onUpdate((t) => (t.fontStyle = isItalic ? 'normal' : 'italic'))}
-              className={`flex-1 py-1.5 rounded-lg text-xs italic font-serif border transition-colors ${
-                isItalic
+              className={`flex-1 py-1.5 rounded-lg text-xs italic font-serif border transition-colors ${isItalic
                   ? 'bg-blue-600 text-white border-blue-600'
                   : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-              }`}
+                }`}
               title="In nghiêng (Italic)"
             >
               I
@@ -327,11 +323,10 @@ function TypographyInspectorGroup({
             <button
               type="button"
               onClick={() => onUpdate((t) => (t.textDecoration = isUnderline ? 'none' : 'underline'))}
-              className={`flex-1 py-1.5 rounded-lg text-xs underline border transition-colors ${
-                isUnderline
+              className={`flex-1 py-1.5 rounded-lg text-xs underline border transition-colors ${isUnderline
                   ? 'bg-blue-600 text-white border-blue-600'
                   : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-              }`}
+                }`}
               title="Gạch chân (Underline)"
             >
               U
@@ -339,11 +334,10 @@ function TypographyInspectorGroup({
             <button
               type="button"
               onClick={() => onUpdate((t) => (t.textTransform = isUppercase ? 'none' : 'uppercase'))}
-              className={`flex-1 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
-                isUppercase
+              className={`flex-1 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${isUppercase
                   ? 'bg-blue-600 text-white border-blue-600'
                   : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-              }`}
+                }`}
               title="IN HOA (Uppercase)"
             >
               AA
@@ -366,11 +360,10 @@ function TypographyInspectorGroup({
                 key={key}
                 type="button"
                 onClick={() => onUpdate((t) => (t.align = key))}
-                className={`flex-1 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
-                  currentAlign === key
+                className={`flex-1 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${currentAlign === key
                     ? 'bg-blue-600 text-white border-blue-600'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
+                  }`}
               >
                 {label}
               </button>
@@ -677,8 +670,7 @@ export default function CmsRightSidebar({
   const handleCopyVariant = () => {
     if (
       !confirm(
-        `Bạn có chắc muốn sao chép thiết kế từ ${device.toUpperCase()} sang ${copyTarget.toUpperCase()} (${
-          copyAppend ? 'thêm vào cuối' : 'ghi đè toàn bộ'
+        `Bạn có chắc muốn sao chép thiết kế từ ${device.toUpperCase()} sang ${copyTarget.toUpperCase()} (${copyAppend ? 'thêm vào cuối' : 'ghi đè toàn bộ'
         })?`
       )
     ) {
@@ -739,36 +731,36 @@ export default function CmsRightSidebar({
       desc: string;
     }[];
   }[] = [
-    {
-      category: 'Nội dung',
-      items: [
-        { type: 'logo', label: 'Logo', icon: Sparkles, desc: 'Biểu trưng thương hiệu' },
-        { type: 'title', label: 'Tiêu đề', icon: Type, desc: 'Dòng chữ nổi bật chào đón' },
-        { type: 'description', label: 'Mô tả', icon: AlignLeft, desc: 'Đoạn văn hướng dẫn/giới thiệu' },
-        { type: 'image', label: 'Hình ảnh', icon: ImageIcon, desc: 'Ảnh đơn lẻ banner/sản phẩm' },
-        { type: 'image_slider', label: 'Slider ảnh', icon: Sliders, desc: 'Bộ sưu tập ảnh tự chạy' },
-        { type: 'video', label: 'Video', icon: Video, desc: 'Video phát nền hoặc tương tác' },
-      ],
-    },
-    {
-      category: 'Luồng WiFi Marketing',
-      items: [
-        { type: 'connect_button', label: 'Nút kết nối WiFi', icon: Radio, desc: 'Nút cấp quyền truy cập WiFi' },
-        { type: 'attendance_gate', label: 'Điểm danh họp', icon: UserCheck, desc: 'Điền Họ tên & Phòng ban trước khi kết nối' },
-        { type: 'video_gate', label: 'Video Gate', icon: Film, desc: 'Xem video bắt buộc trước khi kết nối' },
-        { type: 'announcement', label: 'Thông báo', icon: Megaphone, desc: 'Popup quảng bá tin tức/ưu đãi' },
-      ],
-    },
-    {
-      category: 'Cấu trúc & Trang trí',
-      items: [
-        { type: 'container', label: 'Container', icon: Box, desc: 'Khối hộp chứa các phần tử' },
-        { type: 'spacer', label: 'Khoảng trắng', icon: Square, desc: 'Khoảng cách đệm giữa các mục' },
-        { type: 'divider', label: 'Đường phân cách', icon: Minus, desc: 'Đường kẻ mảnh phân đoạn' },
-        { type: 'shape', label: 'Hình khối', icon: Columns, desc: 'Khối màu trang trí bo góc' },
-      ],
-    },
-  ];
+      {
+        category: 'Nội dung',
+        items: [
+          { type: 'logo', label: 'Logo', icon: Sparkles, desc: 'Biểu trưng thương hiệu' },
+          { type: 'title', label: 'Tiêu đề', icon: Type, desc: 'Dòng chữ nổi bật chào đón' },
+          { type: 'description', label: 'Mô tả', icon: AlignLeft, desc: 'Đoạn văn hướng dẫn/giới thiệu' },
+          { type: 'image', label: 'Hình ảnh', icon: ImageIcon, desc: 'Ảnh đơn lẻ banner/sản phẩm' },
+          { type: 'image_slider', label: 'Slider ảnh', icon: Sliders, desc: 'Bộ sưu tập ảnh tự chạy' },
+          { type: 'video', label: 'Video', icon: Video, desc: 'Video phát nền hoặc tương tác' },
+        ],
+      },
+      {
+        category: 'Luồng WiFi Marketing',
+        items: [
+          { type: 'connect_button', label: 'Nút kết nối WiFi', icon: Radio, desc: 'Nút cấp quyền truy cập WiFi' },
+          { type: 'attendance_gate', label: 'Điểm danh họp', icon: UserCheck, desc: 'Điền Họ tên & Phòng ban trước khi kết nối' },
+          { type: 'video_gate', label: 'Video Gate', icon: Film, desc: 'Xem video bắt buộc trước khi kết nối' },
+          { type: 'announcement', label: 'Thông báo', icon: Megaphone, desc: 'Popup quảng bá tin tức/ưu đãi' },
+        ],
+      },
+      {
+        category: 'Cấu trúc & Trang trí',
+        items: [
+          { type: 'container', label: 'Container', icon: Box, desc: 'Khối hộp chứa các phần tử' },
+          { type: 'spacer', label: 'Khoảng trắng', icon: Square, desc: 'Khoảng cách đệm giữa các mục' },
+          { type: 'divider', label: 'Đường phân cách', icon: Minus, desc: 'Đường kẻ mảnh phân đoạn' },
+          { type: 'shape', label: 'Hình khối', icon: Columns, desc: 'Khối màu trang trí bo góc' },
+        ],
+      },
+    ];
 
   const filteredCategories = componentCategories
     .map((cat) => ({
@@ -800,11 +792,10 @@ export default function CmsRightSidebar({
               setActiveTab('components');
               setIsCollapsed(false);
             }}
-            className={`p-2 rounded-lg transition-colors ${
-              activeTab === 'components'
+            className={`p-2 rounded-lg transition-colors ${activeTab === 'components'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-            }`}
+              }`}
             title="Thành phần"
           >
             <Component className="w-4 h-4" />
@@ -814,11 +805,10 @@ export default function CmsRightSidebar({
               setActiveTab('layers');
               setIsCollapsed(false);
             }}
-            className={`p-2 rounded-lg transition-colors relative ${
-              activeTab === 'layers'
+            className={`p-2 rounded-lg transition-colors relative ${activeTab === 'layers'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-            }`}
+              }`}
             title={`Lớp (${totalNodesCount})`}
           >
             <Layers className="w-4 h-4" />
@@ -833,11 +823,10 @@ export default function CmsRightSidebar({
               setActiveTab('media');
               setIsCollapsed(false);
             }}
-            className={`p-2 rounded-lg transition-colors ${
-              activeTab === 'media'
+            className={`p-2 rounded-lg transition-colors ${activeTab === 'media'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-            }`}
+              }`}
             title="Media"
           >
             <ImageIcon className="w-4 h-4" />
@@ -847,11 +836,10 @@ export default function CmsRightSidebar({
               setActiveTab('inspector');
               setIsCollapsed(false);
             }}
-            className={`p-2 rounded-lg transition-colors ${
-              activeTab === 'inspector'
+            className={`p-2 rounded-lg transition-colors ${activeTab === 'inspector'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-            }`}
+              }`}
             title="Thuộc tính"
           >
             <SlidersHorizontal className="w-4 h-4" />
@@ -880,11 +868,10 @@ export default function CmsRightSidebar({
         <div className="flex items-center gap-1 bg-slate-100/80 p-1 rounded-xl" hidden={inspectorOnly}>
           <button
             onClick={() => setActiveTab('components')}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-              activeTab === 'components'
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${activeTab === 'components'
                 ? 'bg-white text-blue-600 shadow-sm font-semibold'
                 : 'text-slate-500 hover:text-slate-900'
-            }`}
+              }`}
             title="Thành phần"
           >
             <Component className="w-3.5 h-3.5" />
@@ -892,11 +879,10 @@ export default function CmsRightSidebar({
           </button>
           <button
             onClick={() => setActiveTab('layers')}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-              activeTab === 'layers'
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${activeTab === 'layers'
                 ? 'bg-white text-blue-600 shadow-sm font-semibold'
                 : 'text-slate-500 hover:text-slate-900'
-            }`}
+              }`}
             title="Lớp"
           >
             <Layers className="w-3.5 h-3.5" />
@@ -904,22 +890,20 @@ export default function CmsRightSidebar({
           </button>
           <button
             onClick={() => setActiveTab('media')}
-            className={`p-1 px-2 rounded-lg text-xs transition-all ${
-              activeTab === 'media'
+            className={`p-1 px-2 rounded-lg text-xs transition-all ${activeTab === 'media'
                 ? 'bg-white text-blue-600 shadow-sm font-semibold'
                 : 'text-slate-500 hover:text-slate-900'
-            }`}
+              }`}
             title="Media"
           >
             <ImageIcon className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => setActiveTab('inspector')}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-              activeTab === 'inspector'
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${activeTab === 'inspector'
                 ? 'bg-white text-blue-600 shadow-sm font-semibold'
                 : 'text-slate-500 hover:text-slate-900'
-            }`}
+              }`}
             title="Thuộc tính"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -1022,11 +1006,10 @@ export default function CmsRightSidebar({
               return (
                 <div
                   key={section.id}
-                  className={`rounded-xl border transition-all ${
-                    isSectionSelected
+                  className={`rounded-xl border transition-all ${isSectionSelected
                       ? 'border-blue-400 bg-blue-50/20 shadow-xs'
                       : 'border-slate-200 bg-white'
-                  }`}
+                    }`}
                 >
                   {/* Section Bar */}
                   <div
@@ -1042,11 +1025,10 @@ export default function CmsRightSidebar({
                         {section.name || `Section ${sIndex + 1}`}
                       </span>
                       <span
-                        className={`text-[9px] px-1.5 py-0.5 rounded font-mono font-medium ${
-                          section.mode === 'freeform'
+                        className={`text-[9px] px-1.5 py-0.5 rounded font-mono font-medium ${section.mode === 'freeform'
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             : 'bg-blue-50 text-blue-700 border border-blue-200'
-                        }`}
+                          }`}
                       >
                         {section.mode === 'freeform' ? 'Tự do' : 'Co giãn'}
                       </span>
@@ -1097,11 +1079,10 @@ export default function CmsRightSidebar({
                               onSelectNode(node.id, section.id);
                               setActiveTab('inspector');
                             }}
-                            className={`group flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-all ${
-                              isNodeSelected
+                            className={`group flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-all ${isNodeSelected
                                 ? 'bg-blue-600 text-white font-medium shadow-xs'
                                 : 'text-slate-700 hover:bg-slate-100'
-                            }`}
+                              }`}
                           >
                             <div className="flex items-center gap-1.5 truncate flex-1 min-w-0">
                               {editingNodeId === node.id ? (
@@ -1693,7 +1674,7 @@ export default function CmsRightSidebar({
                     {/* Image Filters & Effects */}
                     <details className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                       <summary className="text-[11px] font-semibold text-slate-700 cursor-pointer select-none">
-                         Bộ lọc màu & Hiệu ứng ảnh (Brightness / Contrast / Blur)
+                        Bộ lọc màu & Hiệu ứng ảnh (Brightness / Contrast / Blur)
                       </summary>
                       <div className="mt-3 space-y-2.5 pt-2 border-t border-slate-200">
                         <SliderInput
@@ -1865,11 +1846,10 @@ export default function CmsRightSidebar({
                           <button
                             key={pos}
                             onClick={() => updateNodeElement((el) => (el.position = pos))}
-                            className={`flex-1 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                              (lel.position || 'center') === pos
+                            className={`flex-1 py-1.5 rounded-lg text-xs font-medium border transition-colors ${(lel.position || 'center') === pos
                                 ? 'bg-blue-600 text-white border-blue-600 font-semibold'
                                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                            }`}
+                              }`}
                           >
                             {pos === 'left' ? 'Trái' : pos === 'center' ? 'Giữa' : 'Phải'}
                           </button>
@@ -3320,228 +3300,228 @@ export default function CmsRightSidebar({
                 selectedNode.element.type === 'shape' ||
                 selectedNode.element.type === 'divider' ||
                 selectedNode.element.type === 'spacer') && (() => {
-                const del = selectedNode.element as any;
-                const isSpacer = selectedNode.element.type === 'spacer';
-                const isDivider = selectedNode.element.type === 'divider';
+                  const del = selectedNode.element as any;
+                  const isSpacer = selectedNode.element.type === 'spacer';
+                  const isDivider = selectedNode.element.type === 'divider';
 
-                return (
-                  <div className="space-y-4">
-                    {isDivider && (
-                      <div className="space-y-3 bg-slate-50/80 p-3 rounded-xl border border-slate-200">
-                        <BrandColorControl
-                          label="Màu đường kẻ"
-                          value={del.color || '#cbd5e1'}
-                          brandColors={doc.brandColors}
-                          onChange={(c) => updateNodeElement((el) => (el.color = c))}
-                        />
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className={labelCls}>Kiểu đường kẻ</label>
-                            <select
-                              value={del.dividerStyle || 'solid'}
-                              onChange={(e) => updateNodeElement((el) => (el.dividerStyle = e.target.value))}
-                              className={inputCls}
-                            >
-                              <option value="solid">Nét liền (Solid)</option>
-                              <option value="dashed">Nét đứt (Dashed)</option>
-                              <option value="dotted">Nét chấm (Dotted)</option>
-                              <option value="gradient-fade">Mờ dần 2 đầu (Fade)</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label className={labelCls}>Độ dày (px)</label>
-                            <input
-                              type="number"
-                              min={1}
-                              max={16}
-                              value={del.thickness ?? 2}
-                              onChange={(e) => updateNodeElement((el) => (el.thickness = Number(e.target.value)))}
-                              className={inputCls}
-                            />
-                          </div>
-                        </div>
-                        <SliderInput
-                          label="Chiều rộng đường kẻ (%)"
-                          value={del.widthPercent ?? 100}
-                          min={10}
-                          max={100}
-                          step={5}
-                          unit="%"
-                          onChange={(v) => updateNodeElement((el) => (el.widthPercent = v))}
-                        />
-                        <SliderInput
-                          label="Độ rõ (Opacity %)"
-                          value={Math.round((del.opacity ?? 1) * 100)}
-                          min={10}
-                          max={100}
-                          step={5}
-                          unit="%"
-                          onChange={(v) => updateNodeElement((el) => (el.opacity = v / 100))}
-                        />
-                      </div>
-                    )}
-
-                    {!isSpacer && !isDivider && (
-                      <div className="space-y-3 bg-slate-50/80 p-3 rounded-xl border border-slate-200">
-                        <BrandColorControl
-                          label="Màu nền khối / Hình khối"
-                          value={del.color || '#ffffff'}
-                          brandColors={doc.brandColors}
-                          allowTransparent
-                          onChange={(c) => updateNodeElement((el) => (el.color = c))}
-                        />
-
-                        <div>
-                          <label className={labelCls}>Hoặc Gradient nền khối</label>
-                          <select
-                            value={del.gradient || ''}
-                            onChange={(e) => updateNodeElement((el) => (el.gradient = e.target.value))}
-                            className={inputCls}
-                          >
-                            <option value="">-- Không dùng Gradient --</option>
-                            {STUDIO_GRADIENT_PRESETS.map((g) => (
-                              <option key={g.label} value={g.value}>
-                                {g.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <MediaUploadField
-                            label="Hoặc Ảnh nền khối (Chọn từ Thư viện / Dán Link URL)"
-                            value={del.backgroundImage || mediaUrl(selectedNode.media.backgroundImage) || ''}
-                            defaultFolderId="anh-nen-portal"
-                            alwaysShowUrlInput
-                            accept="image/*"
-                            onChange={(url: string) => {
-                              onUpdateDocument((d) => {
-                                const n = propertyNode(d);
-                                if (n) {
-                                  setNodeMedia(n, 'backgroundImage', url);
-                                  (n.element as any).backgroundImage = url;
-                                }
-                              });
-                            }}
+                  return (
+                    <div className="space-y-4">
+                      {isDivider && (
+                        <div className="space-y-3 bg-slate-50/80 p-3 rounded-xl border border-slate-200">
+                          <BrandColorControl
+                            label="Màu đường kẻ"
+                            value={del.color || '#cbd5e1'}
+                            brandColors={doc.brandColors}
+                            onChange={(c) => updateNodeElement((el) => (el.color = c))}
                           />
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className={labelCls}>Hình dạng (Shape)</label>
-                            <select
-                              value={del.shapeVariant || 'rectangle'}
-                              onChange={(e) => updateNodeElement((el) => (el.shapeVariant = e.target.value))}
-                              className={inputCls}
-                            >
-                              <option value="rectangle">Chữ nhật bo góc</option>
-                              <option value="pill">Viên thuốc (Pill)</option>
-                              <option value="circle">Hình tròn / Elip</option>
-                              <option value="arch">Vòm cung (Arch)</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label className={labelCls}>Bo góc (px)</label>
-                            <input
-                              type="number"
-                              min={0}
-                              max={120}
-                              value={parseInt(del.borderRadius || '16', 10) || 16}
-                              onChange={(e) => updateNodeElement((el) => (el.borderRadius = `${e.target.value}px`))}
-                              className={inputCls}
-                            />
-                          </div>
-                        </div>
-
-                        <SliderInput
-                          label="Độ đục nền (Opacity %)"
-                          value={Math.round((del.opacity ?? 0.9) * 100)}
-                          min={0}
-                          max={100}
-                          step={5}
-                          unit="%"
-                          onChange={(v) => updateNodeElement((el) => (el.opacity = v / 100))}
-                        />
-
-                        <SliderInput
-                          label="Kính mờ (Backdrop Blur px)"
-                          value={del.backdropBlur ?? 0}
-                          min={0}
-                          max={24}
-                          step={2}
-                          unit="px"
-                          onChange={(v) => updateNodeElement((el) => (el.backdropBlur = v))}
-                        />
-
-                        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200/80">
-                          <div>
-                            <label className={labelCls}>Viền khung</label>
-                            <select
-                              value={del.borderStyle || 'none'}
-                              onChange={(e) => updateNodeElement((el) => (el.borderStyle = e.target.value))}
-                              className={inputCls}
-                            >
-                              <option value="none">Không viền</option>
-                              <option value="solid">Viền liền (Solid)</option>
-                              <option value="dashed">Viền đứt (Dashed)</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label className={labelCls}>Đổ bóng (Shadow)</label>
-                            <select
-                              value={del.shadow || 'none'}
-                              onChange={(e) => updateNodeElement((el) => (el.shadow = e.target.value))}
-                              className={inputCls}
-                            >
-                              <option value="none">Không có</option>
-                              <option value="soft">Nhẹ (Soft)</option>
-                              <option value="medium">Vừa (Medium)</option>
-                              <option value="strong">Đậm 3D (Strong)</option>
-                              <option value="glow">Phát sáng (Glow)</option>
-                            </select>
-                          </div>
-                        </div>
-
-                        {del.borderStyle && del.borderStyle !== 'none' && (
                           <div className="grid grid-cols-2 gap-2">
                             <div>
-                              <label className={labelCls}>Độ dày viền (px)</label>
+                              <label className={labelCls}>Kiểu đường kẻ</label>
+                              <select
+                                value={del.dividerStyle || 'solid'}
+                                onChange={(e) => updateNodeElement((el) => (el.dividerStyle = e.target.value))}
+                                className={inputCls}
+                              >
+                                <option value="solid">Nét liền (Solid)</option>
+                                <option value="dashed">Nét đứt (Dashed)</option>
+                                <option value="dotted">Nét chấm (Dotted)</option>
+                                <option value="gradient-fade">Mờ dần 2 đầu (Fade)</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className={labelCls}>Độ dày (px)</label>
                               <input
                                 type="number"
                                 min={1}
-                                max={12}
-                                value={del.borderWidth ?? 1}
-                                onChange={(e) => updateNodeElement((el) => (el.borderWidth = Number(e.target.value)))}
+                                max={16}
+                                value={del.thickness ?? 2}
+                                onChange={(e) => updateNodeElement((el) => (el.thickness = Number(e.target.value)))}
                                 className={inputCls}
                               />
                             </div>
-                            <BrandColorControl
-                              label="Màu viền"
-                              value={del.borderColor || '#e2e8f0'}
-                              brandColors={doc.brandColors}
-                              onChange={(c) => updateNodeElement((el) => (el.borderColor = c))}
+                          </div>
+                          <SliderInput
+                            label="Chiều rộng đường kẻ (%)"
+                            value={del.widthPercent ?? 100}
+                            min={10}
+                            max={100}
+                            step={5}
+                            unit="%"
+                            onChange={(v) => updateNodeElement((el) => (el.widthPercent = v))}
+                          />
+                          <SliderInput
+                            label="Độ rõ (Opacity %)"
+                            value={Math.round((del.opacity ?? 1) * 100)}
+                            min={10}
+                            max={100}
+                            step={5}
+                            unit="%"
+                            onChange={(v) => updateNodeElement((el) => (el.opacity = v / 100))}
+                          />
+                        </div>
+                      )}
+
+                      {!isSpacer && !isDivider && (
+                        <div className="space-y-3 bg-slate-50/80 p-3 rounded-xl border border-slate-200">
+                          <BrandColorControl
+                            label="Màu nền khối / Hình khối"
+                            value={del.color || '#ffffff'}
+                            brandColors={doc.brandColors}
+                            allowTransparent
+                            onChange={(c) => updateNodeElement((el) => (el.color = c))}
+                          />
+
+                          <div>
+                            <label className={labelCls}>Hoặc Gradient nền khối</label>
+                            <select
+                              value={del.gradient || ''}
+                              onChange={(e) => updateNodeElement((el) => (el.gradient = e.target.value))}
+                              className={inputCls}
+                            >
+                              <option value="">-- Không dùng Gradient --</option>
+                              {STUDIO_GRADIENT_PRESETS.map((g) => (
+                                <option key={g.label} value={g.value}>
+                                  {g.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <MediaUploadField
+                              label="Hoặc Ảnh nền khối (Chọn từ Thư viện / Dán Link URL)"
+                              value={del.backgroundImage || mediaUrl(selectedNode.media.backgroundImage) || ''}
+                              defaultFolderId="anh-nen-portal"
+                              alwaysShowUrlInput
+                              accept="image/*"
+                              onChange={(url: string) => {
+                                onUpdateDocument((d) => {
+                                  const n = propertyNode(d);
+                                  if (n) {
+                                    setNodeMedia(n, 'backgroundImage', url);
+                                    (n.element as any).backgroundImage = url;
+                                  }
+                                });
+                              }}
                             />
                           </div>
-                        )}
-                      </div>
-                    )}
 
-                    {isSpacer && (
-                      <SliderInput
-                        label="Chiều cao khoảng trắng (px)"
-                        value={parseInt(del.height || '24', 10) || 24}
-                        min={8}
-                        max={200}
-                        step={4}
-                        onChange={(v) => {
-                          updateNodeElement((el) => (el.height = `${v}px`));
-                          updateNodeLayout('height', v);
-                        }}
-                      />
-                    )}
-                  </div>
-                );
-              })()}
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className={labelCls}>Hình dạng (Shape)</label>
+                              <select
+                                value={del.shapeVariant || 'rectangle'}
+                                onChange={(e) => updateNodeElement((el) => (el.shapeVariant = e.target.value))}
+                                className={inputCls}
+                              >
+                                <option value="rectangle">Chữ nhật bo góc</option>
+                                <option value="pill">Viên thuốc (Pill)</option>
+                                <option value="circle">Hình tròn / Elip</option>
+                                <option value="arch">Vòm cung (Arch)</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className={labelCls}>Bo góc (px)</label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={120}
+                                value={parseInt(del.borderRadius || '16', 10) || 16}
+                                onChange={(e) => updateNodeElement((el) => (el.borderRadius = `${e.target.value}px`))}
+                                className={inputCls}
+                              />
+                            </div>
+                          </div>
+
+                          <SliderInput
+                            label="Độ đục nền (Opacity %)"
+                            value={Math.round((del.opacity ?? 0.9) * 100)}
+                            min={0}
+                            max={100}
+                            step={5}
+                            unit="%"
+                            onChange={(v) => updateNodeElement((el) => (el.opacity = v / 100))}
+                          />
+
+                          <SliderInput
+                            label="Kính mờ (Backdrop Blur px)"
+                            value={del.backdropBlur ?? 0}
+                            min={0}
+                            max={24}
+                            step={2}
+                            unit="px"
+                            onChange={(v) => updateNodeElement((el) => (el.backdropBlur = v))}
+                          />
+
+                          <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200/80">
+                            <div>
+                              <label className={labelCls}>Viền khung</label>
+                              <select
+                                value={del.borderStyle || 'none'}
+                                onChange={(e) => updateNodeElement((el) => (el.borderStyle = e.target.value))}
+                                className={inputCls}
+                              >
+                                <option value="none">Không viền</option>
+                                <option value="solid">Viền liền (Solid)</option>
+                                <option value="dashed">Viền đứt (Dashed)</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className={labelCls}>Đổ bóng (Shadow)</label>
+                              <select
+                                value={del.shadow || 'none'}
+                                onChange={(e) => updateNodeElement((el) => (el.shadow = e.target.value))}
+                                className={inputCls}
+                              >
+                                <option value="none">Không có</option>
+                                <option value="soft">Nhẹ (Soft)</option>
+                                <option value="medium">Vừa (Medium)</option>
+                                <option value="strong">Đậm 3D (Strong)</option>
+                                <option value="glow">Phát sáng (Glow)</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          {del.borderStyle && del.borderStyle !== 'none' && (
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className={labelCls}>Độ dày viền (px)</label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={12}
+                                  value={del.borderWidth ?? 1}
+                                  onChange={(e) => updateNodeElement((el) => (el.borderWidth = Number(e.target.value)))}
+                                  className={inputCls}
+                                />
+                              </div>
+                              <BrandColorControl
+                                label="Màu viền"
+                                value={del.borderColor || '#e2e8f0'}
+                                brandColors={doc.brandColors}
+                                onChange={(c) => updateNodeElement((el) => (el.borderColor = c))}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {isSpacer && (
+                        <SliderInput
+                          label="Chiều cao khoảng trắng (px)"
+                          value={parseInt(del.height || '24', 10) || 24}
+                          min={8}
+                          max={200}
+                          step={4}
+                          onChange={(v) => {
+                            updateNodeElement((el) => (el.height = `${v}px`));
+                            updateNodeLayout('height', v);
+                          }}
+                        />
+                      )}
+                    </div>
+                  );
+                })()}
             </div>
           ) : activeSection ? (
             /* ========================================================================= */
@@ -3844,35 +3824,32 @@ export default function CmsRightSidebar({
                         <button
                           type="button"
                           onClick={() => updateBackground((b) => (b.bgMode = 'solid'))}
-                          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
-                            (bg.bgMode || 'solid') === 'solid' && !bgImage
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${(bg.bgMode || 'solid') === 'solid' && !bgImage
                               ? 'bg-blue-600 text-white'
                               : 'text-slate-600 hover:bg-slate-100'
-                          }`}
+                            }`}
                         >
                           Màu đơn
                         </button>
                         <button
                           type="button"
                           onClick={() => updateBackground((b) => (b.bgMode = 'gradient'))}
-                          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
-                            bg.bgMode === 'gradient'
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${bg.bgMode === 'gradient'
                               ? 'bg-blue-600 text-white'
                               : 'text-slate-600 hover:bg-slate-100'
-                          }`}
+                            }`}
                         >
                           Gradient
                         </button>
                         <button
                           type="button"
                           onClick={() => updateBackground((b) => (b.bgMode = 'image'))}
-                          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
-                            bg.bgMode === 'image' || (bgImage && bg.bgMode !== 'gradient')
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${bg.bgMode === 'image' || (bgImage && bg.bgMode !== 'gradient')
                               ? 'bg-blue-600 text-white'
                               : 'text-slate-600 hover:bg-slate-100'
-                          }`}
+                            }`}
                         >
-                           Ảnh nền
+                          Ảnh nền
                         </button>
                       </div>
                     </div>

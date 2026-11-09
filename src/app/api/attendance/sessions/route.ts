@@ -1,3 +1,4 @@
+import {readMeetingSettings,writeMeetingSettings,meetingSettingsInput,enforceManagedMeetingScope,rememberFallbackMeetingSettings} from '@/lib/attendance/meeting-settings';
 import { withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -45,6 +46,7 @@ async function handleGET(req: NextRequest) {
       const totalWarnings = s.registrations.reduce((acc, r) => acc + (r.warningCount || 0), 0);
 
       return {
+        ...(await readMeetingSettings(prisma,s.id)),
         id: s.id,
         name: s.name,
         location: s.location,
@@ -99,15 +101,26 @@ async function handlePOST(req: NextRequest) {
   if (!authenticateRequest(req)) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   try {
     const body = await req.json();
+    if(!body||typeof body!=='object'||Array.isArray(body))throw new AttendanceInputError('Dữ liệu buổi họp không hợp lệ.');
+    if(body.attendanceEnabled!==undefined&&typeof body.attendanceEnabled!=='boolean')throw new AttendanceInputError('Công tắc điểm danh không hợp lệ.');
+    let settings;
+    try {
+      settings = meetingSettingsInput(body);
+    } catch (error) {
+      throw new AttendanceInputError(error instanceof Error ? error.message : 'Cấu hình buổi họp không hợp lệ.', 400);
+    }
     const data = validateSessionInput(body);
+    try{enforceManagedMeetingScope(data,settings);}catch(error){throw new AttendanceInputError(error instanceof Error?error.message:'Phạm vi mạng không hợp lệ.');}
     const session = await prisma.$transaction(async tx => {
       await lockAttendanceSchedules(tx, [data]);
-      await validateSessionRelations(tx, data);
+      await validateSessionRelations(tx, data, undefined, settings.attendanceEnabled);
       const created = await tx.attendanceSession.create({ data });
+      rememberFallbackMeetingSettings(created.id, settings);
+      if(tx.systemSetting)await writeMeetingSettings(tx,created.id,settings);
       await tx.attendanceLog.create({ data: { sessionId: created.id, type: 'SESSION_START', message: `Khởi tạo buổi điểm danh "${created.name}".`, details: { status: created.status } } });
       return created;
     }, { isolationLevel: 'ReadCommitted' });
-    return NextResponse.json({ success: true, data: session });
+    return NextResponse.json({ success: true, data: {...session,...settings} });
   } catch (error) {
     if (error instanceof AttendanceInputError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     console.error('[api/attendance/sessions POST] Error:', error);

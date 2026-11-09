@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 const fixture = vi.hoisted(() => ({
   targets: [] as any[],
@@ -8,6 +8,7 @@ const fixture = vi.hoisted(() => ({
   history: vi.fn(),
   call: vi.fn(),
 }));
+vi.mock("@/lib/redis", () => ({redis:{lrange:async()=>[]}}));
 vi.mock("@/lib/prisma", () => ({
   prisma: { monitoringTarget: { findMany: fixture.findMany } },
 }));
@@ -49,7 +50,10 @@ import {
 import { metricSeries } from "@/lib/monitor/metric-series";
 const req = (path: string) =>
   new NextRequest("http://localhost/api/monitor/" + path);
+afterEach(()=>vi.unstubAllEnvs());
 beforeEach(() => {
+  vi.stubEnv("ZABBIX_API_URL", "http://zabbix.test");
+  vi.stubEnv("ZABBIX_API_TOKEN", "test");
   vi.clearAllMocks();
   fixture.cacheKeys.length = 0;
   fixture.targets = [

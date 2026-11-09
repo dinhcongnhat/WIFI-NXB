@@ -5,7 +5,8 @@ import { normalizeStoredMedia } from '@/lib/template-publishing';
 import { prisma } from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
 
-async function handleGET(req: NextRequest, { params }: { params: { id: string } }) {
+async function handleGET(req: NextRequest, { params: routeParams }: { params: Promise<{ id: string }> }) {
+  const params = await routeParams;
   if (!authenticateRequest(req)) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   try {
     if (!await prisma.template.findUnique({ where: { id: params.id }, select: { id: true } })) return NextResponse.json({ success: false, error: 'Template not found' }, { status: 404 });

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 const mocks = vi.hoisted(() => ({
-  auth: vi.fn(), watched: vi.fn(), setWatched: vi.fn(),
+  skipStore:new Map<string,string>(), auth: vi.fn(), watched: vi.fn(), setWatched: vi.fn(),
   db: {
     admin: { findUnique: vi.fn() },
     attendanceSession: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), count: vi.fn() },
@@ -14,12 +14,13 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/prisma', () => ({ prisma: mocks.db }));
 vi.mock('@/lib/auth', () => ({ authenticateRequest: mocks.auth }));
-vi.mock('@/lib/redis', () => ({ isVideoWatched: mocks.watched, setVideoWatched: mocks.setWatched }));
+vi.mock('@/lib/redis', () => ({ redis:{get:vi.fn(async(key:string)=>mocks.skipStore.get(key)||null),set:vi.fn(async(key:string,value:string)=>{mocks.skipStore.set(key,value);return 'OK';})}, isVideoWatched: mocks.watched, setVideoWatched: mocks.setWatched }));
 vi.mock('@/lib/template-publishing', () => ({ normalizeStoredMedia: (v: unknown) => v }));
 vi.mock('@/lib/attendance/monitor', () => ({ broadcastSessionUpdate: vi.fn() }));
 vi.mock('@/lib/unifi', () => ({ UnifiClient: class {} }));
 vi.mock('@/lib/settings', () => ({ getUnifiClientFromRequest: vi.fn(async () => { throw new Error('Controller unavailable in isolated route test'); }) }));
 import { GET as portal } from '@/app/api/portal/route';
+import {POST as skipAttendance} from '@/app/api/attendance/portal/skip/route';
 import { POST as submit } from '@/app/api/attendance/portal/submit/route';
 import { POST as create, GET as list } from '@/app/api/attendance/sessions/route';
 import { PATCH as update, DELETE as remove } from '@/app/api/attendance/sessions/[id]/route';
@@ -33,7 +34,9 @@ const session = { id: 'meeting', name: 'Meeting', ssid: 'Office', unifiSite: 'de
 const template = (id: string, gate = 'attendance_gate') => ({ id, name: id, layoutJson: { draft: true }, publishedRevisionId: `rev-${id}`, publishedRevision: { id: `rev-${id}`, layoutJson: { elements: [{ id: 'gate', type: gate, enabled: true }] } } });
 const req = (url: string, body?: unknown) => new NextRequest(`http://localhost${url}`, body === undefined ? undefined : { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
 beforeEach(() => {
-  vi.resetAllMocks();
+  vi.clearAllMocks();
+  mocks.skipStore.clear();
+  mocks.watched.mockReset();
   mocks.auth.mockReturnValue({ id: 'admin', username: 'admin' });
   mocks.db.admin.findUnique.mockResolvedValue({id:'admin',username:'admin',role:'ADMIN',disabled:false});
   mocks.db.attendanceSession.findMany.mockResolvedValue([]);
@@ -51,6 +54,20 @@ beforeEach(() => {
   mocks.db.$transaction.mockImplementation(async (fn: any) => fn(mocks.db));
 });
 describe('attendance/public route safety', () => {
+  it('guest attendance skip authorizes only attendance and still requires the published video',async()=>{
+    mocks.db.attendanceSession.findMany.mockResolvedValue([session]);
+    mocks.db.template.findUnique.mockResolvedValue({...template('direct'),publishedRevision:{id:'rev-direct',layoutJson:{elements:[{type:'video_gate',enabled:true},{type:'attendance_gate',enabled:true}]}}});
+    const data=(await(await portal(req('/api/portal?ssid=Office&mac=aa'))).json()).data;
+    expect((await skipAttendance(req('/api/attendance/portal/skip',{portalSessionId:data.portalSessionId,mac:'aa',ssid:'Office'}))).status).toBe(200);
+    const connection=()=>connect(req(`/api/connect?ssid=Office&mac=aa&portalSessionId=${encodeURIComponent(data.portalSessionId)}&trial=http://192.168.1.1/login`));
+    expect((await connection()).status).toBe(403);
+    mocks.watched.mockResolvedValue(true);
+    expect((await connection()).status).toBe(302);
+    expect(mocks.db.attendanceRegistration.create).not.toHaveBeenCalled();
+    expect(mocks.db.attendanceLog.create).not.toHaveBeenCalled();
+    expect(mocks.setWatched).not.toHaveBeenCalled();
+  });
+
   it('does not expose an unrelated ACTIVE meeting when SSID is absent', async () => {
     mocks.db.attendanceSession.findFirst.mockResolvedValue(session);
     const response = await portal(req('/api/portal?mac=aa'));
@@ -82,15 +99,15 @@ describe('attendance/public route safety', () => {
     mocks.auth.mockReturnValue(null);
     expect((await list(req('/api/attendance/sessions'))).status).toBe(401);
     expect((await create(req('/api/attendance/sessions', {}))).status).toBe(401);
-    expect((await update(req('/api/attendance/sessions/meeting', {}), { params: { id: 'meeting' } })).status).toBe(401);
-    expect((await remove(req('/api/attendance/sessions/meeting'), { params: { id: 'meeting' } })).status).toBe(401);
+    expect((await update(req('/api/attendance/sessions/meeting', {}), { params: Promise.resolve({ id: 'meeting' }) })).status).toBe(401);
+    expect((await remove(req('/api/attendance/sessions/meeting'), { params: Promise.resolve({ id: 'meeting' }) })).status).toBe(401);
   });
   it('validates update date order through the same create rules', async () => {
-    const response = await update(req('/api/attendance/sessions/meeting', { endTime: '2000-01-01T00:00:00Z' }), { params: { id: 'meeting' } });
+    const response = await update(req('/api/attendance/sessions/meeting', { endTime: '2000-01-01T00:00:00Z' }), { params: Promise.resolve({ id: 'meeting' }) });
     expect(response.status).toBe(400);
   });
   it('preserves legacy formSchema when editing and writes the optional direct template', async () => {
-    const response = await update(req('/api/attendance/sessions/meeting', { templateId: 'new', campaignId: null, name: 'New name' }), { params: { id: 'meeting' } });
+    const response = await update(req('/api/attendance/sessions/meeting', { templateId: 'new', campaignId: null, name: 'New name' }), { params: Promise.resolve({ id: 'meeting' }) });
     expect(response.status).toBe(200);
     const saved = (await response.json()).data;
     expect(saved.templateId).toBe('new');
@@ -100,11 +117,11 @@ describe('attendance/public route safety', () => {
   it('rejects activation when direct template lacks a published enabled attendance gate', async () => {
     mocks.db.attendanceSession.findUnique.mockResolvedValue({ ...session, status: 'READY' });
     mocks.db.template.findUnique.mockResolvedValue({ ...template('direct'), publishedRevision: null });
-    expect((await update(req('/api/attendance/sessions/meeting', { status: 'ACTIVE' }), { params: { id: 'meeting' } })).status).toBe(400);
+    expect((await update(req('/api/attendance/sessions/meeting', { status: 'ACTIVE' }), { params: Promise.resolve({ id: 'meeting' }) })).status).toBe(400);
   });
   it('blocks deleting a directly referenced template', async () => {
     mocks.db.attendanceSession.count.mockResolvedValue(1);
-    expect((await deleteTemplate(req('/api/templates/direct'), { params: { id: 'direct' } })).status).toBe(409);
+    expect((await deleteTemplate(req('/api/templates/direct'), { params: Promise.resolve({ id: 'direct' }) })).status).toBe(409);
   });
   it('rejects arbitrary announcement IDs as video completion sessions', async () => {
     expect((await complete(req('/api/video-complete', { sessionId: 'announcement-id', mac: 'aa' }))).status).toBe(400);
@@ -120,8 +137,8 @@ describe('attendance/public route safety', () => {
   });
   it('protects registration reads and device changes with admin auth', async () => {
     mocks.auth.mockReturnValue(null);
-    expect((await registrations(req('/api/attendance/sessions/meeting/registrations'), { params: { id: 'meeting' } })).status).toBe(401);
-    expect((await changeRegistration(req('/api/attendance/sessions/meeting/registrations', {}), { params: { id: 'meeting' } })).status).toBe(401);
+    expect((await registrations(req('/api/attendance/sessions/meeting/registrations'), { params: Promise.resolve({ id: 'meeting' }) })).status).toBe(401);
+    expect((await changeRegistration(req('/api/attendance/sessions/meeting/registrations', {}), { params: Promise.resolve({ id: 'meeting' }) })).status).toBe(401);
   });
   it('refuses an activation on a template whose only video settings are draft settings', async () => {
     const video = { ...template('draft-video'), layoutJson: { elements: [{ type: 'video_gate', enabled: true }] } };
@@ -152,6 +169,15 @@ describe('attendance/public route safety', () => {
     expect(response.status).toBe(400);
     expect(mocks.setWatched).not.toHaveBeenCalled();
   });
+  it('closes existing intervals when attendance is switched off without ending the meeting',async()=>{
+    const joinedAt=new Date(Date.now()-60000);
+    mocks.db.attendanceSession.findUnique.mockResolvedValue({...session,registrations:[{id:'reg',intervals:[{id:'interval',joinedAt}]}]});
+    mocks.db.attendanceInterval.update.mockImplementation(async({data}:any)=>({id:'interval',joinedAt,...data}));
+    const response=await update(req('/api/attendance/sessions/meeting',{attendanceEnabled:false}),{params:Promise.resolve({id:'meeting'})});
+    expect(response.status).toBe(200);
+    expect(mocks.db.attendanceInterval.update).toHaveBeenCalledWith(expect.objectContaining({where:{id:'interval'},data:expect.objectContaining({leftAt:expect.any(Date)})}));
+    expect((await response.json()).data.status).toBe('ACTIVE');
+  });
   it('closes intervals and ends a meeting as one transaction', async () => {
     const joinedAt = new Date(Date.now() - 60000);
     const current = { ...session, registrations: [{ id: 'reg', intervals: [{ id: 'interval', joinedAt }] }] };
@@ -160,7 +186,7 @@ describe('attendance/public route safety', () => {
     mocks.db.attendanceSession.findUnique.mockResolvedValue(current);
     mocks.db.$transaction.mockImplementation(async (fn: any) => { transactional = true; const result = await fn(mocks.db); transactional = false; return result; });
     mocks.db.attendanceInterval.update.mockImplementation(async ({ data }: any) => { expect(transactional).toBe(true); savedLeftAt = data.leftAt; return data; });
-    const response = await update(req('/api/attendance/sessions/meeting', { status: 'ENDED' }), { params: { id: 'meeting' } });
+    const response = await update(req('/api/attendance/sessions/meeting', { status: 'ENDED' }), { params: Promise.resolve({ id: 'meeting' }) });
     expect(response.status).toBe(200);
     const data = (await response.json()).data;
     expect(data.status).toBe('ENDED');
@@ -198,10 +224,10 @@ describe('attendance/public route safety', () => {
     mocks.db.attendanceRegistration.findFirst.mockResolvedValue({ id: 'registration' });
     expect((await connect(req('/api/connect?ssid=Office&mac=aa&trial=http://192.168.1.1/login'))).status).toBe(403);
   });
-  it('matches exactly one scheduled network meeting when the router cannot supply an AP', async () => {
+  it('does not match an AP-scoped meeting when the router cannot supply an AP', async () => {
     mocks.db.attendanceSession.findMany.mockResolvedValue([{ ...session, targetApMacs: ['ap-room'] }]);
     const data = (await (await portal(req('/api/portal?ssid=Office&mac=aa'))).json()).data;
-    expect(data.attendanceSession?.id).toBe('meeting');
+    expect(data.attendanceSession).toBeNull();
   });
   it('refuses ambiguous AP-less meeting enrollment and authorization', async () => {
     mocks.db.attendanceSession.findMany.mockResolvedValue([{ ...session, targetApMacs: ['ap-one'] }, { ...session, id: 'second', targetApMacs: ['ap-two'] }]);
@@ -238,7 +264,7 @@ describe('attendance/public route safety', () => {
     candidate.publishedRevision.layoutJson = { schemaVersion: 2, variants: { mobile: variant(false), tablet: variant(false), desktop: variant(true) } } as any;
     mocks.db.attendanceSession.findUnique.mockResolvedValue({ ...session, status: 'READY' });
     mocks.db.template.findUnique.mockResolvedValue(candidate);
-    expect((await update(req('/api/attendance/sessions/meeting', { status: 'ACTIVE' }), { params: { id: 'meeting' } })).status).toBe(400);
+    expect((await update(req('/api/attendance/sessions/meeting', { status: 'ACTIVE' }), { params: Promise.resolve({ id: 'meeting' }) })).status).toBe(400);
   });
 
   it('does not authorize an empty fallback token without a resolved published portal', async () => {
@@ -259,14 +285,14 @@ describe('meeting management and month filters',()=>{
  });
  it('allows correcting an ended meeting name while preserving sealed network configuration',async()=>{
   mocks.db.attendanceSession.findUnique.mockResolvedValue({...session,status:'ENDED'});
-  expect((await update(req('/api/attendance/sessions/meeting',{name:'Tên đã sửa'}),{params:{id:'meeting'}})).status).toBe(200);
-  expect((await update(req('/api/attendance/sessions/meeting',{ssid:'Other'}),{params:{id:'meeting'}})).status).toBe(409);
+  expect((await update(req('/api/attendance/sessions/meeting',{name:'Tên đã sửa'}),{params:Promise.resolve({id:'meeting'})})).status).toBe(200);
+  expect((await update(req('/api/attendance/sessions/meeting',{ssid:'Other'}),{params:Promise.resolve({id:'meeting'})})).status).toBe(409);
  });
  it('requires ending active meetings before deletion but supports deletion of ended meetings with history',async()=>{
-  expect((await remove(req('/api/attendance/sessions/meeting'),{params:{id:'meeting'}})).status).toBe(409);
+  expect((await remove(req('/api/attendance/sessions/meeting'),{params:Promise.resolve({id:'meeting'})})).status).toBe(409);
   expect(mocks.db.attendanceSession.delete).not.toHaveBeenCalled();
   mocks.db.attendanceSession.findUnique.mockResolvedValue({...session,status:'ENDED',registrations:[{id:'existing'}]});
-  expect((await remove(req('/api/attendance/sessions/meeting'),{params:{id:'meeting'}})).status).toBe(200);
+  expect((await remove(req('/api/attendance/sessions/meeting'),{params:Promise.resolve({id:'meeting'})})).status).toBe(200);
   expect(mocks.db.attendanceSession.delete).toHaveBeenCalledWith({where:{id:'meeting'}});
  });
 });

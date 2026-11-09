@@ -2,7 +2,8 @@ import { NextRequest,NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { withPermission,getIdentity,AccessError } from '@/lib/api-access';
 import { publicConnection } from '@/lib/network/connections';
-export const DELETE=withPermission('admin',async(req:NextRequest,{params}:{params:{id:string}})=>{
+export const DELETE=withPermission('admin',async(req:NextRequest,{params: routeParams}:{params:Promise<{id:string}>})=>{
+  const params = await routeParams;
  const actor=await getIdentity(req);
  await prisma.$transaction(async tx=>{
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('network-connections'))`;

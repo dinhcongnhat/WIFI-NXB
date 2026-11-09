@@ -1,3 +1,5 @@
+import {apOperations} from './operations';
+import {collectDhcpOperations,collectWorkerOperations,collectCertificateOperations} from './operations-collector';
 import { prisma } from "@/lib/prisma";
 import { redis } from "@/lib/redis";
 import { resolveConnection } from "@/lib/network/connections";
@@ -196,6 +198,7 @@ async function collectConnection(
       client.getInterfaces(),
     ]);
     if (!resource) throw new Error("Router resource endpoint unavailable");
+    await collectDhcpOperations(client,id,observation=>saveObservation(observation,assertLease));
     const metrics: Record<string, number | undefined> = {
       available: 1,
       "cpu.percent": finite(resource.cpuLoad),
@@ -314,6 +317,7 @@ async function collectConnection(
               ? 0
               : undefined;
         const metrics: Record<string, number | undefined> = {
+          ...apOperations(device),
           available: available,
           "cpu.percent": finite(device.cpuUsage ?? device.system_stats?.cpu),
           "memory.percent": finite(device.memUsage ?? device.system_stats?.mem),
@@ -548,6 +552,12 @@ export async function collectOnce() {
       } catch {
         errors.push(`${name} history push failed`);
       }
+    }
+    try {
+      await collectWorkerOperations(observation=>saveObservation(observation,assertLease));
+      await collectCertificateOperations(observation=>saveObservation(observation,assertLease));
+    } catch {
+      errors.push("Operational health collection failed");
     }
     try {
       await drainLogs();

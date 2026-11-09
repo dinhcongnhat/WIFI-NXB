@@ -1,0 +1,160 @@
+{
+  "image": "wifimarketing:portal-radio-roam-20261109",
+  "manifest": "sha256:7968c7215f9e6a9d43abe0eba25820ea983fa984aa4bb13c8b0aa74945782c25",
+  "startedAt": "2026-11-09T05:01:21Z",
+  "tests": {
+    "files": 64,
+    "passed": 805
+  },
+  "build": "passed",
+  "tsc": "passed",
+  "sourceHashesMatch": true,
+  "health": {
+    "at": "2026-11-09T05:02:06.786Z",
+    "status": [
+      {
+        "key": "campaign-roaming:status",
+        "value": {
+          "status": "healthy",
+          "lastRunAt": "2026-11-09T05:01:58.495Z",
+          "considered": 13,
+          "audited": 8,
+          "restored": 12,
+          "pending": 1,
+          "failed": 0,
+          "observerReads": 72,
+          "observerFailed": 0,
+          "observedStations": 101,
+          "durationMs": 12895
+        }
+      },
+      {
+        "key": "campaign-session:status",
+        "value": {
+          "status": "needs-attention",
+          "lastRunAt": "2026-11-09T05:01:59.881Z",
+          "revoked": 0,
+          "released": 0,
+          "waiting": 6,
+          "blocked": 11,
+          "failed": 0,
+          "authorizing": 0,
+          "deferred": 269,
+          "failureStages": {
+            "policy": 0,
+            "retarget": 0,
+            "release": 0,
+            "expire": 0,
+            "native-revoke": 0,
+            "native-readback": 0,
+            "cache-cleanup": 0,
+            "reconnect": 0
+          },
+          "failureReasons": {
+            "unknown-station": 0,
+            "ap-timeout": 0,
+            "controller-timeout": 0,
+            "revoke-readback": 0,
+            "controller-refused": 0,
+            "other": 0
+          }
+        }
+      },
+      {
+        "key": "campaign-prewarm:status",
+        "value": {
+          "status": "healthy",
+          "lastRunAt": "2026-11-09T05:01:58.482Z",
+          "apReads": 72,
+          "apFailed": 0,
+          "considered": 0,
+          "queued": 0,
+          "confirmed": 8960,
+          "pending": 0,
+          "failed": 0,
+          "remaining": 0,
+          "durationMs": 176
+        }
+      }
+    ],
+    "hints": {
+      "count": 104,
+      "agesMs": [
+        14601,
+        20720
+      ]
+    },
+    "http": [
+      {
+        "mac": "d2:e1:98:68:82:de",
+        "ip": "192.168.3.91",
+        "status": 200,
+        "ms": 3363,
+        "contentType": "application/captive+json",
+        "cacheControl": "private, no-store, no-cache, max-age=0, must-revalidate",
+        "body": {
+          "captive": false,
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=d2%3Ae1%3A98%3A68%3A82%3Ade&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3A7d%3A85&unifiSite=default",
+          "seconds-remaining": 3455
+        }
+      },
+      {
+        "mac": "b4:8c:9d:17:60:8f",
+        "ip": "192.168.0.128",
+        "status": 200,
+        "ms": 955,
+        "contentType": "application/captive+json",
+        "cacheControl": "private, no-store, no-cache, max-age=0, must-revalidate",
+        "body": {
+          "captive": false,
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=b4%3A8c%3A9d%3A17%3A60%3A8f&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3Ab8%3Ab0&unifiSite=default",
+          "seconds-remaining": 3450
+        }
+      }
+    ]
+  },
+  "negativeHttp": {
+    "at": "2026-11-09T05:02:10.158Z",
+    "candidates": 5,
+    "results": [
+      {
+        "mac": "e2:74:32:69:cc:ed",
+        "ip": "192.168.3.129",
+        "ap": "HL - T10",
+        "status": 200,
+        "ms": 3297,
+        "body": {
+          "captive": true,
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=e2%3A74%3A32%3A69%3Acc%3Aed&ssid=NXBST-2026&apMac=78%3A8a%3A20%3Af0%3Ae9%3A0f&unifiSite=default"
+        }
+      },
+      {
+        "mac": "b6:41:56:ef:60:f4",
+        "ip": "192.168.2.47",
+        "ap": "T7 - 701",
+        "status": 200,
+        "ms": 667,
+        "body": {
+          "captive": true,
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=b6%3A41%3A56%3Aef%3A60%3Af4&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3A9a%3A38&unifiSite=default"
+        }
+      }
+    ]
+  },
+  "reprobe": [
+    {
+      "action": "single-client-reprobe",
+      "mac": "06:d2:c9:b7:db:f8",
+      "ip": "192.168.3.141",
+      "ap": "HL - T9",
+      "at": "2026-11-09T04:50:21.107Z"
+    },
+    {
+      "completed": true,
+      "mac": "06:d2:c9:b7:db:f8",
+      "ip": "192.168.3.141",
+      "releasedAt": "2026-11-09T04:50:31.401Z"
+    }
+  ],
+  "physicalAcceptance": "Not yet confirmed; photographed MACs absent after reprobe"
+}

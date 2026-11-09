@@ -212,8 +212,7 @@ export class MikrotikClient {
           this.allowInsecure
         );
 
-        clearTimeout(timeout);
-
+        // The timeout covers response headers and the complete body.
         const text = await response.text();
         let payload: unknown = null;
 
@@ -242,13 +241,14 @@ export class MikrotikClient {
 
         return payload as T;
       } catch (error) {
-        clearTimeout(timeout);
         lastError = error instanceof Error ? error : new Error(String(error));
 
         const hasFallback = index < candidates.length - 1;
         if (!hasFallback) {
           break;
         }
+      } finally {
+        clearTimeout(timeout);
       }
     }
 

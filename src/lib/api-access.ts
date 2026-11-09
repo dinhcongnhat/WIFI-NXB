@@ -29,6 +29,8 @@ function checkWriteOrigin(req: NextRequest) {
   for(const value of [process.env.NEXT_PUBLIC_APP_URL,process.env.NEXT_PUBLIC_API_URL]){try{if(value)allowed.add(new URL(value).origin);}catch{}}
   if(!allowed.has(origin))throw new AccessError(403,'Nguồn yêu cầu không được phép.');
 }
+export function withPermission(level: Permission, handler: (req: NextRequest) => Promise<Response> | Response): (req: NextRequest, context?: any) => Promise<Response>;
+export function withPermission<C>(level: Permission, handler: (req: NextRequest, context: C) => Promise<Response> | Response): (req: NextRequest, context: C) => Promise<Response>;
 export function withPermission<C = any>(level: Permission, handler: (req: NextRequest, context: C) => Promise<Response> | Response) {
   return async function protectedHandler(req: NextRequest, context?: C): Promise<Response> {
     const started=Date.now();

@@ -1,0 +1,171 @@
+{
+  "verifiedAt": "2026-11-09T12:38:10.567932+00:00",
+  "image": "wifimarketing:rolling-reset-production-20261109-v2",
+  "digest": "sha256:e6790f785c467afa10b463813bd259f7ea3322fafd6336d2130c17839a18713e",
+  "startedAt": "2026-11-09T12:31:14.53882224Z",
+  "sourceFilesMatched": 484,
+  "tests": {
+    "passed": 1347,
+    "skipped": 7,
+    "failed": 0,
+    "log": "private/final-suite.log"
+  },
+  "browser": {
+    "passed": 14,
+    "failed": 0,
+    "log": "private/verified-image-browser.log",
+    "note": "Same UI hash as deployed v2; v2 changes the reset worker only."
+  },
+  "audit": {
+    "info": 0,
+    "low": 0,
+    "moderate": 0,
+    "high": 0,
+    "critical": 0,
+    "total": 0
+  },
+  "workReset": {
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "base": "13:00",
+    "firstSlot": "13:02",
+    "lastSlot": "13:21:30",
+    "maxJobsPerTick": 4,
+    "maxConcurrentPulsesPerAp": 1,
+    "holdMs": 10000,
+    "rolloutEpoch": "2026-11-09T12:21:51.637454+00:00"
+  },
+  "ports": [
+    {
+      "host": "127.0.0.1",
+      "port": 3000,
+      "open": true
+    },
+    {
+      "host": "127.0.0.1",
+      "port": 3001,
+      "open": true
+    },
+    {
+      "host": "127.0.0.1",
+      "port": 5432,
+      "open": true
+    },
+    {
+      "host": "127.0.0.1",
+      "port": 6379,
+      "open": true
+    },
+    {
+      "host": "127.0.0.1",
+      "port": 9000,
+      "open": true
+    },
+    {
+      "host": "127.0.0.1",
+      "port": 9001,
+      "open": true
+    },
+    {
+      "host": "192.168.1.253",
+      "port": 3000,
+      "open": false
+    },
+    {
+      "host": "192.168.1.253",
+      "port": 3001,
+      "open": false
+    },
+    {
+      "host": "192.168.1.253",
+      "port": 5432,
+      "open": false
+    },
+    {
+      "host": "192.168.1.253",
+      "port": 6379,
+      "open": false
+    },
+    {
+      "host": "192.168.1.253",
+      "port": 9000,
+      "open": false
+    },
+    {
+      "host": "192.168.1.253",
+      "port": 9001,
+      "open": false
+    }
+  ],
+  "workerStatus": {
+    "session": {
+      "status": "needs-attention",
+      "lastRunAt": "2026-11-09T12:38:02.116Z",
+      "revoked": 0,
+      "released": 0,
+      "waiting": 6,
+      "blocked": 10,
+      "failed": 0,
+      "authorizing": 0,
+      "deferred": 264,
+      "adopted": 0,
+      "adoptionPending": 128,
+      "adoptionPresentPending": 0,
+      "failureStages": {
+        "adoption": 0,
+        "policy": 0,
+        "retarget": 0,
+        "release": 0,
+        "expire": 0,
+        "native-revoke": 0,
+        "native-readback": 0,
+        "cache-cleanup": 0,
+        "reconnect": 0
+      },
+      "failureReasons": {
+        "unknown-station": 0,
+        "ap-timeout": 0,
+        "controller-timeout": 0,
+        "revoke-readback": 0,
+        "controller-refused": 0,
+        "other": 0
+      }
+    },
+    "roaming": {
+      "status": "healthy",
+      "lastRunAt": "2026-11-09T12:37:58.734Z",
+      "considered": 9,
+      "audited": 8,
+      "restored": 8,
+      "pending": 1,
+      "failed": 0,
+      "observerReads": 73,
+      "observerFailed": 0,
+      "observedStations": 31,
+      "durationMs": 12343
+    },
+    "prewarm": {
+      "status": "healthy",
+      "lastRunAt": "2026-11-09T12:38:09.284Z",
+      "apReads": 73,
+      "apFailed": 0,
+      "considered": 0,
+      "queued": 0,
+      "confirmed": 9088,
+      "pending": 0,
+      "failed": 0,
+      "remaining": 0,
+      "durationMs": 175
+    }
+  },
+  "retainedConstraints": [
+    "No RF/SSID/DHCP/Option114 configuration changes",
+    "No manual client reset in this deployment",
+    "Historical unowned sessions remain unverified; no blind deletion"
+  ],
+  "manualFollowup": [
+    "Physical T3-305 link partner supports only10/100",
+    "Quarantined DHCP conflict owner absent",
+    "Admin MFA enrollment and management VLAN/trusted TLS",
+    "Real-device popup and new-connect latency at the next13:00 window"
+  ]
+}

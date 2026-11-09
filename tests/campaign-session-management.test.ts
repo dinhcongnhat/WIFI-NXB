@@ -43,3 +43,81 @@ it('processes other clients when the middle MAC lease stays busy and reports unq
  m.set.mockImplementation(async(key:string)=>key.endsWith(macs[1])?null:'OK');
  expect(await queueCampaignDisconnect('c1',{forceReauth:true})).toEqual({queued:2,notQueued:1});expect(m.rows.has('campaignHotspot:session:conn:s1:'+macs[2])).toBe(true);
 });
+it('sweeps ordinary native grants once per durable work-session boundary across restarts',async()=>{
+ const {resetWorkSessionCampaign}=await import('@/lib/network/campaign-session-management');
+ const time=Date.now(),boundary=time-1000,policy={version:1 as const,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:time-60000};m.rows.set('campaignHotspot:sessionPolicy:c1',{value:policy});
+ expect(await resetWorkSessionCampaign('c1',policy,boundary)).toEqual({queued:1,notQueued:0});
+ const writes=m.upsert.mock.calls.length;
+ expect(await resetWorkSessionCampaign('c1',policy,boundary)).toEqual({queued:0,notQueued:0});expect(m.upsert.mock.calls.length).toBe(writes);
+});
+it('does not reset newly authenticated guests when recovering a missed boundary',async()=>{
+ const boundary=Date.now()-30000,mac='aa:bb:cc:dd:ee:ff',key=`campaignHotspot:session:conn:s1:${mac}`;
+ m.rows.set(key,{key,value:{version:1,state:'active',campaignId:'c1',connectionId:'conn',site:'s1',wlanId:'w1',ssid:'Open',mac,apMac:'11:22:33:44:55:66',authorizedAt:boundary+1000,expiresAt:Date.now()+600000}});
+ m.find.mockResolvedValue([m.rows.get(key)]);
+ expect(await queueCampaignDisconnect('c1',{workSessionBoundary:boundary})).toEqual({queued:0,notQueued:0});expect(m.upsert).not.toHaveBeenCalled();
+});
+it('keeps work-session sweeps retryable after partial lock failure while preserving exemptions',async()=>{
+ const {resetWorkSessionCampaign}=await import('@/lib/network/campaign-session-management');
+ const boundary=Date.now()-1000,policy={version:1 as const,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:Date.now()-60000};m.rows.set('campaignHotspot:sessionPolicy:c1',{value:policy});
+ m.set.mockImplementation(async(key:string)=>key.endsWith('aa:bb:cc:dd:ee:ff')?null:'OK');
+ expect(await resetWorkSessionCampaign('c1',policy,boundary)).toEqual({queued:0,notQueued:1});expect(m.rows.has('campaignHotspot:workSessionReset:c1')).toBe(false);
+ m.set.mockResolvedValue('OK');expect(await resetWorkSessionCampaign('c1',policy,boundary)).toEqual({queued:1,notQueued:0});
+});
+it('adopts untracked native guests before the first boundary so their native grants can be capped',async()=>{
+ const {resetWorkSessionCampaign}=await import('@/lib/network/campaign-session-management');
+ const time=Date.now(),policy={version:1 as const,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:time};m.rows.set('campaignHotspot:sessionPolicy:c1',{value:policy});
+ expect(await resetWorkSessionCampaign('c1',policy,time-1000)).toEqual({queued:0,notQueued:0});
+ const ledger=m.rows.get('campaignHotspot:session:conn:s1:aa:bb:cc:dd:ee:ff');
+ expect(ledger?.value).toMatchObject({state:'active',campaignId:'c1',authorizedAt:time});expect(ledger?.value.expiresAt).toBeGreaterThan(time);
+ expect(ledger?.value.nativeExpiresAt).toBeUndefined();
+});
+it('does not adopt or sweep disabled or inactive campaigns from a stale worker snapshot',async()=>{
+ const {resetWorkSessionCampaign}=await import('@/lib/network/campaign-session-management');
+ const policy={version:1 as const,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:Date.now()-60000};
+ m.rows.set('campaignHotspot:sessionPolicy:c1',{value:{...policy,workSessionEnabled:false}});
+ expect(await resetWorkSessionCampaign('c1',policy,Date.now()-1000)).toEqual({queued:0,notQueued:0});expect(m.request).not.toHaveBeenCalled();
+ m.rows.set('campaignHotspot:sessionPolicy:c1',{value:policy});m.campaign.mockResolvedValue({...c,active:false});
+ expect(await resetWorkSessionCampaign('c1',policy,Date.now()-1000)).toEqual({queued:0,notQueued:0});expect(m.request).not.toHaveBeenCalled();
+});
+it('keeps approved devices outside activation adoption and scheduled boundary resets',async()=>{
+ const {resetWorkSessionCampaign}=await import('@/lib/network/campaign-session-management');const mac='aa:bb:cc:dd:ee:ff',key=`unifi:portal-exempt:conn:s1:${mac}`;
+ m.rows.set(key,{value:{version:1,connectionId:'conn',site:'s1',mac,ownerName:'A',deviceName:'Laptop',enabled:true,approvedAt:1,approvedBy:'admin',createdAt:1,updatedAt:1}});
+ const policy={version:1 as const,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:Date.now()-60000};m.rows.set('campaignHotspot:sessionPolicy:c1',{value:policy});
+ expect(await resetWorkSessionCampaign('c1',policy,Date.now()-1000)).toEqual({queued:0,notQueued:0});
+ expect(m.rows.has(`campaignHotspot:session:conn:s1:${mac}`)).toBe(false);
+});
+it('preserves a login completed against the newly published Reset epoch before its target lease',async()=>{
+ const mac='aa:bb:cc:dd:ee:ff',key=`campaignHotspot:session:conn:s1:${mac}`;
+ const write=m.upsert.getMockImplementation()!;
+ m.upsert.mockImplementation(async(args:any)=>{const row=await write(args);if(args.where.key==='campaignHotspot:reset:c1')m.rows.set(key,{key,value:{version:1,state:'active',campaignId:'c1',connectionId:'conn',site:'s1',wlanId:'w1',ssid:'Open',mac,apMac:'11:22:33:44:55:66',authorizedAt:Date.now(),expiresAt:Date.now()+600000,authorizationResetEpoch:args.create.value.epoch}});return row;});
+ expect(await queueCampaignDisconnect('c1',{forceReauth:true})).toEqual({queued:0,notQueued:0});expect(m.rows.get(key).value.state).toBe('active');
+});
+
+it('keeps the actual 13:00 boundary when an offline morning guest is queued by a late sweep',async()=>{
+ const boundary=Date.parse('2026-11-08T06:00:00Z'),mac='aa:bb:cc:dd:ee:ff',key=`campaignHotspot:session:conn:s1:${mac}`;
+ const old={version:1,state:'active',campaignId:'c1',connectionId:'conn',site:'s1',wlanId:'w1',ssid:'Open',mac,apMac:'11:22:33:44:55:66',authorizedAt:boundary-3600000,expiresAt:boundary};
+ m.rows.set(key,{key,value:old});m.find.mockResolvedValue([m.rows.get(key)]);m.request.mockResolvedValue({data:[]});
+ expect(await queueCampaignDisconnect('c1',{workSessionBoundary:boundary})).toEqual({queued:1,notQueued:0});expect(m.rows.get(key).value).toMatchObject({state:'pending',expiresAt:0,resetBoundaryAt:boundary});
+});
+it('does not zero all campaign ledgers at a scheduled base boundary when rolling mode is enabled',async()=>{
+ vi.stubEnv('UNIFI_WORK_RESET_ROLLING_ENABLED','true');
+ try{const {resetWorkSessionCampaign}=await import('@/lib/network/campaign-session-management');const policy={version:1 as const,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:1};m.rows.set('campaignHotspot:sessionPolicy:c1',{value:policy});expect(await resetWorkSessionCampaign('c1',policy,Date.now())).toEqual({queued:0,notQueued:0});expect(m.upsert).not.toHaveBeenCalled();expect(m.request).not.toHaveBeenCalled();}
+ finally{vi.unstubAllEnvs();}
+});
+
+it('performs the nightly campaign-wide sweep with rolling enabled, preserving new-period consent and ignoring noon',async()=>{
+ vi.useFakeTimers({toFake:['Date']});const night=Date.UTC(2026,10,9,17,59);vi.setSystemTime(night+60000);vi.stubEnv('UNIFI_WORK_RESET_ROLLING_ENABLED','true');vi.stubEnv('UNIFI_WORK_RESET_NIGHTLY_ENABLED','true');vi.stubEnv('UNIFI_WORK_RESET_NIGHTLY_STARTED_AT','2026-11-09T13:00:00Z');
+ const policy={version:1 as const,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:1};const mac='aa:bb:cc:dd:ee:ff',key='campaignHotspot:session:conn:s1:'+mac;
+ m.campaign.mockResolvedValue({...c,startTime:new Date(night-86400000),endTime:new Date(night+86400000)});m.effective.mockResolvedValue([{...c,startTime:new Date(night-86400000),endTime:new Date(night+86400000)}]);m.rows.set('campaignHotspot:sessionPolicy:c1',{value:policy});
+ m.rows.set(key,{key,value:{version:1,state:'active',campaignId:'c1',connectionId:'conn',site:'s1',wlanId:'w1',ssid:'Open',mac,apMac:'11:22:33:44:55:66',authorizedAt:night-60000,expiresAt:night+86400000}});m.find.mockImplementation(async()=>[m.rows.get(key)]);
+ try{const {resetWorkSessionCampaign}=await import('@/lib/network/campaign-session-management');expect(await resetWorkSessionCampaign('c1',policy,night)).toMatchObject({queued:1});expect(m.rows.get(key).value).toMatchObject({state:'pending',expiresAt:0,resetBoundaryAt:night});
+ const writes=m.upsert.mock.calls.length;await resetWorkSessionCampaign('c1',policy,night);expect(m.upsert.mock.calls.length).toBe(writes);
+ vi.setSystemTime(night+12*3600000);await resetWorkSessionCampaign('c1',policy,night+12*3600000);expect(m.upsert.mock.calls.length).toBe(writes);
+ }finally{vi.useRealTimers();vi.unstubAllEnvs();}
+});
+
+it('preserves the per-MAC nightly reset intent when a partial campaign sweep is retried',async()=>{
+ const boundary=Date.now()-60000;const mac='aa:bb:cc:dd:ee:ff',key='campaignHotspot:session:conn:s1:'+mac;
+ await queueCampaignDisconnect('c1',{workSessionBoundary:boundary});const original=structuredClone(m.rows.get(key).value),writes=m.upsert.mock.calls.length;
+ await queueCampaignDisconnect('c1',{workSessionBoundary:boundary});expect(m.upsert.mock.calls.length).toBe(writes);expect(m.rows.get(key).value).toEqual(original);
+});

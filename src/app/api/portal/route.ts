@@ -1,3 +1,4 @@
+import {markPortalActivity} from '@/lib/network/portal-recovery';
 import { NextRequest, NextResponse } from 'next/server';
 import { normalizeStoredMedia } from '@/lib/template-publishing';
 import { prisma } from '@/lib/prisma';
@@ -13,27 +14,41 @@ import {controllerRows} from '@/lib/network/campaign-hotspot';
 import {validGuestClient} from '@/lib/network/campaign-hotspot-policy';
 import {resolvePortalFallbackUrl} from '@/lib/redirect-url';
 import { GuestClientPendingError } from '@/lib/network/campaign-hotspot-policy';
+import {resumeTimedGuest} from '@/lib/network/campaign-session-roaming';
+import {readUnifiPortalAssociation} from '@/lib/network/unifi-portal-association';
+import {assertPortalRequestSource} from '@/lib/network/portal-source';
+import {createPortalRequestTiming} from '@/lib/portal-request-timing';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  const timing=createPortalRequestTiming('portal');
   try {
     const { searchParams } = new URL(req.url);
     const pickFirst = (...keys: string[]) => keys.map(key => searchParams.get(key)?.trim()).find(Boolean) || '';
     const ssid = pickFirst('ssid', 'SSID', 'ssid-name', 'called-station-id');
     const mac = pickFirst('mac', 'MAC', 'mac-address', 'macaddress', 'client-mac');
     const ip = pickFirst('ip', 'IP', 'ip-address', 'client-ip');
-    const apMac = pickFirst('apMac', 'ap-mac', 'ap', 'AP');
+    let apMac = pickFirst('apMac', 'ap-mac', 'ap', 'AP');
     const unifiSite = pickFirst('unifiSite', 'site');
+    if(unifiSite)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
     const templateId = unifiSite ? '' : pickFirst('templateId', 'template_id', 'template', 'id');
-    const unifi = unifiSite ? await inspectUnifiPortal({ mac, ssid, apMac, unifiSite },true) : null;
+    const unifi = unifiSite ? await timing.measure('context',()=>inspectUnifiPortal({ mac, ssid, apMac, unifiSite },true,true)) : null;
+    if(unifi)apMac=unifi.resolvedApMac||apMac;
+    if(unifi?.liveVerified)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
+    if(unifi)await markPortalActivity({connectionId:unifi.connectionId,site:unifiSite,mac}).catch(()=>{});
     if(unifi?.liveVerified && await readDeviceExemption({connectionId:unifi.connectionId,site:unifiSite,mac}) && !await isGuestResetRequired({connectionId:unifi.connectionId,site:unifiSite,mac})){
-      await authorizeTimedGuest({campaignId:unifi.campaign.id,connectionId:unifi.connectionId,site:unifiSite,wlanId:unifi.wlan._id,ssid,mac,apMac},unifi.client,new Date(unifi.campaign.endTime),async()=>validGuestClient({mac,ssid,apMac,unifiSite},controllerRows(await unifi.client.siteRequest('stat/sta')),unifiSite),true);
+      await timing.measure('authorization',()=>authorizeTimedGuest({campaignId:unifi.campaign.id,connectionId:unifi.connectionId,site:unifiSite,wlanId:unifi.wlan._id,ssid,mac,apMac},unifi.client,new Date(unifi.campaign.endTime),async()=>validGuestClient({mac,ssid,apMac,unifiSite},controllerRows(await unifi.client.siteRequest('stat/sta')),unifiSite),true));
       return NextResponse.json({success:true,data:{bypass:true,redirectUrl:normalizeRedirectUrl((unifi.campaign as {redirectUrl?:string|null}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)}},{headers:{'Cache-Control':'no-store'}});
+    }
+    if(unifi?.liveVerified){
+      const resumed=await timing.measure('authorization',()=>resumeTimedGuest({campaignId:unifi.campaign.id,connectionId:unifi.connectionId,site:unifiSite,wlanId:unifi.wlan._id,ssid,mac,apMac},unifi.client,new Date(unifi.campaign.endTime),confirm=>readUnifiPortalAssociation(unifi.client,unifi.connectionId,{mac,ssid,apMac,unifiSite},unifi.wlan._id,undefined,confirm)));
+      if(resumed==='authorized')return NextResponse.json({success:true,data:{bypass:true,redirectUrl:normalizeRedirectUrl((unifi.campaign as {redirectUrl?:string|null}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)}},{headers:{'Cache-Control':'no-store'}});
+      if(resumed==='pending')throw new GuestClientPendingError();
     }
     const preset = pickFirst('preset', 'presetId');
 
-    const runtime = await resolvePortalRuntime(prisma, {
+    const runtime = await timing.measure('context',()=>resolvePortalRuntime(prisma, {
       ssid,
       mac,
       apMac,
@@ -41,7 +56,7 @@ export async function GET(req: NextRequest) {
       campaignId: unifi?.campaign.id,
       unifiSite: pickFirst('unifiSite', 'site'),
       device: parseDevice(searchParams.get('device')),
-    });
+    }));
 
     if (unifi && runtime.campaign?.id !== unifi.campaign.id) throw new CampaignHotspotError('Portal campaign does not match the live network');
 
@@ -93,6 +108,6 @@ export async function GET(req: NextRequest) {
     if (error instanceof PortalContextError) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
     console.error('Portal API error:', error);
     return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
-  }
+  } finally {timing.finish();}
 }
 

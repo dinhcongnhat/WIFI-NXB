@@ -68,3 +68,7 @@ Xem [hướng dẫn danh mục, sơ đồ tổng, cổng AP và fullscreen](mikr
 Cập nhật vận hành 30/10/2026: AP nhiều hàng 4/6/8, nhánh MikroTik gọn, line fullscreen, menu chiến dịch và quản lý thiết bị đã triển khai; xem [báo cáo kiểm chứng](network-operations-2026-10-30.md).
 
 Cập nhật line và thẻ gọn 30/10/2026: sửa mất đầu nối khi cập nhật dữ liệu, tuyến xuống AP hai bên và thẻ client gần vuông; xem [kiểm chứng và triển khai](topology-compact-lines-2026-10-30.md).
+
+Cập nhật 08/11/2026: [Bố cục UniFi theo tầng, số phòng từ phải sang trái](topology-floors-2026-11-08.md), gồm hành lang/phòng họp và đối chiếu 73 AP thực tế.
+
+Cập nhật 08/11/2026: [Nguồn thông tin AP, RX/TX uplink, trạng thái LR và quản lý thiết bị](ap-controller-accuracy-2026-11-08.md).

@@ -11,7 +11,7 @@ import { prisma } from '../src/lib/prisma';
 
 test('draft and revision reads require authentication before database access', async () => {
   for (const route of [getDraft, getRevisions]) {
-    const response = await route(new NextRequest('http://localhost/api/templates/example'), { params: { id: 'example' } });
+    const response = await route(new NextRequest('http://localhost/api/templates/example'), { params: Promise.resolve({ id: 'example' }) });
     assert.equal(response.status, 401);
   }
 });

@@ -1,0 +1,280 @@
+--- a/src/lib/network/unifi-portal-association.ts
++++ b/src/lib/network/unifi-portal-association.ts
+@@ -15,10 +15,17 @@
+  if(!dump||normalizeMac(dump.mac)!==normalizeMac(context.apMac)||!Array.isArray(dump.vap_table))throw new CampaignHotspotError('AP identity does not match the WiFi connection',502);
+  const matches=dump.vap_table.flatMap((vap:Record<string,any>)=>Array.isArray(vap.sta_table)?vap.sta_table.filter((s:Record<string,any>)=>normalizeMac(s.mac)===normalizeMac(context.mac)).map((station:Record<string,any>)=>({vap,station})):[]);
+  if(!matches.length)throw new GuestClientPendingError();
+- if(matches.length!==1)throw new CampaignHotspotError('Ambiguous live AP association');
++ for(const {vap} of matches)if(!matchesGuestVap(vap,wlanId,controllerVaps)||normalizeSsid(vap.essid)!==normalizeSsid(context.ssid)||vap.up!==true||vap.state!=='RUN')throw new CampaignHotspotError('Live AP association does not match the campaign WLAN');
++ const ips=Array.from(new Set(matches.map(({station})=>station.ip).filter(ip=>typeof ip==='string'&&ip)));
++ if(matches.length>1){
++  // Older dual-band APs retain the same station on both radio control sockets.
++  // Guest enforcement is MAC/AP scoped. Coalesce distinct radios only when all
++  // attest the exact same WLAN and IP; never hide a conflicting identity.
++  const bssids=matches.map(({vap})=>normalizeMac(vap.bssid)),names=matches.map(({vap})=>vap.name);
++  if(ips.length>1||bssids.some(b=>!validMac(b))||new Set(bssids).size!==matches.length||names.some(n=>typeof n!=='string'||!/^(?:rai?|ath|wlan|wifi)[a-zA-Z0-9_.-]{1,12}$/.test(n))||new Set(names).size!==matches.length)throw new CampaignHotspotError('Ambiguous live AP association');
++ }
+  const {vap,station}=matches[0];
+- if(!matchesGuestVap(vap,wlanId,controllerVaps)||normalizeSsid(vap.essid)!==normalizeSsid(context.ssid)||vap.up!==true||vap.state!=='RUN')throw new CampaignHotspotError('Live AP association does not match the campaign WLAN');
+- return validGuestClient({...context},[{mac:station.mac,ap_mac:dump.mac,essid:vap.essid,wlanconf_id:wlanId,is_wired:false,authorized:station.authorized===true&&(!Array.isArray(dump.guestAuthorizedMacs)?dump.guestAuthorizedMacs===undefined:dump.guestAuthorizedMacs.includes(normalizeMac(context.mac))),ip:station.ip}],context.unifiSite);
++ return validGuestClient({...context},[{mac:station.mac,ap_mac:dump.mac,essid:vap.essid,wlanconf_id:wlanId,is_wired:false,authorized:matches.some(({station})=>station.authorized===true)&&(!Array.isArray(dump.guestAuthorizedMacs)?dump.guestAuthorizedMacs===undefined:dump.guestAuthorizedMacs.includes(normalizeMac(context.mac))),ip:ips[0]}],context.unifiSite);
+ }
+ /** The controller can lag association and grant propagation. Fresh AP evidence avoids waiting for an inform. */
+ export async function readUnifiPortalAssociation(client:Controller,connectionId:string,context:GuestContext,wlanId:string,initialStations?:Record<string,unknown>[],confirmOnAp=false,followRoam=false):Promise<Record<string,unknown>>{
+--- a/src/lib/network/capport.ts
++++ b/src/lib/network/capport.ts
+@@ -1,6 +1,6 @@
+ import type {CampaignGuestSession,CampaignSessionScope} from './campaign-sessions';
+ import {type CampaignSessionPolicy,previousWorkSessionBoundary,workSessionDeadline,readSessionPolicyConfig,sessionPolicyKey,SESSION_PREFIX} from './campaign-session-policy';
+-import {normalizeMac,normalizeSsid,validMac,validGuestClient,hotspotOwnershipKey,parseHotspotOwnership,matchCampaign,GuestClientPendingError} from './campaign-hotspot-policy';
++import {normalizeMac,normalizeSsid,validMac,validGuestClient,hotspotOwnershipKey,parseHotspotOwnership,matchCampaign,GuestClientPendingError,CampaignHotspotError} from './campaign-hotspot-policy';
+ import {readAssociationHints} from './unifi-association-hints';
+ import {stationFromApSnapshot,readUnifiPortalAssociation} from './unifi-portal-association';
+ import {CAPPORT_ORIGIN,resolveCapportSource,uniqueCapportStation,verifyCapportLease,type CapportEnvironment} from './capport-identity';
+@@ -71,8 +71,18 @@
+   const leaseMac=normalizeMac(bindings[0]['active-mac-address']||bindings[0]['mac-address']);
+   if(!validMac(leaseMac)||(parseInt(leaseMac.slice(0,2),16)&1)!==0)throw error;
+   verifyCapportLease(leases,source,leaseMac,process.env.CAPPORT_DHCP_SERVER);
+-  // Do not override stale, duplicated, wired or different-WLAN controller rows.
+-  if(siteEvidence.some(owner=>owner.stations.some(s=>s.ip===source||normalizeMac(s.mac)===leaseMac)))throw error;
++  // An old timestamp is a location hint only, never proof of current presence.
++  // Conflicting/duplicate/wired identities still fail before contacting an AP.
++  const reported=siteEvidence.flatMap(owner=>owner.stations.filter(s=>s.ip===source||normalizeMac(s.mac)===leaseMac).map(station=>({owner,station})));
++  if(reported.length){
++   if(reported.length!==1)throw error;
++   const {owner,station:old}=reported[0],seen=old.last_seen,ssid=normalizeSsid(old.essid??old.ssid),wlanId=old.wlanconf_id??old.wlan_id;
++   if(old.ip!==source||normalizeMac(old.mac)!==leaseMac||old.is_wired!==false||old.is_guest===false||typeof seen!=='number'||!Number.isFinite(seen)||seen*1000>=Date.now()-120000||typeof wlanId!=='string'||!owner.wlans.some(w=>w._id===wlanId&&w.is_guest===true&&normalizeSsid(w.ssid??w.name)===ssid))throw error;
++   const context={mac:leaseMac,apMac:normalizeMac(old.ap_mac),ssid,unifiSite:owner.site};
++   discoveredApStation=await readUnifiPortalAssociation(owner.client,connection.id,context,wlanId,owner.stations,true,true);checkpoint();
++   if(discoveredApStation.ip!==source)throw error;
++   station={...discoveredApStation,last_seen:Date.now()/1000,apControlVerified:true};discoveredOwner=owner;
++  }else{
+   // Controller can omit an unauthenticated arrival altogether. An old ledger's
+   // AP is not its current location: use the fleet index ONLY to select where to
+   // obtain fresh, pinned radio evidence for this bound DHCP identity.
+@@ -111,8 +121,10 @@
+    // seconds-remaining, native grant or other client's data is exposed.
+    fallbacks.push({scope,campaignEnd:new Date(campaign.endTime).getTime(),controllerAuthorized:false,apAuthorized:false,session,policy:readSessionPolicyConfig(undefined),resetEpoch:'',resetAt:null,exempt:false});
+   }
++  if(!fallbacks.length)throw new GuestClientPendingError();
+   if(fallbacks.length!==1)throw error;
+   return fallbacks[0];
++  }
+   }
+  }
+  const owner=discoveredOwner??siteEvidence.find(s=>s.stations.includes(station))!;
+@@ -128,18 +140,29 @@
+  if(portal.length!==1||portal[0].portal_enabled!==true||portal[0].auth!=='custom'||!process.env.UNIFI_PORTAL_SERVER||portal[0].custom_ip!==process.env.UNIFI_PORTAL_SERVER)throw unavailable();
+  verifyCapportLease(leases,source,mac,process.env.CAPPORT_DHCP_SERVER);
+  const aps=owner.devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===apMac),mgmt=owner.settings.filter(s=>s.key==='mgmt');
+- if(aps.length!==1||mgmt.length!==1)throw unavailable();
++ if(mgmt.length!==1)throw unavailable();
+  const pin=await prisma.systemSetting.findUnique({where:{key:`unifi:ap-host:${connection.id}:${owner.site}:${apMac}`}});
+- if(!/^[a-f\d]{64}$/.test(String((pin?.value as {sha256?:unknown})?.sha256??'')))throw unavailable();
++ const pinned=/^[a-f\d]{64}$/.test(String((pin?.value as {sha256?:unknown})?.sha256??''));
+  checkpoint();
+  let apStation=discoveredApStation;
+  if(!apStation){
++  const hints=await readAssociationHints(connection.id,owner.site,mac);
++  const alternative=hints.some(h=>h.apMac!==apMac&&h.wlanId===wlanId&&normalizeSsid(h.ssid)===ssid);
++  if(aps.length!==1||!pinned){
++   if(!alternative)throw unavailable();
++   apStation=await readUnifiPortalAssociation(owner.client,connection.id,context,wlanId,owner.stations,true,true);checkpoint();
++  }else try{
+   const snapshot=await readManagedApSnapshot({connectionId:connection.id,site:owner.site,apMac,requirePinned:true,deadlineMs:3000,stationMac:mac,host:String(aps[0].ip),username:String(mgmt[0].x_ssh_username??mgmt[0].ssh_username??''),password:String(mgmt[0].x_ssh_password??mgmt[0].ssh_password??'')});checkpoint();
+   if(!Array.isArray((snapshot as Record<string,unknown>)?.guestAuthorizedMacs))throw unavailable();
+-  try{apStation=stationFromApSnapshot(snapshot,context,wlanId,aps[0].vap_table);}
+-  catch(error){if(!(error instanceof GuestClientPendingError))throw error;apStation=await readUnifiPortalAssociation(owner.client,connection.id,context,wlanId,owner.stations,true,true);checkpoint();}
++  apStation=stationFromApSnapshot(snapshot,context,wlanId,aps[0].vap_table);
++  }catch(error){
++   if(!(error instanceof GuestClientPendingError)&&(!alternative||error instanceof CampaignHotspotError))throw error;
++   apStation=await readUnifiPortalAssociation(owner.client,connection.id,context,wlanId,owner.stations,true,true);checkpoint();
++  }
+  }
+  if(apStation.ip!==source)throw unavailable();
++ const verifiedAp=normalizeMac(apStation.ap_mac),verifiedPin=verifiedAp===apMac?pin:await prisma.systemSetting.findUnique({where:{key:`unifi:ap-host:${connection.id}:${owner.site}:${verifiedAp}`}});
++ if(!owner.devices.some(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===verifiedAp)||!/^[a-f\d]{64}$/.test(String((verifiedPin?.value as {sha256?:unknown})?.sha256??'')))throw unavailable();
+  const scope={connectionId:connection.id,site:owner.site,campaignId:campaign.id,wlanId,ssid,mac,apMac:normalizeMac(apStation.ap_mac)};
+  const [sessionRow,policyRow,resetRow,resetEpoch,exempt,guests]=await settled([
+   prisma.systemSetting.findUnique({where:{key:`${SESSION_PREFIX}${connection.id}:${owner.site}:${mac}`}}),
+@@ -164,10 +187,11 @@
+   for(let attempt=0;;attempt++){
+    try{evidence=await read(source);break;}
+    catch(error){
+-    const delay=attempt===0?150:350;
++    const arrival=error instanceof GuestClientPendingError;
++    const delay=attempt===0?150:attempt===1?350:1000;
+     // Slow/offline dependencies already consumed the join-time budget. Do not
+     // multiply their existing transport timeout or launch overlapping reads.
+-    if(attempt>=2||Date.now()-started+delay>2500)throw error;
++    if(arrival?(attempt>=12||Date.now()-started+delay>10000):(attempt>=2||Date.now()-started+delay>2500))throw error;
+     await new Promise(resolve=>setTimeout(resolve,delay));
+    }
+   }
+--- a/src/lib/network/unifi-guest-reconnect.ts
++++ b/src/lib/network/unifi-guest-reconnect.ts
+@@ -4,8 +4,18 @@
+ import {CampaignHotspotError,normalizeMac} from './campaign-hotspot-policy';
+ import type {CampaignSessionScope} from './campaign-sessions';
+ import {pulseUniFiGuest,guestPulseEligible,readCompletedGuestPulse,associationAfterGuestReset,guestResetBoundary} from './unifi-guest-pulse';
++import {stationFromApSnapshot} from './unifi-portal-association';
+ interface Controller {siteRequest(path:string):Promise<unknown>;kickClient(mac:string):Promise<boolean>;blockClient?(mac:string):Promise<boolean>;unblockClient?(mac:string):Promise<boolean>}
+ const rows=(r:unknown):Record<string,any>[]=>{const data=(r as {data?:unknown})?.data;if(!Array.isArray(data))throw new CampaignHotspotError('Không đọc được thông tin AP.',502);return data;};
++/** Reset and Portal must agree on a same-AP band overlap. Distinct APs and
++ * conflicting WLAN/IP/radio identities are still never collapsed. */
++function resetApStation(dump:Record<string,any>,scope:CampaignSessionScope,controllerVaps:unknown):{vap:Record<string,any>;station:Record<string,any>}|null{
++ const found=dump.vap_table.flatMap((vap:Record<string,any>)=>(Array.isArray(vap.sta_table)?vap.sta_table:[]).filter((s:Record<string,any>)=>normalizeMac(s.mac)===scope.mac).map((station:Record<string,any>)=>({vap,station})));
++ if(!found.length)return null;if(found.length===1)return found[0];
++ const verified=stationFromApSnapshot(dump,{mac:scope.mac,apMac:scope.apMac,ssid:scope.ssid,unifiSite:scope.site},scope.wlanId,controllerVaps);
++ const uptimes=found.map(({station}:any)=>station.uptime),uptime=uptimes.every((u:unknown)=>typeof u==='number'&&Number.isFinite(u)&&u>=0)?Math.min(...uptimes):null;
++ return {vap:found[0].vap,station:{...found[0].station,...verified,uptime}};
++}
+ // Share only simultaneous reads across reset clients; no retained authorization cache.
+ const discoveryReads=new Map<string,Promise<unknown>>();
+ function discoverySnapshot(input:ManagedApConnection):Promise<unknown>{
+@@ -24,12 +34,11 @@
+  if(!ap.vap_table?.some((v:any)=>controllerWlanId(v)===scope.wlanId&&normalizeSsid(v.essid)===normalizeSsid(scope.ssid)&&v.is_guest===true))return 'skipped';
+  let input:ManagedApConnection={connectionId:scope.connectionId,site:scope.site,apMac:scope.apMac,host:ap.ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password};
+  const observe=async()=>{
+-  const dump=await readManagedApSnapshot(input) as Record<string,any>;
++  const dump=await readManagedApSnapshot({...input,stationMac:scope.mac}) as Record<string,any>;
+   if(normalizeMac(dump?.mac)!==input.apMac||!Array.isArray(dump.vap_table))throw new CampaignHotspotError('Điểm phát không khớp phiên WiFi.',502);
+-  const found=dump.vap_table.flatMap((v:any)=>Array.isArray(v.sta_table)?v.sta_table.filter((s:any)=>normalizeMac(s.mac)===scope.mac).map((s:any)=>({vap:v,station:s})):[]);
+-  if(found.length>1)throw new CampaignHotspotError('Kết nối trên AP không rõ định danh.',502);
+-  if(!found.length)return {state:'offline' as const,uptime:null};
+-  const {vap,station}=found[0];
++  const found=resetApStation(dump,{...scope,apMac:input.apMac},ap.vap_table);
++  if(!found)return {state:'offline' as const,uptime:null};
++  const {vap,station}=found;
+   if(!matchesGuestVap(vap,scope.wlanId,ap.vap_table)||normalizeSsid(vap.essid)!==normalizeSsid(scope.ssid)||vap.up!==true||vap.state!=='RUN')return {state:'skipped' as const,uptime:null};
+   if(Array.isArray(dump.guestAuthorizedMacs)?dump.guestAuthorizedMacs.includes(scope.mac):station.authorized===true)throw new CampaignHotspotError('AP vẫn còn quyền Internet; sẽ thử thu hồi lại.',502);
+   return {state:'connected' as const,forwardingRevoked:Array.isArray(dump.guestAuthorizedMacs),uptime:typeof station.uptime==='number'&&Number.isFinite(station.uptime)&&station.uptime>=0?station.uptime:null};
+@@ -62,11 +71,12 @@
+     const peer={...input,apMac:normalizeMac(candidate.mac),host:candidate.ip,requirePinned:true};
+     const dump=await discoverySnapshot(peer) as Record<string,any>;
+     if(normalizeMac(dump?.mac)!==peer.apMac||!Array.isArray(dump.vap_table))throw Error('AP discovery identity mismatch');
+-    for(const vap of dump.vap_table)for(const station of Array.isArray(vap.sta_table)?vap.sta_table:[]){
++    let present=false;for(const vap of dump.vap_table)for(const station of Array.isArray(vap.sta_table)?vap.sta_table:[]){
+      if(normalizeMac(station.mac)!==scope.mac)continue;
+      if(!matchesGuestVap(vap,scope.wlanId,candidate.vap_table)||normalizeSsid(vap.essid)!==normalizeSsid(scope.ssid)||vap.up!==true||vap.state!=='RUN'){moved=true;continue;}
+-     found.push(candidate);
++     present=true;
+     }
++    if(present){resetApStation(dump,{...scope,apMac:peer.apMac},candidate.vap_table);found.push(candidate);}
+    }));
+    if(batch.some(r=>r.status==='rejected'))throw new CampaignHotspotError('Chưa xác minh đủ AP để kết nối lại; sẽ thử lại.',502);
+   }
+@@ -115,11 +125,10 @@
+  const aps=devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===scope.apMac),mgmt=settings.find(s=>s.key==='mgmt');
+  if(aps.length!==1||!mgmt){await revoke();return;}const ap=aps[0];
+  if(!ap.vap_table?.some((v:any)=>controllerWlanId(v)===scope.wlanId&&normalizeSsid(v.essid)===normalizeSsid(scope.ssid)&&v.is_guest===true)){await revoke();return;}
+- const dump=await readManagedApSnapshot({connectionId:scope.connectionId,site:scope.site,apMac:scope.apMac,host:ap.ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password,requirePinned:true}) as Record<string,any>;
++ const dump=await readManagedApSnapshot({connectionId:scope.connectionId,site:scope.site,apMac:scope.apMac,host:ap.ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password,requirePinned:true,stationMac:scope.mac}) as Record<string,any>;
+  if(normalizeMac(dump.mac)!==scope.apMac||!Array.isArray(dump.vap_table))throw new CampaignHotspotError('Không xác minh được AP trước Reset.',502);
+- const found=dump.vap_table.flatMap((v:any)=>(v.sta_table??[]).filter((s:any)=>normalizeMac(s.mac)===scope.mac).map((s:any)=>({v,s})));
+- if(found.length>1)throw new CampaignHotspotError('Thiết bị có nhiều kết nối AP; chờ đối soát.',502);
+- if(!found.length){await revoke();return;}const {v,s}=found[0];
++ const found=resetApStation(dump,scope,ap.vap_table);
++ if(!found){await revoke();return;}const {vap:v,station:s}=found;
+  if(!matchesGuestVap(v,scope.wlanId,ap.vap_table)||normalizeSsid(v.essid)!==normalizeSsid(scope.ssid)||v.up!==true||v.state!=='RUN')throw new CampaignHotspotError('Thiết bị đã chuyển mạng; không ngắt.',503);
+  if(associationAfterGuestReset(scope,typeof s.uptime==='number'?s.uptime:null)){await check();await revoke();return;}
+  const association={apMac:scope.apMac,uptime:typeof s.uptime==='number'&&Number.isFinite(s.uptime)&&s.uptime>=0?s.uptime:null,observedAt:Date.now()};
+--- a/tests/unifi-portal-association.test.ts
++++ b/tests/unifi-portal-association.test.ts
+@@ -96,3 +96,15 @@
+  expect(await readUnifiPortalAssociation(c,'conn',context,'w1',undefined,true,true)).toMatchObject({mac:context.mac,ap_mac:next,authorized:false});
+  m.read.mockRejectedValue(Error('AP offline'));await expect(readUnifiPortalAssociation(c,'conn',context,'w1',undefined,true,true)).rejects.toMatchObject({status:409});
+ });
++it('reconciles the same MAC on distinct bands of the same AP and WLAN using its shared forwarding membership',()=>{
++ const dump:any=snapshot();Object.assign(dump.vap_table[0],{name:'wifi0ap5',bssid:'82:8a:20:f1:e9:0f'});
++ dump.vap_table.push({...dump.vap_table[0],name:'wifi1ap6',bssid:'86:8a:20:f2:e9:0f',sta_table:[{...station,authorized:true}]});
++ expect(stationFromApSnapshot(dump,context,'w1')).toMatchObject({mac:context.mac,ap_mac:context.apMac,ip:station.ip,authorized:true});
++ dump.guestAuthorizedMacs=[];expect(stationFromApSnapshot(dump,context,'w1').authorized).toBe(false);
++});
++it.each(['ip','wlan','ssid','duplicate-bssid','duplicate-interface'])('refuses conflicting multiband association evidence: %s',kind=>{
++ const dump:any=snapshot();Object.assign(dump.vap_table[0],{name:'wifi0ap5',bssid:'82:8a:20:f1:e9:0f'});
++ const other={...dump.vap_table[0],name:'wifi1ap6',bssid:'86:8a:20:f2:e9:0f',sta_table:[{...station,authorized:true}]};dump.vap_table.push(other);
++ if(kind==='ip')other.sta_table[0].ip='192.168.0.101';if(kind==='wlan')other.id='other';if(kind==='ssid')other.essid='Other';if(kind==='duplicate-bssid')other.bssid=dump.vap_table[0].bssid;if(kind==='duplicate-interface')other.name=dump.vap_table[0].name;
++ expect(()=>stationFromApSnapshot(dump,context,'w1')).toThrow();
++});
+--- a/tests/capport.test.ts
++++ b/tests/capport.test.ts
+@@ -1,6 +1,7 @@
+ import {describe,it,expect,vi,beforeEach} from 'vitest';
+ import {capportState,handleCapportRequest,type CapportEvidence} from '../src/lib/network/capport';
+ import {resolveCapportSource,uniqueCapportStation,verifyCapportLease} from '../src/lib/network/capport-identity';
++import {GuestClientPendingError} from '../src/lib/network/campaign-hotspot-policy';
+ const now=Date.UTC(2026,10,5,3);
+ const env={CAPPORT_ENABLED:'true',CAPPORT_SOURCE_PRESERVED:'true',CAPPORT_PROXY_TOKEN:'a'.repeat(64),CAPPORT_CLIENT_CIDRS:'192.168.0.0/22',CAPPORT_INFRASTRUCTURE_IPS:'192.168.0.1,192.168.0.2,192.168.1.1,192.168.1.253'};
+ const scope={connectionId:'u1',site:'default',campaignId:'c1',wlanId:'w1',ssid:'Guest',mac:'02:11:22:33:44:55',apMac:'02:aa:bb:cc:dd:ee'};
+@@ -66,6 +67,18 @@
+    await vi.runAllTimersAsync();expect((await responsePromise).status).toBe(503);expect(attempts).toBe(1);
+   }finally{vi.useRealTimers();}
+  });
++ it('waits for a verified DHCP arrival to reach AP discovery instead of failing its first OS probe',async()=>{
++  vi.useFakeTimers();try{
++   const start=Date.now();const responsePromise=handleCapportRequest(request(),{env,readEvidence:async()=>{if(Date.now()-start<4000)throw new GuestClientPendingError();return {...evidence(),session:null};},now:()=>now});
++   await vi.runAllTimersAsync();const response=await responsePromise;expect(response.status).toBe(200);expect(await response.json()).toMatchObject({captive:true});expect(Date.now()-start).toBeLessThanOrEqual(11000);
++  }finally{vi.useRealTimers();}
++ });
++ it('bounds an arrival that never obtains fresh AP proof without returning a guessed Portal URL',async()=>{
++  vi.useFakeTimers();try{
++   const start=Date.now();const responsePromise=handleCapportRequest(request(),{env,readEvidence:async()=>{throw new GuestClientPendingError();}});
++   await vi.runAllTimersAsync();const response=await responsePromise;expect(response.status).toBe(503);expect(await response.text()).not.toContain('user-portal-url');expect(Date.now()-start).toBeLessThanOrEqual(11000);
++  }finally{vi.useRealTimers();}
++ });
+  it('fails generically without leaking identity or stale previous success on controller outage',async()=>{const response=await handleCapportRequest(request(),{env,readEvidence:async()=>{throw Error('password secret MAC '+scope.mac);}});expect(response.status).toBe(503);expect(response.headers.get('retry-after')).toBe('5');expect(await response.text()).not.toContain(scope.mac);});
+  it('stays disabled by default and never reads controllers for untrusted traffic',async()=>{const readEvidence=vi.fn();for(const config of [{},env]){const response=await handleCapportRequest(request('',{'x-capport-proxy-token':'bad'}),{env:config,readEvidence});expect(response.status).toBe(503);}expect(readEvidence).not.toHaveBeenCalled();});
+ });
+--- a/tests/capport-evidence.test.ts
++++ b/tests/capport-evidence.test.ts
+@@ -46,7 +46,7 @@
+  it('allows a verified, unregistered station to discover its portal without granting',async()=>{delete settings[sessionKey];rows['stat/sta'][0].authorized=false;rows['stat/guest']=[];mocks.snapshot.mockResolvedValue({mac:apMac,guestAuthorizedMacs:[mac],vap_table:[{wlanconf_id:'w1',essid:'Guest',is_guest:true,up:true,state:'RUN',sta_table:[{mac,ip:source,authorized:false}]}]});expect(capportState(await readCapportEvidence(source),now).captive).toBe(true);});
+  it('requires an existing pinned AP and never enrolls a new host key',async()=>{delete settings['unifi:ap-host:u1:default:'+apMac];await expect(readCapportEvidence(source)).rejects.toThrow();expect(mocks.snapshot).not.toHaveBeenCalled();});
+  it('rejects infrastructure addresses even if controller also reports a client at that IP',async()=>{rows['stat/device'][0].ip=source;await expect(readCapportEvidence(source)).rejects.toThrow();});
+- it('rejects duplicate source IP, stale station evidence and a mismatched lease',async()=>{rows['stat/sta'].push({...rows['stat/sta'][0],mac:'02:ff:ff:ff:ff:ff'});await expect(readCapportEvidence(source)).rejects.toThrow();rows['stat/sta'].pop();rows['stat/sta'][0].last_seen-=121;await expect(readCapportEvidence(source)).rejects.toThrow();rows['stat/sta'][0].last_seen=now/1000;lease[0]['active-mac-address']='02:ff:ff:ff:ff:ff';await expect(readCapportEvidence(source)).rejects.toThrow();});
++ it('rejects duplicate source IP, unconfirmed stale station evidence and a mismatched lease',async()=>{rows['stat/sta'].push({...rows['stat/sta'][0],mac:'02:ff:ff:ff:ff:ff'});await expect(readCapportEvidence(source)).rejects.toThrow();rows['stat/sta'].pop();rows['stat/sta'][0].last_seen-=121;mocks.snapshot.mockRejectedValueOnce(Error('AP offline'));await expect(readCapportEvidence(source)).rejects.toThrow();rows['stat/sta'][0].last_seen=now/1000;lease[0]['active-mac-address']='02:ff:ff:ff:ff:ff';await expect(readCapportEvidence(source)).rejects.toThrow();});
+  it('rejects a reservation that is not actively bound to the source client',async()=>{lease[0].status='waiting';await expect(readCapportEvidence(source)).rejects.toThrow();});
+  it('rejects another WLAN or an unowned campaign WLAN',async()=>{rows['stat/sta'][0].wlanconf_id='other';await expect(readCapportEvidence(source)).rejects.toThrow();rows['stat/sta'][0].wlanconf_id='w1';delete settings['campaignHotspot:owned:u1:default'];await expect(readCapportEvidence(source)).rejects.toThrow();});
+  it('requires fresh AP evidence of the same IP, MAC and guest WLAN',async()=>{mocks.snapshot.mockResolvedValue({mac:apMac,guestAuthorizedMacs:[mac],vap_table:[{wlanconf_id:'w1',essid:'Guest',is_guest:true,up:true,state:'RUN',sta_table:[{mac,ip:'192.168.2.101',authorized:true}]}]});await expect(readCapportEvidence(source)).rejects.toThrow();});
+@@ -100,3 +100,19 @@
+  mocks.snapshot.mockImplementation(async(input:any)=>({mac:input.apMac,guestAuthorizedMacs:[mac],vap_table:[{wlanconf_id:'w1',essid:'Guest',up:true,state:'RUN',sta_table:input.apMac===next?[{mac,ip:source,authorized:true}]:[]}]}));
+  const evidence=await readCapportEvidence(source);expect(evidence.scope.apMac).toBe(next);expect(capportState(evidence,now).captive).toBe(false);
+ });
++it('identifies a newly bound arrival awaiting its first Controller/AP observation as retryable discovery',async()=>{
++ rows['stat/sta']=[];rows['stat/guest']=[];delete settings[sessionKey];
++ await expect(readCapportEvidence(source)).rejects.toMatchObject({status:409});
++ expect(mocks.snapshot).not.toHaveBeenCalled();
++});
++it('uses fresh pinned AP and bound DHCP proof when an idle client has an old Controller last_seen',async()=>{
++ rows['stat/sta'][0].last_seen-=180;rows['stat/sta'][0].authorized=false;rows['stat/guest']=[];delete settings[sessionKey];
++ const state=capportState(await readCapportEvidence(source),now);expect(state.captive).toBe(true);expect(new URL(state['user-portal-url']).searchParams.get('mac')).toBe(mac);
++});
++it.each(['old-ap-timeout','old-ap-offline'])('discovers the freshly attested roaming AP when Controller still points at an unavailable AP: %s',async kind=>{
++ const next='02:aa:bb:cc:dd:88';rows['stat/device'].push({...rows['stat/device'][0],mac:next,ip:'192.168.0.11'});settings['unifi:ap-host:u1:default:'+next]={version:1,sha256:'b'.repeat(64)};
++ if(kind==='old-ap-offline')rows['stat/device'][0].state=0;
++ mocks.hints.mockResolvedValue([{mac,apMac:next,ssid:'Guest',wlanId:'w1',observedAt:now}]);
++ mocks.snapshot.mockImplementation(async(input:any)=>{if(input.apMac===apMac)throw Error('AP observation deadline exceeded');return {mac:next,guestAuthorizedMacs:[mac],vap_table:[{wlanconf_id:'w1',essid:'Guest',up:true,state:'RUN',sta_table:[{mac,ip:source,authorized:true}]}]};});
++ const result=await readCapportEvidence(source);expect(result.scope.apMac).toBe(next);expect(capportState(result,now).captive).toBe(false);
++});
+--- a/tests/unifi-guest-reconnect.test.ts
++++ b/tests/unifi-guest-reconnect.test.ts
+@@ -160,3 +160,18 @@
+  const d:any=dump(7200);d.guestAuthorizedMacs=[];client.blockClient=vi.fn();client.unblockClient=vi.fn();m.read.mockResolvedValueOnce(d).mockResolvedValueOnce(dump());
+  try{expect(await reconnectUniFiGuest(client,{...scope,expiresAt:0,resetQueuedAt:boundary+1000,resetBoundaryAt:boundary} as any,undefined,async()=>{})).toBe('reconnected');expect(pulse).toHaveBeenCalledWith(expect.anything(),expect.anything(),expect.anything(),expect.anything(),expect.objectContaining({holdMs:10000}));expect(client.kickClient).not.toHaveBeenCalled();}finally{pulse.mockRestore();completed.mockRestore();clock.mockRestore();delete process.env.UNIFI_PORTAL_RESET_PULSE_AFTER;}
+ });
++function dualBand(uptime:number){
++ const d:any=dump(7200);d.guestAuthorizedMacs=[];Object.assign(d.vap_table[0],{name:'wifi0ap5',bssid:'82:8a:20:f1:e9:0f'});
++ d.vap_table.push({...d.vap_table[0],name:'wifi1ap6',bssid:'86:8a:20:f2:e9:0f',sta_table:[{...d.vap_table[0].sta_table[0],uptime}]});return d;
++}
++it('recognizes a post-reset arrival on a second band of the same AP without kicking its new login',async()=>{
++ const now=Date.now(),d=dualBand(10);m.read.mockResolvedValue(d);
++ expect(await reconnectUniFiGuest(client,{...scope,expiresAt:0,resetBoundaryAt:now-120000} as any)).toBe('reconnected');expect(client.kickClient).not.toHaveBeenCalled();
++});
++it('uses the same validated multiband identity and latest association when queuing an atomic reset',async()=>{
++ process.env.UNIFI_PORTAL_RESET_ATOMIC_MACS='*';process.env.UNIFI_PORTAL_RESET_PULSE_AFTER='2026-11-06T00:00:00Z';
++ const p=await import('@/lib/network/unifi-guest-pulse'),completed=vi.spyOn(p,'readCompletedGuestPulse').mockResolvedValue(null),pulse=vi.spyOn(p,'pulseUniFiGuest').mockImplementation(async(_c,_s,_ch,_w,o)=>{await o!.whileBlocked!();return true;});
++ client.blockClient=vi.fn();client.unblockClient=vi.fn();m.read.mockResolvedValue(dualBand(7000));const revoke=vi.fn();
++ try{const {resetUniFiGuestWithPulse}=await import('@/lib/network/unifi-guest-reconnect');await resetUniFiGuestWithPulse(client,{...scope,expiresAt:Date.now()-1} as any,revoke,async()=>{});expect(revoke).toHaveBeenCalledTimes(1);expect(pulse).toHaveBeenCalledWith(expect.anything(),expect.anything(),expect.anything(),undefined,expect.objectContaining({holdMs:10000,association:expect.objectContaining({uptime:7000})}));}
++ finally{completed.mockRestore();pulse.mockRestore();delete process.env.UNIFI_PORTAL_RESET_ATOMIC_MACS;delete process.env.UNIFI_PORTAL_RESET_PULSE_AFTER;}
++});

@@ -21,6 +21,7 @@ README.md
 *.key
 *.p12
 *.pfx
+deploy/certs
 
 # Local backups and generated reports are not application source.
 Backup WifiMarketing

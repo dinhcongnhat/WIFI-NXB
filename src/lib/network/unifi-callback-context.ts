@@ -1,3 +1,4 @@
+import {mappedGuestWlan} from './unifi-vap-identity';
 import {resolveConnection} from './connections';
 import {configuredHotspotSites,hotspotClient} from './campaign-hotspot';
 import {readManagedApSnapshot} from './ap-ssh';
@@ -21,6 +22,6 @@ export async function resolveCallbackSsid(site:string,mac:string,apMac:string):P
  if(!matches.length)throw new GuestClientPendingError();
  if(matches.length!==1)throw new CampaignHotspotError('Kết nối WiFi không rõ định danh.');
  const vap=matches[0],ap=devices.find(d=>normalizeMac(d.mac)===apMac);
- if(vap.up!==true||vap.state!=='RUN'||typeof vap.essid!=='string'||!vap.essid.trim()||vap.essid.length>128||!ap?.vap_table?.some((v:any)=>(v.id??v.wlanconf_id)===vap.id&&v.essid===vap.essid&&v.is_guest===true))throw new CampaignHotspotError('Thiết bị không thuộc WiFi portal.');
+ if(vap.up!==true||vap.state!=='RUN'||typeof vap.essid!=='string'||!vap.essid.trim()||vap.essid.length>128||!mappedGuestWlan(vap,ap?.vap_table))throw new CampaignHotspotError('Thiết bị không thuộc WiFi portal.');
  return vap.essid;
 }

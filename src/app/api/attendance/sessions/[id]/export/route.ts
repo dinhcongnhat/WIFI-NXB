@@ -2,13 +2,16 @@ import { withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { generateAttendanceExcelWorkbook } from '@/lib/attendance/excel';
+import { readMeetingSettings } from '@/lib/attendance/meeting-settings';
+import { effectiveDurationSeconds } from '@/lib/attendance/observations';
 
 export const dynamic = 'force-dynamic';
 
 async function handleGET(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params: routeParams }: { params: Promise<{ id: string }> }
 ) {
+  const params = await routeParams;
   try {
     const { id } = params;
 
@@ -40,12 +43,24 @@ async function handleGET(
       );
     }
 
+    const settings = await readMeetingSettings(prisma, session.id);
+    const breaks = settings.breaks || [];
+
     // Flatten all intervals with attendee identity
     const flatIntervals: any[] = [];
     const flatDeviceHistories: any[] = [];
 
     session.registrations.forEach((reg) => {
       reg.intervals.forEach((interval) => {
+        const computedDuration = interval.leftAt
+          ? effectiveDurationSeconds(
+              interval.joinedAt,
+              interval.leftAt,
+              breaks,
+              session.startTime,
+              session.endedAt || session.endTime
+            )
+          : interval.durationSeconds ?? null;
         flatIntervals.push({
           id: interval.id,
           registrationId: reg.id,
@@ -54,7 +69,7 @@ async function handleGET(
           apMac: interval.apMac,
           joinedAt: interval.joinedAt.toISOString(),
           leftAt: interval.leftAt?.toISOString() || null,
-          durationSeconds: interval.durationSeconds,
+          durationSeconds: computedDuration,
           status: interval.status as any,
         });
       });
@@ -111,6 +126,7 @@ async function handleGET(
       startTime: session.startTime.toISOString(),
       endTime: session.endTime.toISOString(),
       endedAt: session.endedAt?.toISOString() || null,
+      breaks,
       createdAt: session.createdAt.toISOString(),
       updatedAt: session.updatedAt.toISOString(),
     };

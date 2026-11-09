@@ -1,10 +1,12 @@
+import {readMeetingSettings, getActiveBreak} from './meeting-settings';
+import {isAttendanceGuest} from './guest-skip';
 import { prisma } from '@/lib/prisma';
 import { redis } from '@/lib/redis';
 import { UnifiClient } from '@/lib/unifi';
 import { getUnifiConfig } from '@/lib/settings';
 import { evaluateRegistrationState, type CurrentRegistrationState } from './state-machine';
 import { lockAttendanceSession } from './locking';
-import { normalizedMac, observedClients, onlineAccessPoint, attendanceDurations } from './observations';
+import { normalizedMac, observedClients, onlineAccessPoint, attendanceDurations, effectiveDurationSeconds } from './observations';
 import { writeAttendanceSync, bestEffortSync } from './sync-health';
 
 export async function broadcastSessionUpdate(sessionId:string,payload:unknown) {
@@ -20,7 +22,8 @@ export function runAttendanceMonitorTick():Promise<TickResult> {
   return operation;
 }
 async function monitorCycle():Promise<TickResult> {
-  const sessions=await prisma.attendanceSession.findMany({where:{status:'ACTIVE'}});
+  const candidates=await prisma.attendanceSession.findMany({where:{status:{in:['ACTIVE','READY']}}});
+  const sessions=(await Promise.all(candidates.map(async session=>({session,settings:await readMeetingSettings(prisma,session.id)})))).filter(({session,settings})=>new Date()>=session.endTime || (settings.attendanceEnabled && new Date()>=session.startTime)).map(({session})=>session);
   const result:TickResult={activeSessionsCount:sessions.length,processedRegistrations:0,unregisteredClientsCount:0,timestamp:new Date().toISOString()};
   if(!sessions.length)return result;
   const sites=Array.from(new Set(sessions.map(s=>s.unifiSite || 'default')));
@@ -50,31 +53,83 @@ async function monitorCycle():Promise<TickResult> {
     try { await prisma.$transaction(async tx=>{
       await lockAttendanceSession(tx,candidate.id);
       const session=await tx.attendanceSession.findUnique({where:{id:candidate.id},include:{registrations:{include:{intervals:{orderBy:{joinedAt:'asc'}}}}}});
-      if(!session || session.status!=='ACTIVE')return;
+      if(!session || (session.status!=='ACTIVE' && session.status!=='READY'))return;
+      if(session.status==='READY' && now>=session.startTime){
+        await tx.attendanceSession.update({where:{id:session.id},data:{status:'ACTIVE'}});
+        session.status='ACTIVE';
+      }
+      const settings=await readMeetingSettings(tx,session.id);
+      const breaks=settings.breaks || [];
       const ended=now>=session.endTime;
       const cutoff=ended?session.endTime:now;
+      const activeBreak=!ended?getActiveBreak(breaks,cutoff):null;
       for(const reg of session.registrations) {
         // Never overwrite a registration/device swap submitted after this source snapshot.
         if(reg.updatedAt>now)continue;
         const observed=byMac.get(normalizedMac(reg.primaryMac));
         const knownAp=normalizedMac(observed?.apMac || reg.currentApMac);
         const apHealthy=(!observed || (!!observed.apMac && !!observed.ssid)) && source.healthy && online.size>0 && (targets.length===0 || (knownAp && targets.includes(knownAp)?online.has(knownAp):healthy));
-        const transition=evaluateRegistrationState(reg as CurrentRegistrationState,observed,targets,session.ssid,cutoff,session.warningThresholdMinutes,apHealthy);
+        const clampedFirstSeen=reg.firstSeenAt
+          ? new Date(Math.max(new Date(reg.firstSeenAt).getTime(),session.startTime.getTime()))
+          : null;
+        if(activeBreak){
+          // During break time, do not penalize or disconnect attendees; only update durations excluding breaks.
+          const intervals=[...reg.intervals];
+          const isMatchedOnTargetAp=!!observed && observed.ssid===session.ssid && (targets.length===0 || (observed.apMac && targets.includes(normalizedMac(observed.apMac))));
+          const open=intervals.find(i=>!i.leftAt);
+          let newStatus=reg.status;
+          let absentStartedAt=reg.absentStartedAt;
+          let currentApMac=reg.currentApMac;
+          let lastSeenAt=reg.lastSeenAt;
+          if(isMatchedOnTargetAp && reg.status!=='PRESENT'){
+            if(open){
+              const closedLeftAt=new Date(Math.max(open.joinedAt.getTime(),cutoff.getTime()));
+              const closed=await tx.attendanceInterval.update({
+                where:{id:open.id},
+                data:{leftAt:closedLeftAt,durationSeconds:effectiveDurationSeconds(open.joinedAt,closedLeftAt,breaks,session.startTime,closedLeftAt)},
+              });
+              intervals[intervals.indexOf(open)]=closed;
+            }
+            currentApMac=observed.apMac || reg.currentApMac;
+            intervals.push(await tx.attendanceInterval.create({data:{registrationId:reg.id,status:'PRESENT',joinedAt:cutoff,apMac:currentApMac}}));
+            newStatus='PRESENT';
+            absentStartedAt=null;
+            lastSeenAt=cutoff;
+          }else if(isMatchedOnTargetAp){
+            currentApMac=observed.apMac || reg.currentApMac;
+            lastSeenAt=cutoff;
+          }
+          const firstSeenAt=clampedFirstSeen || (newStatus==='PRESENT'?new Date(Math.max(cutoff.getTime(),session.startTime.getTime())):null);
+          await tx.attendanceRegistration.update({where:{id:reg.id},data:{
+            status:newStatus,
+            currentApMac,
+            lastSeenAt,
+            absentStartedAt,
+            currentRssi:observed?.rssi ?? reg.currentRssi,
+            primaryIp:observed?.ip || reg.primaryIp,
+            firstSeenAt,
+            ...attendanceDurations(intervals,firstSeenAt,cutoff,breaks,session.startTime),
+          }});
+          result.processedRegistrations++;
+          continue;
+        }
+        const transition=evaluateRegistrationState(reg as CurrentRegistrationState,observed,targets,session.ssid,cutoff,session.warningThresholdMinutes,apHealthy,breaks);
         const intervals=[...reg.intervals];
         const open=intervals.find(i=>!i.leftAt);
         if((ended || transition.shouldCloseInterval) && open) {
           const leftAt=ended?cutoff:transition.shouldCloseInterval!.leftAt;
-          const closed=await tx.attendanceInterval.update({where:{id:open.id},data:{leftAt:new Date(Math.max(open.joinedAt.getTime(),leftAt.getTime())),durationSeconds:Math.max(0,Math.floor((leftAt.getTime()-open.joinedAt.getTime())/1000))}});
+          const closedLeftAt=new Date(Math.max(open.joinedAt.getTime(),leftAt.getTime()));
+          const closed=await tx.attendanceInterval.update({where:{id:open.id},data:{leftAt:closedLeftAt,durationSeconds:effectiveDurationSeconds(open.joinedAt,closedLeftAt,breaks,session.startTime,closedLeftAt)}});
           intervals[intervals.indexOf(open)]=closed;
         }
         const nextInterval=transition.shouldOpenInterval || (!open?{status:transition.newStatus==='PRESENT'?'PRESENT':transition.newStatus==='UNKNOWN'?'UNKNOWN':'ABSENT',joinedAt:cutoff,apMac:transition.currentApMac}:null);
         if(!ended && nextInterval && (!open || transition.shouldCloseInterval)) {
           intervals.push(await tx.attendanceInterval.create({data:{registrationId:reg.id,...nextInterval}}));
         }
-        const firstSeenAt=reg.firstSeenAt || (transition.newStatus==='PRESENT'?cutoff:null);
+        const firstSeenAt=clampedFirstSeen || (transition.newStatus==='PRESENT'?new Date(Math.max(cutoff.getTime(),session.startTime.getTime())):null);
         await tx.attendanceRegistration.update({where:{id:reg.id},data:{
           ...(ended?{}:{status:transition.newStatus,currentApMac:transition.currentApMac,lastSeenAt:transition.lastSeenAt,absentStartedAt:transition.absentStartedAt,consecutiveMissCount:transition.consecutiveMissCount,warningCount:transition.newWarningCount,currentRssi:observed?.rssi ?? reg.currentRssi,primaryIp:observed?.ip || reg.primaryIp}),
-          firstSeenAt,...attendanceDurations(intervals,firstSeenAt,cutoff),
+          firstSeenAt,...attendanceDurations(intervals,firstSeenAt,cutoff,breaks,session.startTime),
         }});
         if(!ended)for(const event of transition.logEvents)await tx.attendanceLog.create({data:{sessionId:session.id,registrationId:reg.id,type:event.type,message:event.message,details:event.details as any || {},createdAt:cutoff}});
         result.processedRegistrations++;
@@ -85,6 +140,7 @@ async function monitorCycle():Promise<TickResult> {
       }else if(source.healthy){
         const registered=new Set(session.registrations.map(r=>normalizedMac(r.primaryMac)));
         for(const client of clients.filter(c=>!registered.has(c.mac) && (!targets.length || targets.includes(c.apMac || '')) && c.ssid===session.ssid && online.has(c.apMac || ''))){
+          if(await isAttendanceGuest(session.id,client.mac))continue;
           await tx.attendanceUnregisteredClient.upsert({where:{sessionId_mac:{sessionId:session.id,mac:client.mac}},update:{ip:client.ip,apMac:client.apMac,signal:client.rssi,lastSeenAt:now},create:{sessionId:session.id,mac:client.mac,ip:client.ip,apMac:client.apMac,signal:client.rssi,firstSeenAt:now,lastSeenAt:now}});
           result.unregisteredClientsCount++;
         }

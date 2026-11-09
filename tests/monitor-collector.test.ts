@@ -99,6 +99,8 @@ beforeEach(() => {
     version: "10.6.106",
   };
   vi.stubEnv("MONITOR_AGENT_ENABLED", "false");
+  vi.stubEnv("ZABBIX_API_URL", "http://zabbix.test");
+  vi.stubEnv("ZABBIX_API_TOKEN", "test");
 });
 afterEach(() => {
   vi.unstubAllGlobals();

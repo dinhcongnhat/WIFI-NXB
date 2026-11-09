@@ -1,0 +1,232 @@
+--- a/src/lib/network/capport.ts
++++ b/src/lib/network/capport.ts
+@@ -2,7 +2,7 @@
+ import {type CampaignSessionPolicy,previousWorkSessionBoundary,workSessionDeadline,readSessionPolicyConfig,sessionPolicyKey,SESSION_PREFIX} from './campaign-session-policy';
+ import {normalizeMac,normalizeSsid,validMac,validGuestClient,hotspotOwnershipKey,parseHotspotOwnership,matchCampaign,GuestClientPendingError,CampaignHotspotError} from './campaign-hotspot-policy';
+ import {readAssociationHints} from './unifi-association-hints';
+-import {stationFromApSnapshot,readUnifiPortalAssociation} from './unifi-portal-association';
++import {stationFromApSnapshot,readUnifiPortalAssociation,PORTAL_AP_DEADLINE_MS} from './unifi-portal-association';
+ import {CAPPORT_ORIGIN,resolveCapportSource,uniqueCapportStation,verifyCapportLease,type CapportEnvironment} from './capport-identity';
+ export interface CapportEvidence {
+  scope:CampaignSessionScope;campaignEnd:number;controllerAuthorized:boolean;apAuthorized:boolean;
+@@ -37,6 +37,9 @@
+  return results.map(r=>(r as PromiseFulfilledResult<unknown>).value) as {[K in keyof T]:Awaited<T[K]>};
+ }
+ const unavailable=()=>new Error('CAPPORT unavailable');
++// DHCP is authoritative for a bound MAC/IP. An AP's telemetry can learn the IP
++// after the radio associates; a different nonempty IP remains a real conflict.
++const pendingCachedIp=(ip:unknown)=>ip===undefined||ip===null||ip===''||ip==='0.0.0.0';
+ /** Saved defaults only: resolveConnection's legacy import is intentionally unavailable to this GET. */
+ async function savedConnection(provider:'UNIFI'|'MIKROTIK'){
+  const [{prisma},{decryptCredentials}]=await settled([import('@/lib/prisma'),import('./secrets')]);
+@@ -77,11 +80,11 @@
+   if(reported.length){
+    if(reported.length!==1)throw error;
+    const {owner,station:old}=reported[0],seen=old.last_seen,ssid=normalizeSsid(old.essid??old.ssid),wlanId=old.wlanconf_id??old.wlan_id;
+-   if(old.ip!==source||normalizeMac(old.mac)!==leaseMac||old.is_wired!==false||old.is_guest===false||typeof seen!=='number'||!Number.isFinite(seen)||seen*1000>=Date.now()-120000||typeof wlanId!=='string'||!owner.wlans.some(w=>w._id===wlanId&&w.is_guest===true&&normalizeSsid(w.ssid??w.name)===ssid))throw error;
++   if((!pendingCachedIp(old.ip)&&old.ip!==source)||normalizeMac(old.mac)!==leaseMac||old.is_wired!==false||old.is_guest===false||typeof seen!=='number'||!Number.isFinite(seen)||(!pendingCachedIp(old.ip)&&seen*1000>=Date.now()-120000)||typeof wlanId!=='string'||!owner.wlans.some(w=>w._id===wlanId&&w.is_guest===true&&normalizeSsid(w.ssid??w.name)===ssid))throw error;
+    const context={mac:leaseMac,apMac:normalizeMac(old.ap_mac),ssid,unifiSite:owner.site};
+    discoveredApStation=await readUnifiPortalAssociation(owner.client,connection.id,context,wlanId,owner.stations,true,true);checkpoint();
+-   if(discoveredApStation.ip!==source)throw error;
+-   station={...discoveredApStation,last_seen:Date.now()/1000,apControlVerified:true};discoveredOwner=owner;
++   if(!pendingCachedIp(discoveredApStation.ip)&&discoveredApStation.ip!==source)throw error;
++   station={...discoveredApStation,ip:source,last_seen:Date.now()/1000,apControlVerified:true};discoveredOwner=owner;
+   }else{
+   // Controller can omit an unauthenticated arrival altogether. An old ledger's
+   // AP is not its current location: use the fleet index ONLY to select where to
+@@ -94,8 +97,8 @@
+    if(!owner.wlans.some(w=>w._id===hint.wlanId&&w.is_guest===true&&normalizeSsid(w.ssid??w.name)===normalizeSsid(hint.ssid)))throw error;
+    const context={mac:leaseMac,apMac:hint.apMac,ssid:hint.ssid,unifiSite:owner.site};
+    discoveredApStation=await readUnifiPortalAssociation(owner.client,connection.id,context,hint.wlanId,owner.stations,true,true);checkpoint();
+-   if(discoveredApStation.ip!==source)throw error;
+-   station={...discoveredApStation,last_seen:Date.now()/1000,apControlVerified:true};discoveredOwner=owner;
++   if(!pendingCachedIp(discoveredApStation.ip)&&discoveredApStation.ip!==source)throw error;
++   station={...discoveredApStation,ip:source,last_seen:Date.now()/1000,apControlVerified:true};discoveredOwner=owner;
+   }else{
+   const native=await settled(siteEvidence.map(owner=>owner.client.siteRequest('stat/guest').then(hotspot.controllerRows)));checkpoint();
+   if(native.some(rows=>rows.some(g=>normalizeMac(g.mac)===leaseMac&&g.expired===false)))throw error;
+@@ -144,6 +147,21 @@
+  const pin=await prisma.systemSetting.findUnique({where:{key:`unifi:ap-host:${connection.id}:${owner.site}:${apMac}`}});
+  const pinned=/^[a-f\d]{64}$/.test(String((pin?.value as {sha256?:unknown})?.sha256??''));
+  checkpoint();
++ let scope={connectionId:connection.id,site:owner.site,campaignId:campaign.id,wlanId,ssid,mac,apMac};
++ const [sessionRow,policyRow,resetRow,resetEpoch,exempt,guests]=await settled([
++  prisma.systemSetting.findUnique({where:{key:`${SESSION_PREFIX}${connection.id}:${owner.site}:${mac}`}}),
++  prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(campaign.id)}}),prisma.systemSetting.findUnique({where:{key:campaignResetKey(campaign.id)}}),campaignResetEpoch(prisma,campaign.id),readDeviceExemption(scope),owner.client.siteRequest('stat/guest').then(hotspot.controllerRows)]);checkpoint();
++ const grants=guests.filter(g=>normalizeMac(g.mac)===mac&&g.expired===false);
++ const nativeEnd=grants.length===1&&typeof grants[0].end==='number'&&Number.isFinite(grants[0].end)?grants[0].end*1000:undefined;
++ const unchanged=async()=>{
++ const [latest,finalEpoch]=await settled([prisma.systemSetting.findUnique({where:{key:`${SESSION_PREFIX}${connection.id}:${owner.site}:${mac}`}}),campaignResetEpoch(prisma,campaign.id)]);checkpoint();
++ if(finalEpoch!==resetEpoch||JSON.stringify(latest?.value)!==JSON.stringify(sessionRow?.value))throw unavailable();
++ };
++ const evidence:CapportEvidence={scope,campaignEnd:new Date(campaign.endTime).getTime(),controllerAuthorized:station.authorized===true&&grants.length===1,apAuthorized:false,session:(sessionRow?.value??null) as unknown as CapportEvidence['session'],policy:readSessionPolicyConfig(policyRow?.value),resetEpoch,resetAt:resetRow?Number((resetRow.value as {resetAt?:unknown})?.resetAt):null,exempt:!!exempt,nativeEnd};
++ // If even a fully forwarding AP cannot make this session valid, return the
++ // verified guest's login hint immediately. Discovery never grants access.
++ // A positive Internet claim still requires fresh pinned radio/forwarding proof.
++ if(!discoveredApStation&&aps.length===1&&pinned&&capportState({...evidence,apAuthorized:true}).captive){await unchanged();return evidence;}
+  let apStation=discoveredApStation;
+  if(!apStation){
+   const hints=await readAssociationHints(connection.id,owner.site,mac);
+@@ -152,7 +170,7 @@
+    if(!alternative)throw unavailable();
+    apStation=await readUnifiPortalAssociation(owner.client,connection.id,context,wlanId,owner.stations,true,true);checkpoint();
+   }else try{
+-  const snapshot=await readManagedApSnapshot({connectionId:connection.id,site:owner.site,apMac,requirePinned:true,deadlineMs:3000,stationMac:mac,host:String(aps[0].ip),username:String(mgmt[0].x_ssh_username??mgmt[0].ssh_username??''),password:String(mgmt[0].x_ssh_password??mgmt[0].ssh_password??'')});checkpoint();
++  const snapshot=await readManagedApSnapshot({connectionId:connection.id,site:owner.site,apMac,requirePinned:true,deadlineMs:PORTAL_AP_DEADLINE_MS,stationMac:mac,host:String(aps[0].ip),username:String(mgmt[0].x_ssh_username??mgmt[0].ssh_username??''),password:String(mgmt[0].x_ssh_password??mgmt[0].ssh_password??'')});checkpoint();
+   if(!Array.isArray((snapshot as Record<string,unknown>)?.guestAuthorizedMacs))throw unavailable();
+   apStation=stationFromApSnapshot(snapshot,context,wlanId,aps[0].vap_table);
+   }catch(error){
+@@ -160,20 +178,12 @@
+    apStation=await readUnifiPortalAssociation(owner.client,connection.id,context,wlanId,owner.stations,true,true);checkpoint();
+   }
+  }
+- if(apStation.ip!==source)throw unavailable();
++ if(!pendingCachedIp(apStation.ip)&&apStation.ip!==source)throw unavailable();
+  const verifiedAp=normalizeMac(apStation.ap_mac),verifiedPin=verifiedAp===apMac?pin:await prisma.systemSetting.findUnique({where:{key:`unifi:ap-host:${connection.id}:${owner.site}:${verifiedAp}`}});
+  if(!owner.devices.some(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===verifiedAp)||!/^[a-f\d]{64}$/.test(String((verifiedPin?.value as {sha256?:unknown})?.sha256??'')))throw unavailable();
+- const scope={connectionId:connection.id,site:owner.site,campaignId:campaign.id,wlanId,ssid,mac,apMac:normalizeMac(apStation.ap_mac)};
+- const [sessionRow,policyRow,resetRow,resetEpoch,exempt,guests]=await settled([
+-  prisma.systemSetting.findUnique({where:{key:`${SESSION_PREFIX}${connection.id}:${owner.site}:${mac}`}}),
+-  prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(campaign.id)}}),prisma.systemSetting.findUnique({where:{key:campaignResetKey(campaign.id)}}),campaignResetEpoch(prisma,campaign.id),readDeviceExemption(scope),owner.client.siteRequest('stat/guest').then(hotspot.controllerRows)]);checkpoint();
+- const grants=guests.filter(g=>normalizeMac(g.mac)===mac&&g.expired===false);
+- const nativeEnd=grants.length===1&&typeof grants[0].end==='number'&&Number.isFinite(grants[0].end)?grants[0].end*1000:undefined;
+- // Recheck ledger and reset after network reads, avoiding an older snapshot across a reset.
+- const [latest,finalEpoch]=await settled([prisma.systemSetting.findUnique({where:{key:`${SESSION_PREFIX}${connection.id}:${owner.site}:${mac}`}}),campaignResetEpoch(prisma,campaign.id)]);checkpoint();
+- if(finalEpoch!==resetEpoch||JSON.stringify(latest?.value)!==JSON.stringify(sessionRow?.value))throw unavailable();
+- return {scope,campaignEnd:new Date(campaign.endTime).getTime(),controllerAuthorized:station.authorized===true&&grants.length===1,apAuthorized:apStation.authorized===true,
+-  session:(sessionRow?.value??null) as unknown as CapportEvidence['session'],policy:readSessionPolicyConfig(policyRow?.value),resetEpoch,resetAt:resetRow?Number((resetRow.value as {resetAt?:unknown})?.resetAt):null,exempt:!!exempt,nativeEnd};
++ scope={...scope,apMac:normalizeMac(apStation.ap_mac)};
++ await unchanged();
++ return {...evidence,scope,apAuthorized:apStation.authorized===true};
+ }
+ export async function handleCapportRequest(request:Request,options:{env?:CapportEnvironment;readEvidence?:(source:string)=>Promise<CapportEvidence>;now?:()=>number}={}):Promise<Response>{
+  const headers={'Content-Type':'application/captive+json','Cache-Control':'private, no-store, no-cache, max-age=0, must-revalidate',Pragma:'no-cache',Expires:'0','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
+--- a/src/lib/network/unifi-portal-association.ts
++++ b/src/lib/network/unifi-portal-association.ts
+@@ -3,6 +3,8 @@
+ import {readManagedApSnapshot} from '@/lib/network/ap-ssh';
+ import {readAssociationHints} from './unifi-association-hints';
+ import {CampaignHotspotError,GuestClientPendingError,normalizeMac,validGuestClient,type GuestContext} from './campaign-hotspot-policy';
++// Busy APs were measured at >3 seconds for identity + radio evidence alone.
++export const PORTAL_AP_DEADLINE_MS=5000;
+ interface Controller {siteRequest(path:string):Promise<unknown>}
+ const rows=(response:unknown):Record<string,any>[]=>{
+  const data=(response as {data?:unknown})?.data;
+@@ -78,7 +80,7 @@
+  const mgmt=settings.filter(s=>s.key==='mgmt');if(mgmt.length!==1)throw new GuestClientPendingError();
+  const reads=await Promise.allSettled(candidates.map(async apMac=>{
+   const aps=devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===apMac);if(aps.length!==1)throw new GuestClientPendingError();
+-  const snapshot=await readManagedApSnapshot({connectionId,site:context.unifiSite,apMac,host:aps[0].ip,username:mgmt[0].x_ssh_username??mgmt[0].ssh_username,password:mgmt[0].x_ssh_password??mgmt[0].ssh_password,requirePinned:true,deadlineMs:3000,stationMac:context.mac});
++  const snapshot=await readManagedApSnapshot({connectionId,site:context.unifiSite,apMac,host:aps[0].ip,username:mgmt[0].x_ssh_username??mgmt[0].ssh_username,password:mgmt[0].x_ssh_password??mgmt[0].ssh_password,requirePinned:true,deadlineMs:PORTAL_AP_DEADLINE_MS,stationMac:context.mac});
+   if(confirmOnAp&&!Array.isArray((snapshot as Record<string,unknown>)?.guestAuthorizedMacs))throw new GuestClientPendingError();
+   return stationFromApSnapshot(snapshot,{...context,apMac},wlanId,aps[0].vap_table);
+  }));
+--- a/tests/capport-evidence.test.ts
++++ b/tests/capport-evidence.test.ts
+@@ -42,6 +42,41 @@
+ });
+ afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs();});
+ describe('CAPPORT fresh production evidence',()=>{
++ it('advertises a verified post-reset guest immediately even when the AP inspection is unavailable',async()=>{
++  rows['stat/sta'][0].authorized=false;rows['stat/guest']=[];Object.assign(settings[sessionKey],{state:'revoked',expiresAt:now-1000});
++  mocks.snapshot.mockRejectedValue(Error('AP observation deadline exceeded'));
++  expect(capportState(await readCapportEvidence(source),now)).toMatchObject({captive:true,'user-portal-url':expect.stringContaining('/portal?')});
++  expect(mocks.snapshot).not.toHaveBeenCalled();
++ });
++ it.each(['lease','wired','wlan','unowned','duplicate-ip','pin','reset-race','ledger-race'])('keeps every identity and reset fence on immediate captive discovery: %s',async kind=>{
++  rows['stat/sta'][0].authorized=false;rows['stat/guest']=[];Object.assign(settings[sessionKey],{state:'revoked',expiresAt:now-1000});
++  if(kind==='lease')lease[0]['active-mac-address']='02:ff:ff:ff:ff:ff';
++  if(kind==='wired')rows['stat/sta'][0].is_wired=true;
++  if(kind==='wlan')rows['stat/sta'][0].wlanconf_id='other';
++  if(kind==='unowned')delete settings['campaignHotspot:owned:u1:default'];
++  if(kind==='duplicate-ip')rows['stat/sta'].push({...rows['stat/sta'][0],mac:'02:ff:ff:ff:ff:ff'});
++  if(kind==='pin')delete settings['unifi:ap-host:u1:default:'+apMac];
++  if(kind==='reset-race')mocks.resetEpoch.mockResolvedValueOnce('').mockResolvedValueOnce('new-reset');
++  if(kind==='ledger-race'){let reads=0;const prior=mocks.findUnique.getMockImplementation()!;mocks.findUnique.mockImplementation(async(arg:any)=>arg.where.key===sessionKey&&++reads>1?{key:sessionKey,value:{...settings[sessionKey],state:'active'}}:prior(arg));}
++  await expect(readCapportEvidence(source)).rejects.toThrow();expect(mocks.snapshot).not.toHaveBeenCalled();
++ });
++ it('waits for a valid 3.5-second AP proof before reporting Internet instead of timing it out at three seconds',async()=>{
++  vi.useRealTimers();vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(now);
++  const dump={mac:apMac,guestAuthorizedMacs:[mac],vap_table:[{wlanconf_id:'w1',essid:'Guest',up:true,state:'RUN',sta_table:[{mac,ip:source,authorized:true}]}]};
++  mocks.snapshot.mockImplementation((input:any)=>new Promise((resolve,reject)=>setTimeout(()=>input.deadlineMs>=3500?resolve(dump):reject(Error('AP observation deadline exceeded')),Math.min(input.deadlineMs,3500))));
++  await expect(readCapportEvidence(source).then(e=>capportState(e,now))).resolves.toMatchObject({captive:false});
++ },8000);
++ it.each([undefined,null,'','0.0.0.0'])('discovers a bound arrival before the AP cache learns its IP (%s), with fresh MAC/WLAN radio proof',async ip=>{
++  rows['stat/sta']=[];rows['stat/guest']=[];delete settings[sessionKey];
++  mocks.hints.mockResolvedValue([{mac,apMac,ssid:'Guest',wlanId:'w1',observedAt:now}]);
++  mocks.snapshot.mockResolvedValue({mac:apMac,guestAuthorizedMacs:[],vap_table:[{wlanconf_id:'w1',essid:'Guest',up:true,state:'RUN',sta_table:[{mac,ip,authorized:false}]}]});
++  expect(capportState(await readCapportEvidence(source),now)).toMatchObject({captive:true});expect(mocks.snapshot).toHaveBeenCalled();
++ });
++ it('uses bound DHCP for a Controller row awaiting its IP, but still checks radio, native grant and the reset epoch',async()=>{
++  delete rows['stat/sta'][0].ip;
++  mocks.snapshot.mockResolvedValue({mac:apMac,guestAuthorizedMacs:[mac],vap_table:[{wlanconf_id:'w1',essid:'Guest',up:true,state:'RUN',sta_table:[{mac,authorized:true}]}]});
++  expect(capportState(await readCapportEvidence(source),now)).toMatchObject({captive:false});expect(mocks.snapshot).toHaveBeenCalled();
++ });
+  it('reads only this client and bounds deadline by actual native guest end',async()=>{const e=await readCapportEvidence(source);expect(capportState(e,now)).toMatchObject({captive:false,'seconds-remaining':240});expect(mocks.rawGet).toHaveBeenCalledWith('/ip/dhcp-server/lease');expect(mocks.snapshot).toHaveBeenCalledTimes(1);expect(mocks.siteRequest.mock.calls.map(([path])=>path).sort()).toEqual(['get/setting','rest/wlanconf','stat/device','stat/guest','stat/sta']);});
+  it('allows a verified, unregistered station to discover its portal without granting',async()=>{delete settings[sessionKey];rows['stat/sta'][0].authorized=false;rows['stat/guest']=[];mocks.snapshot.mockResolvedValue({mac:apMac,guestAuthorizedMacs:[mac],vap_table:[{wlanconf_id:'w1',essid:'Guest',is_guest:true,up:true,state:'RUN',sta_table:[{mac,ip:source,authorized:false}]}]});expect(capportState(await readCapportEvidence(source),now).captive).toBe(true);});
+  it('requires an existing pinned AP and never enrolls a new host key',async()=>{delete settings['unifi:ap-host:u1:default:'+apMac];await expect(readCapportEvidence(source)).rejects.toThrow();expect(mocks.snapshot).not.toHaveBeenCalled();});
+--- a/tests/unifi-portal-association.test.ts
++++ b/tests/unifi-portal-association.test.ts
+@@ -8,6 +8,10 @@
+ const snapshot=()=>({mac:context.apMac,guestAuthorizedMacs:[context.mac],vap_table:[{id:'w1',essid:'Open',up:true,state:'RUN',sta_table:[{...station}]}]});
+ const controller=(stations:any[]=[])=>({siteRequest:async(path:string)=>({data:path==='stat/sta'?stations:path==='stat/device'?[{type:'uap',state:1,mac:context.apMac,ip:'192.168.0.80'}]:[{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]})});
+ beforeEach(()=>{vi.resetAllMocks();m.hints.mockResolvedValue([]);m.read.mockResolvedValue(snapshot());});
++it('allows a busy but responsive AP 3.5 seconds to attest the station before consent completes',async()=>{
++  m.read.mockImplementation((input:any)=>new Promise((resolve,reject)=>setTimeout(()=>input.deadlineMs>=3500?resolve(snapshot()):reject(Error('AP observation deadline exceeded')),Math.min(input.deadlineMs,3500))));
++  await expect(readUnifiPortalAssociation(controller(),'conn',context,'w1',undefined,true,true)).resolves.toMatchObject({mac:context.mac,authorized:false});
++},8000);
+ it('uses live AP evidence for the exact MAC and WLAN before controller association catches up',async()=>{
+  const result=await readUnifiPortalAssociation(controller(),'conn',context,'w1');
+  expect(result).toMatchObject({mac:context.mac,essid:'Open',ap_mac:context.apMac,wlanconf_id:'w1',is_wired:false,authorized:false});
+@@ -78,7 +82,7 @@
+  m.read.mockImplementation(async(input:any)=>{const d=snapshot();d.mac=input.apMac;if(input.apMac===context.apMac)d.vap_table[0].sta_table=[];return d;});
+  const result=await readUnifiPortalAssociation(c,'conn',context,'w1',undefined,true,true);
+  expect(result).toMatchObject({mac:context.mac,ap_mac:next,wlanconf_id:'w1',authorized:false});
+- expect(m.read).toHaveBeenCalledWith(expect.objectContaining({apMac:next,stationMac:context.mac,requirePinned:true,deadlineMs:3000}));
++ expect(m.read).toHaveBeenCalledWith(expect.objectContaining({apMac:next,stationMac:context.mac,requirePinned:true,deadlineMs:5000}));
+ });
+ it('does not follow an unverified, duplicate, wired or different-WLAN roaming hint',async()=>{
+  for(const patch of [{is_wired:true},{essid:'Password'},{wlanconf_id:'other'}]){
+--- /dev/null
++++ b/docs/portal-fleet-incident-2026-11-09.md
+@@ -0,0 +1,40 @@
++# Sự cố No Internet/không mở Portal sau reset
++
++Ngày 2026-11-09, thời gian vận hành UTC+7.
++
++## Quan sát trực tiếp
++
++- Đọc đủ 73 AP guest đang online, gồm AP hành lang, phòng và tầng hầm; không có lỗi SSH trong lượt quét. Không thấy IP quản trị AP online trùng nhau hoặc nhiều lease bound cùng IP. Một AP `AC LR` cũ không online; AP quản trị phòng 702 chỉ phát SSID quản trị/WFH.
++- Trong 115 MAC có trong snapshot NXBST-2026, có 16 MAC thiếu quyền chuyển tiếp. Đọc lại hostapd và DHCP trước khi thực hiện bất kỳ cấp quyền nào: 11 máy được cấp lại phiên thường và xác nhận quyền tại AP, gồm 901, HL-T9, 907, 507, 502, 504, 804, 807, 701, 202 và sảnh T1. Không tạo miễn xác thực vĩnh viễn hay ghi nhận điểm danh thay người dùng. Năm máy còn lại gồm bốn trạng thái radio/chậm phản hồi cần đọc lại và một máy có IP 10.1.0.102, không có định danh DHCP hợp lệ trên mạng guest /22.
++- MAC 46:6E:14:6A:97:EA / 192.168.3.182 có một lần API captive trả 503 lúc 15:40:27, kéo dài 9,62 giây. Không có lượt xác thực của MAC này trong backend. Đến thời điểm dò trực tiếp toàn bộ radio, máy không còn hiện diện; người dùng sau đó xác nhận có vẻ máy đã tắt WiFi. Không cấp quyền dựa vào lease lưu lại.
++- MAC 46:58:F4:CB:D3:35 ở phòng họp 902 có hostapd xác nhận kết nối, nhưng đọc identity AP mất 3.061 ms, toàn bộ bước kiểm chứng mất 3.538 ms. Giới hạn 3.000 ms trước đây loại bỏ một quan sát hợp lệ; log captive của IP 192.168.3.42 có các lượt 503 quanh 3,2 giây.
++
++## Sửa nguyên nhân
++
++API captive phân biệt thông báo cần xác thực với xác nhận đã có Internet. Sau khi kiểm tra nguồn proxy, định danh Controller duy nhất, lease DHCP, WLAN/chiến dịch được quản lý, AP online có pin, phiên/reset và quyền native, nếu kể cả AP đang cho chuyển tiếp cũng không thể làm phiên này hợp lệ thì trả ngay `captive:true` cùng link Portal. Không chờ đọc SSH để thông báo một phiên đã hết hạn/chưa xác thực. Trước trả lời vẫn đọc lại ledger và epoch để chống thay đổi đồng thời.
++
++Đường nhanh này không cấp quyền, không trả `captive:false`, không suy đoán SSID chỉ từ DHCP và không thay cơ chế kiểm chứng AP khi bấm kết nối. Phiên đang hợp lệ muốn được xác nhận có Internet vẫn phải có bằng chứng radio/forwarding mới từ AP có SSH pin. CAPPORT và bước theo AP khi cấp quyền dùng cùng giới hạn 5 giây thay vì 3 giây, vẫn nằm trong giới hạn tổng của yêu cầu.
++
++Bổ sung trường hợp cache IP của Controller/AP còn trống hoặc `0.0.0.0` sau kết nối radio: chỉ dùng IP từ lease bound đã kiểm tra khi có bằng chứng hostapd mới của đúng MAC/WLAN trên AP có pin. Đây là xử lý cache chưa học IP; một IP khác đã có giá trị vẫn bị từ chối. Không tạo trạm radio giả, không suy đoán SSID/AP từ DHCP và không dùng riêng DHCP để xác nhận Internet. Năm bài kiểm tra tái hiện trường hợp này trước sửa và qua sau sửa, gồm một trường hợp phiên hợp lệ vẫn phải có radio, native grant và epoch đúng.
++
++Không thay RSSI, công suất, kênh, SSID hay DHCP. Không bật/tắt SSID toàn hệ thống, không reset toàn chiến dịch để thử.
++
++## Thử reset trên điện thoại thật
++
++IP 192.168.2.51 được xác định bằng lease đang bound là MAC 3A:10:9B:C5:37:D7, AP HL-T6. Đã kiểm chứng phiên Internet đang hợp lệ trước thử. Lúc **16:05:58** tạo intent hết phiên riêng máy theo cùng cấu trúc queue của reset giờ làm việc (`pending`, hết hạn, boundary/queuedAt và retry). Worker production tự thu hồi native, dọn cache, ngắt tạm và mở lại; không sửa epoch toàn chiến dịch hay giờ hệ thống.
++
++Worker xác nhận nhả chặn khoảng **16:06:14**; API lúc 16:06:21 trả 200, `captive:true`, đúng MAC và Portal. Người dùng xác nhận **tự hiện Portal và bấm kết nối có Internet**. Đây là kiểm tra đường worker hết phiên trên một máy; không phải dời đồng hồ hoặc chạy lại boundary 13:00 cho toàn bộ người dùng. Không reset thêm máy này sau khi người dùng xác nhận.
++
++## Kiểm chứng và giới hạn
++
++Ba bài kiểm tra tái hiện lỗi trước sửa: AP cần 3,5 giây bị timeout ở bước captive/cấp quyền; phiên đã reset không thể quảng bá Portal khi SSH AP tạm thời không đọc được. Bổ sung tám trường hợp bảo vệ lease, wired, WLAN, ownership, IP trùng, pin và hai cuộc đua reset/ledger.
++
++Kết quả hồi quy, build, hash và đối soát HTTP production được lưu trong `outputs/portal-fleet-incident-2026-11-09-verification.json`. Cần phân biệt xác nhận quyền chuyển tiếp AP với kiểm tra Internet trên điện thoại. Không thể bảo đảm tự bật popup trên mọi hệ điều hành, đặc biệt khi máy tắt WiFi hoặc ứng dụng chỉ dùng HTTPS. Giữ Option 114 và chuyển hướng HTTP cùng hoạt động; không bỏ HTTPS của API captive.
++
++Worker reset còn báo 11 bản ghi lịch sử ngoài phạm vi WLAN hiện tại; không bỏ kiểm tra ownership để xóa cảnh báo. Thiết bị dùng IP ngoài dải DHCP hợp lệ cần kiểm tra cấu hình IP của thiết bị trước khi kết luận lỗi cấp quyền Portal.
++
++## Đối soát triển khai
++
++Bản đầu chạy lúc 16:19:33. Trước triển khai, API của 192.168.3.42 trả 503 trong 3.324 ms; sau triển khai trả 200 `captive:true` và đúng Portal trong 275 ms. API của 192.168.2.51 và một máy đã khôi phục vẫn trả `captive:false`. Worker đọc 73 AP, 0 lỗi; prewarm không còn đích chờ trong lượt kiểm tra.
++
++Lượt khôi phục bổ sung xác nhận thêm bốn máy, tổng 15 MAC được cấp lại quyền tại AP. Một máy đã đi khỏi AP trong lúc đối soát; không dùng snapshot cũ để ép cấp. Máy Intel ở T3-Bãi Xe, MAC 8C:8D:28:C0:38:98, vẫn dùng 10.1.0.102 và không có lease bound guest hợp lệ; cần kiểm tra IP tự động trên chính thiết bị, không mở rộng route/NAT toàn mạng để hợp thức hóa IP sai dải.

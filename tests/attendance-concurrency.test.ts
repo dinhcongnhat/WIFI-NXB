@@ -20,8 +20,10 @@ function memoryDatabase(initial: any[]) {
   const registrations: any[] = [];
   const intervals: any[] = [];
   const queues = new Map<string, Promise<void>>();
+  const settings=new Map<string,any>();
   const hooks: { beforeEnd?: () => Promise<void>; beforeRegister?: () => Promise<void> } = {};
   const client = (releases?: Array<() => void>) => ({
+    systemSetting:{findUnique:async({where}:any)=>settings.has(where.key)?{key:where.key,value:structuredClone(settings.get(where.key))}:null,upsert:async({where,create,update}:any)=>{const value=settings.has(where.key)?update.value:create.value;settings.set(where.key,structuredClone(value));return {key:where.key,value};}},
     admin: {findUnique: async () => ({id:'admin',username:'admin',role:'ADMIN',disabled:false})},
     $executeRaw: async (query: any) => {
       if (!releases) throw new Error('Locks must be acquired in a transaction');
@@ -75,7 +77,7 @@ describe('attendance concurrent session transitions', () => {
     const state = memoryDatabase([fixture()]); dependencies.db = state.db;
     const endReached = deferred(); const endMayFinish = deferred();
     state.hooks.beforeEnd = async () => { endReached.release(); await endMayFinish.promise; };
-    const ending = patch(request({ status: 'ENDED' }), { params: { id: 'meeting' } });
+    const ending = patch(request({ status: 'ENDED' }), { params: Promise.resolve({ id: 'meeting' }) });
     await endReached.promise;
     const submitting = submit(request({ sessionId: 'meeting', ssid: 'Office', mac: 'aa', answers: { fullname: 'Visitor' } }));
     await new Promise(resolve => setTimeout(resolve, 5));
@@ -93,7 +95,7 @@ describe('attendance concurrent session transitions', () => {
     state.hooks.beforeRegister = async () => { registrationReached.release(); await registrationMayFinish.promise; };
     const submitting = submit(request({ sessionId: 'meeting', ssid: 'Office', mac: 'aa', answers: { fullname: 'Visitor' } }));
     await registrationReached.promise;
-    const ending = patch(request({ status: 'ENDED' }), { params: { id: 'meeting' } });
+    const ending = patch(request({ status: 'ENDED' }), { params: Promise.resolve({ id: 'meeting' }) });
     await new Promise(resolve => setTimeout(resolve, 5));
     registrationMayFinish.release();
     const [submitted, ended] = await Promise.all([submitting, ending]);
@@ -105,14 +107,15 @@ describe('attendance concurrent session transitions', () => {
   });
   it('accepts at most one concurrent overlapping READY creation', async () => {
     const state = memoryDatabase([]); dependencies.db = state.db;
-    const { id, createdAt, updatedAt, ...data } = fixture('new', 'READY');
+    const { id, createdAt, updatedAt, ...legacyData } = fixture('new', 'READY');
+    const data={...legacyData,ssid:'WIFI PHÒNG HỌP',targetApMacs:['a4:f8:ff:32:b4:b7','a4:f8:ff:32:c5:58']};
     const results = await Promise.all([create(request(data)), create(request({ ...data, name: 'Other meeting' }))]);
     expect(results.map(result => result.status).sort()).toEqual([200, 400]);
     expect(state.sessions).toHaveLength(1);
   });
   it('accepts at most one concurrent DRAFT-to-READY update on overlapping scope', async () => {
     const state = memoryDatabase([fixture('one', 'DRAFT'), fixture('two', 'DRAFT')]); dependencies.db = state.db;
-    const results = await Promise.all(['one', 'two'].map(id => patch(request({ status: 'READY' }), { params: { id } })));
+    const results = await Promise.all(['one', 'two'].map(id => patch(request({ status: 'READY' }), { params: Promise.resolve({ id }) })));
     expect(results.map(result => result.status).sort()).toEqual([200, 400]);
     expect(state.sessions.filter(value => value.status === 'READY')).toHaveLength(1);
   });

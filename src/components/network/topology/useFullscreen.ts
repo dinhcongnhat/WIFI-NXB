@@ -6,7 +6,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-export function useFullscreen(ref: RefObject<HTMLElement>) {
+export function useFullscreen(ref: RefObject<HTMLElement | null>) {
   const [active, setActive] = useState(false);
   const fallback = useRef(false),
     opener = useRef<HTMLElement | null>(null);

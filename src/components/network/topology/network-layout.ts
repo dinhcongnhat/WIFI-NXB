@@ -1,3 +1,5 @@
+import {deviceFloor} from "./device-floor";
+export {deviceFloor} from "./device-floor";
 import dagre from "@dagrejs/dagre";
 import { networkNodeSize, networkNodeHandles, INFRA_NODE_SIZE } from "./node-dimensions";
 import { operationalGrid, type Point } from "./operational-grid";
@@ -13,6 +15,7 @@ import {
 
 export type NetworkNodeData = Record<string, unknown> & {
   device: Device;
+  floorSection?: {label:string;count:number;inferred:boolean};
   childCount: number;
   clientCount: number;
   expanded: boolean;
@@ -27,6 +30,7 @@ export type NetworkLayoutOptions = {
   hideClients?: boolean;
   layer?: string;
   columns?: number;
+  groupByFloor?: boolean;
 };
 
 /** The API's interface contract stores TX in downloadBps and RX in uploadBps. */
@@ -54,17 +58,6 @@ export function revealAncestors(topology: Topology, id: string): Set<string> {
       queue.push(link.source);
     }
   return found;
-}
-
-export function deviceFloor(
-  node?: Device,
-): { value: string; inferred: boolean } | null {
-  if (!node) return null;
-  const explicit =
-    node.meta?.floor ?? node.meta?.floorName ?? node.meta?.location?.floor;
-  if (explicit != null) return { value: String(explicit), inferred: false };
-  const match = node.name.match(/(?:AP|Tầng\s*)(\d+)(?:\.|\b)/i);
-  return match ? { value: match[1], inferred: true } : null;
 }
 
 /** Apply the same observation filters to diagram and inventory, keeping parents as context. */
@@ -346,8 +339,8 @@ export function buildNetworkLayout(
       y+=dimensions.height+28;
     });
   }
-  const compact = !options.focusApId && (devices.filter(d => d.type === "ap").length > 3 || devices.filter(d => d.meta?.provider === "mikrotik" && d.meta?.managed).length > 1);
-  const grid = compact ? operationalGrid(devices, links, options.columns) : undefined;
+  const compact = !options.focusApId && (options.groupByFloor || devices.filter(d => d.type === "ap").length > 3 || devices.filter(d => d.meta?.provider === "mikrotik" && d.meta?.managed).length > 1);
+  const grid = compact ? operationalGrid(devices, links, options.columns, options.groupByFloor) : undefined;
   if (grid) for (const [id, position] of Array.from(grid.positions)) {
     positions.set(id, position);
     nodeSourcePos.set(id, grid.sourcePosition);
@@ -374,6 +367,7 @@ export function buildNetworkLayout(
       draggable: false,
       data: {
         device,
+        floorSection: grid?.sections.get(device.id),
         childCount,
         clientCount,
         expanded: options.focusApId

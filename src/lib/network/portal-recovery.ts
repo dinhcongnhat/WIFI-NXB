@@ -1,0 +1,46 @@
+import {prisma} from '@/lib/prisma';
+import {redis} from '@/lib/redis';
+import {authorizeTimedGuest,CampaignGuestSession,CampaignSessionScope,parseGuestSession,sessionKey,SessionController,withGuestLease} from './campaign-sessions';
+import {normalizeMac,normalizeSsid} from './campaign-hotspot-policy';
+import {previousWorkSessionBoundary} from './campaign-session-policy';
+import {ownedGuestPulseBlocking,pulseUniFiGuest,readBlockingGuestPulses} from './unifi-guest-pulse';
+import {assertPortalOriginReady} from './portal-origin-readiness';
+import {readUnifiPortalAssociation} from './unifi-portal-association';
+const activityKey=(s:Pick<CampaignSessionScope,'connectionId'|'site'|'mac'>)=>'portal:activity:'+s.connectionId+':'+s.site+':'+normalizeMac(s.mac);
+/** Actual Portal requests, not OS CAPPORT polls, suppress disruptive recovery. */
+export async function markPortalActivity(scope:Pick<CampaignSessionScope,'connectionId'|'site'|'mac'>):Promise<void>{
+ if(process.env.UNIFI_WORK_RESET_DRAIN_ENABLED!=='true')return;
+ await redis.set(activityKey(scope),String(Date.now()),'EX',300);
+}
+/** A durable consent may outlive the browser's bounded wait. Never invent consent. */
+export async function recoverPendingPortalGrant(session:CampaignGuestSession,client:SessionController,end:Date,readLive:(confirm?:boolean)=>Promise<Record<string,unknown>>):Promise<boolean>{
+ if(process.env.UNIFI_WORK_RESET_DRAIN_ENABLED!=='true'||session.state!=='pending'||session.resetRequired||session.accessMode||session.expiresAt<=Date.now()||!session.authorizationPendingUntil||session.authorizationResetEpoch===undefined)return false;
+ const key='portal:grant-recovery:'+sessionKey(session);
+ if(await redis.set(key,'1','EX',30,'NX')!=='OK')return false;
+ await authorizeTimedGuest(session,client,end,readLive,false,session.authorizationResetEpoch,session);return true;
+}
+type PulseClient=Parameters<typeof pulseUniFiGuest>[0];
+/** One reconnect per work period, only for a fresh, unconsented, denied radio.
+ * Existing durable pulse recovery owns the unblock even across process restarts. */
+export async function observePortalDiscovery(scope:CampaignSessionScope,station:Record<string,unknown>,client:PulseClient):Promise<'skipped'|'waiting'|'nudged'>{
+ if(process.env.UNIFI_WORK_RESET_DRAIN_ENABLED!=='true'||station.apControlVerified!==true||station.authorized!==false||station.is_wired!==false||normalizeMac(station.mac)!==scope.mac||normalizeMac(station.ap_mac)!==scope.apMac||normalizeSsid(station.essid??station.ssid)!==scope.ssid||((station.wlanconf_id??station.wlan_id)&&(station.wlanconf_id??station.wlan_id)!==scope.wlanId))return 'skipped';
+ return withGuestLease(sessionKey(scope),async check=>{
+  const row=await prisma.systemSetting.findUnique({where:{key:sessionKey(scope)}});
+  if(row){const s=parseGuestSession(row.value);if(['active','pending'].includes(s.state)&&s.expiresAt>Date.now()&&!s.resetRequired)return 'skipped';if(s.accessMode)return 'skipped';}
+  if(await redis.get(activityKey(scope)))return 'waiting';
+  if(await ownedGuestPulseBlocking(scope))return 'waiting';
+  const pulses=await readBlockingGuestPulses(scope.connectionId,scope.site);if(pulses.some(p=>!p.association||normalizeMac(p.association.apMac)===scope.apMac))return 'waiting';
+  const boundary=previousWorkSessionBoundary(Date.now()),key='portal:discovery-recovery:'+sessionKey(scope)+':'+boundary;
+  const first=await redis.get(key);
+  if(!first){await redis.set(key,String(Date.now()),'EX',172800,'NX');return 'waiting';}
+  if(first==='done'||Date.now()-Number(first)<90000)return 'waiting';
+  // A server outage is not a reason to disconnect its users.
+  await assertPortalOriginReady();
+  const fresh=await readUnifiPortalAssociation(client,scope.connectionId,{mac:scope.mac,ssid:scope.ssid,apMac:scope.apMac,unifiSite:scope.site},scope.wlanId,undefined,true);
+  if(fresh.authorized!==false||normalizeMac(fresh.ap_mac)!==scope.apMac)return 'skipped';
+  await check();
+  const nudged=await pulseUniFiGuest(client,{...scope,expiresAt:0,authorizedAt:0,resetQueuedAt:boundary,resetBoundaryAt:boundary},check,undefined,{holdMs:10000,deferRelease:true,association:{apMac:scope.apMac,uptime:null,observedAt:Date.now()}});
+  if(nudged)await redis.set(key,'done','EX',172800);
+  return nudged?'nudged':'waiting';
+ });
+}

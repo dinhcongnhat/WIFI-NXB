@@ -1,0 +1,25 @@
+--- a/src/lib/network/capport.ts
++++ b/src/lib/network/capport.ts
+@@ -92,7 +92,21 @@
+  const headers={'Content-Type':'application/captive+json','Cache-Control':'private, no-store, no-cache, max-age=0, must-revalidate',Pragma:'no-cache',Expires:'0','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
+  try{
+   const source=resolveCapportSource(request,options.env??process.env);
+-  const evidence=await (options.readEvidence??readCapportEvidence)(source);
++  // A DHCP ACK can precede the controller inform, and roaming briefly leaves
++  // overlapping AP associations. Re-read every identity/grant fence; never use
++  // stale success, guess an identity, or perform authorization from this GET.
++  const read=options.readEvidence??readCapportEvidence,started=Date.now();
++  let evidence:CapportEvidence;
++  for(let attempt=0;;attempt++){
++   try{evidence=await read(source);break;}
++   catch(error){
++    const delay=attempt===0?150:350;
++    // Slow/offline dependencies already consumed the join-time budget. Do not
++    // multiply their existing transport timeout or launch overlapping reads.
++    if(attempt>=2||Date.now()-started+delay>2500)throw error;
++    await new Promise(resolve=>setTimeout(resolve,delay));
++   }
++  }
+   return new Response(JSON.stringify(capportState(evidence,(options.now??Date.now)())),{status:200,headers});
+  }catch{return new Response(JSON.stringify({error:'Captive portal status temporarily unavailable'}),{status:503,headers:{...headers,'Retry-After':'5'}});}
+ }

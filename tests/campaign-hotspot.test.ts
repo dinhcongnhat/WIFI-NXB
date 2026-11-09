@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as policy from '@/lib/network/campaign-hotspot-policy';
 const now = new Date('2026-10-28T12:00:00Z');
 const wlan = { _id: 'w1', name: 'Open', enabled: true, security: 'open', is_guest: false };
@@ -66,4 +66,26 @@ it('keeps an owned effective campaign captive during a temporary portal outage',
 it('does not acquire a missing guest flag from write-ahead ownership during a portal outage',async()=>{
  const owned=[{wlanId:'w1',originalGuest:false as const}];const b=boundary([wlan],owned);
  await policy.reconcileGuestPolicy({site:'s1',campaigns:[campaign],owned,now,portalReady:false,...b});expect(b.events).toEqual([]);expect(b.rows()[0].is_guest).toBe(false);
+});
+
+it('adopts an explicitly selected existing guest WLAN only after verified campaign portal setup',async()=>{
+ const b=boundary([{...wlan,is_guest:true},{...wlan,_id:'other',name:'Other',is_guest:true}]);
+ await policy.reconcileGuestPolicy({site:'s1',campaigns:[campaign],owned:[],now,portalReady:true,adoptGuestWlans:['w1','other'],...b});
+ expect(b.state()).toEqual([{wlanId:'w1',originalGuest:false}]);expect(b.events.filter(e=>e[0]==='write')).toEqual([]);
+ await policy.reconcileGuestPolicy({site:'s1',campaigns:[],owned:b.state(),now,portalReady:true,...b});expect(b.rows().find(w=>w._id==='w1').is_guest).toBe(false);expect(b.rows().find(w=>w._id==='other').is_guest).toBe(true);
+});
+
+it('retains guest enforcement while a meeting broadcast restore is still owned',async()=>{
+ let wlans:any[]=[{_id:'meeting',name:'WIFI PHÒNG HỌP',enabled:true,security:'open',is_guest:true}];const write=vi.fn();const save=vi.fn();
+ await policy.reconcileGuestPolicy({site:'s1',campaigns:[],owned:[{wlanId:'meeting',originalGuest:false}],now:new Date(),portalReady:true,retainGuestWlanIds:['meeting'],read:async()=>wlans,write,save});
+ expect(write).not.toHaveBeenCalled();expect(save).not.toHaveBeenCalled();
+});
+it('prepares disabled meeting guest enforcement without treating an ordinary disabled campaign as enabled',()=>{
+ const off={...wlan,enabled:false};const meeting={...campaign,id:'meeting_s1',meetingSessionId:'s1'};
+ expect(policy.prepareMeetingGuestWlans([off],[meeting],'s1',now)[0].enabled).toBe(true);
+ expect(off.enabled).toBe(false);
+ expect(policy.prepareMeetingGuestWlans([off],[campaign],'s1',now)[0].enabled).toBe(false);
+ expect(policy.matchCampaign(off,[off],[meeting],'s1',now)).toBeNull();
+ expect(policy.prepareMeetingGuestWlans([{...off,security:'wpapsk'}],[meeting],'s1',now)[0].enabled).toBe(false);
+ expect(policy.prepareMeetingGuestWlans([off],[meeting,{...meeting,id:'meeting_s2',meetingSessionId:'s2'}],'s1',now)[0].enabled).toBe(false);
 });

@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { duration, observedTime, radioLabel, wifiStandard } from "./ap-model";
 import { DeviceIcon } from "../DeviceIcon";
-import { Copy, X } from "lucide-react";
+import { Copy, X, RefreshCw } from "lucide-react";
+import {ApConnectionPanel} from "./ApConnectionPanel";
 import { SourceStamp } from "@/components/ui/operations";
 import { TimeChart } from "@/components/monitor/MonitorCharts";
 import { trafficDirections } from "./network-layout";
@@ -14,6 +15,7 @@ import {
   rate,
   typeLabel,
   isOffline,
+  isOnline,
   type Device,
   type Link as NetworkLink,
   type Traffic,
@@ -30,6 +32,7 @@ export function Source({
     traffic?.perspective === "interface"
       ? "TX / RX theo phía interface; chưa xác định chiều người dùng"
       : null,
+    traffic?.scope === "ap-uplink" ? "Mẫu Controller · cổng uplink của AP" : null,
     traffic?.reason
       ? {
           "first-sample": "Đang đo…",
@@ -84,7 +87,7 @@ async function copyText(text: string): Promise<boolean> {
     previous?.focus({ preventScroll: true });
   }
 }
-function Field({
+export function Field({
   label,
   value,
   copy = false,
@@ -169,7 +172,7 @@ function TrafficCard({
   return (
     <div className="rounded-lg border border-slate-200 p-4">
       <h3 className="mb-4 text-sm font-semibold text-slate-900">
-        Lưu lượng quan sát
+        {traffic?.scope === "ap-uplink" ? "Lưu lượng AP · uplink" : traffic?.scope === "ap-wireless" ? "Lưu lượng AP · WiFi" : "Lưu lượng quan sát"}
       </h3>
       <div className="grid grid-cols-2 gap-3">
         <div>
@@ -195,8 +198,8 @@ function TrafficCard({
         {traffic?.perspective === "interface"
           ? "RX / TX theo phía interface; chưa xác định chiều người dùng. "
           : ""}
-        Tổng từ bộ đếm nguồn; có thể đặt lại khi thiết bị hoặc phiên kết nối
-        khởi động lại.
+        {traffic?.scope === "ap-uplink" ? "Nhận tại AP (RX từ mạng) / gửi từ AP (TX lên mạng). Gồm cả lưu lượng quản trị; không phải tổng Internet hoặc tổng máy khách. " : ""}
+        Tổng từ cùng bộ đếm nguồn; có thể đặt lại khi thiết bị hoặc phiên kết nối khởi động lại.
       </p>
       <Source traffic={traffic} />
       <History points={history} traffic={traffic} />
@@ -214,6 +217,7 @@ export function DetailDrawer({
   onSelect,
   onClose,
   observedAt,
+  controllerState,
 }: {
   device?: Device;
   edge?: NetworkLink;
@@ -224,6 +228,7 @@ export function DetailDrawer({
   onSelect: (id: string) => void;
   onClose: () => void;
   observedAt: string;
+  controllerState?: {loading:boolean;error:string;refresh:()=>void};
 }) {
   const { canAdmin } = useAuth();
   const defaultTab = device?.meta?.layoutOnly ? "related" : "overview";
@@ -294,7 +299,7 @@ export function DetailDrawer({
             />
             {isOffline(device.status)
               ? "Ngoại tuyến"
-              : device.status
+              : isOnline(device.status) ? "Trực tuyến" : device.status
                 ? "Đã quan sát"
                 : "Chưa rõ trạng thái"}
             {meta.uptime != null
@@ -310,6 +315,11 @@ export function DetailDrawer({
               : `Quan sát · ${observedAt ? new Date(observedAt).toLocaleString("vi-VN", { timeZone: "Asia/Bangkok" }) : "—"}`
           }
         />
+        {controllerState && <div className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+          <div className="flex items-center justify-between gap-2"><span>{controllerState.loading ? "Đang đọc AP từ Controller…" : "Đọc Controller mỗi 5 giây"}</span><button type="button" aria-label="Cập nhật AP từ Controller" onClick={controllerState.refresh} disabled={controllerState.loading} className="rounded p-1 text-blue-600 disabled:opacity-40"><RefreshCw size={15}/></button></div>
+          <p className="mt-1">Tốc độ theo mẫu mới nhất Controller báo cáo; không tăng giả khi chưa có mẫu mới.</p>
+          {controllerState.error && <p role="alert" className="mt-2 text-red-700">{controllerState.error} · Dữ liệu bên dưới có thể đã cũ.</p>}
+        </div>}
       </header>
       <div
         role="tablist"
@@ -375,6 +385,7 @@ export function DetailDrawer({
             )}
             <Field label="Địa chỉ IP" value={device.ip} copy />
             <Field label="MAC" value={device.mac} copy />
+            {device.type === "ap" && <><Field label="Serial" value={meta.serial}/><Field label="Controller ghi nhận gần nhất" value={observedTime(meta.lastSeen)}/><Field label="Số máy khách" value={meta.clients}/></>}
             {device.type === "client" && (
               <>
                 <Field
@@ -526,7 +537,7 @@ export function DetailDrawer({
               </>
             )}
 
-            <dl>
+            {device.type === "ap" && meta.provider === "unifi" ? <ApConnectionPanel meta={meta}/> : <dl>
               <Field label="Điểm truy cập" value={meta.apName || meta.apMac} />
               <Field label="SSID" value={meta.ssid} />
               <Field
@@ -573,12 +584,13 @@ export function DetailDrawer({
                 value={
                   typeof meta.uplink === "object"
                     ? meta.uplink?.uplink_remote_mac ||
+                      meta.uplink?.uplink_mac ||
                       meta.uplink?.mac ||
                       meta.uplink?.name
                     : meta.uplink
                 }
               />
-            </dl>
+            </dl>}
             {(device.type === "gateway" ||
               device.type === "ap" ||
               device.type === "switch") && (

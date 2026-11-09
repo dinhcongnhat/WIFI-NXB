@@ -1,0 +1,243 @@
+--- a/src/instrumentation.ts
++++ b/src/instrumentation.ts
+@@ -27,6 +27,8 @@
+       });
+       const {startCampaignRoamingWorker}=await import('@/lib/network/campaign-roaming-worker');
+       startCampaignRoamingWorker(2000);
++      const {startCampaignPrewarmWorker}=await import('@/lib/network/campaign-prewarm-worker');
++      startCampaignPrewarmWorker(2000);
+       const {startUnifiExemptWorker}=await import('@/lib/network/unifi-exempt-worker');
+       startUnifiExemptWorker(3000);
+     }
+--- /dev/null
++++ b/src/lib/network/campaign-session-prewarm.ts
+@@ -0,0 +1,41 @@
++import {prisma} from '@/lib/prisma';
++import {normalizeMac,normalizeSsid,validMac,CampaignHotspotError} from './campaign-hotspot-policy';
++import {campaignResetEpoch,campaignResetKey} from './campaign-reset-policy';
++import {readSessionPolicyConfig,sessionPolicyKey,workSessionDeadline,nativeGrantMinutes} from './campaign-session-policy';
++import {parseGuestSession,sessionKey,withGuestLease,verifyNativeDeadline,assertNativeGrantBudget,type CampaignGuestSession,type SessionController} from './campaign-sessions';
++import {readDeviceExemption} from './unifi-exempt-store';
++/** Constructed only from a pinned AP snapshot by the backend worker, never from a portal request. */
++export interface VerifiedGuestAp {verified:true;checkedAt:number;connectionId:string;site:string;apMac:string;wlanId:string;ssid:string}
++export type PrewarmResult={status:'queued';deadline:number}|{status:'pending'|'ineligible'};
++export function prewarmGeneration(s:CampaignGuestSession):string{return JSON.stringify([s.campaignId,s.wlanId,s.authorizedAt,s.expiresAt,s.authorizationResetEpoch??'',s.ssid]);}
++/** The consent belongs to this MAC on the whole WLAN. Native API delivery may precede association. */
++export async function prewarmTimedGuest(expected:CampaignGuestSession,target:VerifiedGuestAp,client:SessionController,campaignEnd:Date):Promise<PrewarmResult>{
++ const eligible=(s:CampaignGuestSession)=>s.state==='active'&&!s.resetRequired&&!s.accessMode&&s.expiresAt>Date.now()&&prewarmGeneration(s)===prewarmGeneration(expected)&&s.connectionId===expected.connectionId&&s.site===expected.site&&s.mac===expected.mac;
++ if(target.verified!==true||!validMac(normalizeMac(target.apMac))||!Number.isFinite(target.checkedAt)||target.checkedAt>Date.now()+5000||Date.now()-target.checkedAt>45000||target.connectionId!==expected.connectionId||target.site!==expected.site||target.wlanId!==expected.wlanId||normalizeSsid(target.ssid)!==normalizeSsid(expected.ssid))return {status:'ineligible'};
++ const key=sessionKey(expected),first=await prisma.systemSetting.findUnique({where:{key}});if(!first||!eligible(parseGuestSession(first.value)))return {status:'ineligible'};
++ return withGuestLease(key,async check=>{
++  const record=await prisma.systemSetting.findUnique({where:{key}});if(!record)return {status:'ineligible'} as const;
++  const current=parseGuestSession(record.value);if(!eligible(current)||Date.now()-target.checkedAt>45000)return {status:'ineligible'} as const;
++  if(await readDeviceExemption(current))return {status:'ineligible'} as const;
++  const policy=readSessionPolicyConfig((await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(current.campaignId)}}))?.value);
++  const deadline=Math.min(current.expiresAt,workSessionDeadline(current,policy),campaignEnd.getTime());if(!Number.isFinite(deadline)||nativeGrantMinutes(deadline,Date.now())<1)return {status:'ineligible'} as const;
++  const epoch=await campaignResetEpoch(prisma,current.campaignId),reset=await prisma.systemSetting.findUnique({where:{key:campaignResetKey(current.campaignId)}});
++  if((current.authorizationResetEpoch&&current.authorizationResetEpoch!==epoch)||(reset&&(!Number.isFinite((reset.value as any)?.resetAt)||(reset.value as any).resetAt>=current.authorizedAt)))return {status:'ineligible'} as const;
++  const sameEpoch=async()=>Date.now()<deadline&&await campaignResetEpoch(prisma,current.campaignId)===epoch&&Date.now()<deadline;
++  await check();if(!await sameEpoch())return {status:'ineligible'} as const;
++  const sent=Date.now(),minutes=nativeGrantMinutes(deadline,sent);if(minutes<1)return {status:'ineligible'} as const;
++  let accepted=false;
++  try{accepted=await client.authorizeGuest(current.mac,minutes,target.apMac);}catch{accepted=false;}
++  await assertNativeGrantBudget(client,current,sent,check);
++  if(!await sameEpoch()){await check();await client.unauthorizeGuest(current.mac);return {status:'ineligible'} as const;}
++  if(!accepted)return {status:'pending'} as const;
++  await verifyNativeDeadline(client,current,deadline,check);
++  const response=await client.siteRequest('stat/guest') as {data?:Array<Record<string,unknown>>};
++  const grants=Array.isArray(response?.data)?response.data.filter(g=>normalizeMac(g.mac)===current.mac&&g.expired===false):[];
++  if(grants.length!==1||typeof grants[0].end!=='number'||!Number.isFinite(grants[0].end)||grants[0].end*1000<=Date.now())return {status:'pending'} as const;
++  if(grants[0].end*1000>deadline){await check();await client.unauthorizeGuest(current.mac);throw new CampaignHotspotError('UniFi cấp quyền vượt thời hạn portal.',502);}
++  await check();if(!await sameEpoch()){await client.unauthorizeGuest(current.mac);return {status:'ineligible'} as const;}
++  // Queued is an API acknowledgement, not proof that the AP has applied the cache yet.
++  return {status:'queued',deadline} as const;
++ }).catch(error=>{if(error instanceof CampaignHotspotError&&error.status===409)return {status:'pending'} as const;throw error;});
++}
+--- /dev/null
++++ b/src/lib/network/campaign-prewarm-policy.ts
+@@ -0,0 +1,9 @@
++export interface WarmMark {generation:string;deadline:number;sentAt:number;accepted:boolean}
++export function parseWarmMark(value:string|null):WarmMark|null{try{const m=JSON.parse(value||'null');return m&&typeof m.generation==='string'&&Number.isFinite(m.deadline)&&Number.isFinite(m.sentAt)&&typeof m.accepted==='boolean'?m:null;}catch{return null;}}
++export function apFloor(name:string):number|null{const marked=/(?:^|[\s-])T\s*(\d{1,2})(?:\D|$)/i.exec(name);if(marked)return Number(marked[1]);const room=/(?:^|\D)(\d{3,4})(?!\d)/.exec(name);return room?Math.floor(Number(room[1])/100):null;}
++export function warmTargetRank(source:string,target:string):number{const a=apFloor(source),b=apFloor(target),publicAp=/^\s*HL\b|sảnh|sanh|phòng sách|phong sach/i.test(target);if(a===null||b===null)return 100;if(a===b)return publicAp?0:1;return Math.abs(a-b)===1?(publicAp?2:3):10+Math.abs(a-b)*2+(publicAp?0:1);}
++export function shouldQueuePrewarm(mark:WarmMark|null,generation:string,deadline:number,member:boolean,now:number):boolean{
++ if(!mark||mark.generation!==generation||mark.deadline!==deadline||mark.sentAt>now+5000)return true;
++ if(mark.accepted&&(member||now-mark.sentAt<45000))return false;
++ return mark.accepted||now-mark.sentAt>=15000;
++}
+--- /dev/null
++++ b/src/lib/network/campaign-prewarm-worker.ts
+@@ -0,0 +1,91 @@
++import {prisma} from '@/lib/prisma';
++import {redis} from '@/lib/redis';
++import {resolveConnection} from './connections';
++import {configuredHotspotSites,hotspotClient,controllerRows,readHotspotWlans,effectiveHotspotCampaigns} from './campaign-hotspot';
++import {parseHotspotOwnership,hotspotOwnershipKey,matchCampaign,isOpenWlan,wlanName,normalizeMac,normalizeSsid,validMac} from './campaign-hotspot-policy';
++import {parseGuestSession,sessionKey,type CampaignGuestSession} from './campaign-sessions';
++import {SESSION_PREFIX,readSessionPolicyConfig,sessionPolicyKey,workSessionDeadline} from './campaign-session-policy';
++import {readManagedApSnapshot} from './ap-ssh';
++import {mappedGuestWlan} from './unifi-vap-identity';
++import {prewarmTimedGuest,prewarmGeneration,type VerifiedGuestAp} from './campaign-session-prewarm';
++import {parseWarmMark,shouldQueuePrewarm,warmTargetRank} from './campaign-prewarm-policy';
++
++type Row=Record<string,any>;
++type CacheAp={name:string;apMac:string;checkedAt:number;members:Set<string>;wlans:Array<{wlanId:string;ssid:string}>};
++type CachedFleet={at:number;aps:CacheAp[];failed:number};
++const fleets=new Map<string,CachedFleet>(),pageCursors=new Map<string,string>(),clientCursors=new Map<string,string>();
++export const CAMPAIGN_PREWARM_STATUS_KEY='campaign-prewarm:status';
++function rotate<T extends {key:string}>(rows:T[],map:Map<string,string>,key:string,limit:number):T[]{
++ const sorted=[...rows].sort((a,b)=>a.key.localeCompare(b.key));if(!sorted.length)return [];
++ const cursor=map.get(key),next=cursor?sorted.findIndex(r=>r.key>cursor):0,start=next<0?0:next;
++ const chosen=Array.from({length:Math.min(limit,sorted.length)},(_,i)=>sorted[(start+i)%sorted.length]);map.set(key,chosen[chosen.length-1].key);return chosen;
++}
++async function fleet(client:ReturnType<typeof hotspotClient>,connectionId:string,site:string):Promise<CachedFleet>{
++ const key=connectionId+':'+site,old=fleets.get(key);if(old&&Date.now()-old.at<30000)return old;
++ const [devices,settings]=await Promise.all([client.siteRequest('stat/device').then(controllerRows),client.siteRequest('get/setting').then(controllerRows)]);
++ const aps=devices.filter(d=>d.type==='uap'&&d.state===1&&Array.isArray(d.vap_table)&&d.vap_table.some((v:Row)=>v.is_guest===true)),mgmt=settings.find(s=>s.key==='mgmt');
++ if(!mgmt||aps.length>96||aps.some(d=>!validMac(normalizeMac(d.mac)))||new Set(aps.map(d=>normalizeMac(d.mac))).size!==aps.length)throw Error('Invalid prewarm AP discovery');
++ const result:CachedFleet={at:0,aps:[],failed:0};let index=0;
++ await Promise.all(Array.from({length:Math.min(8,aps.length)},async()=>{while(index<aps.length){const ap=aps[index++];try{
++  const username=mgmt.x_ssh_username??mgmt.ssh_username,password=mgmt.x_ssh_password??mgmt.ssh_password;
++  if(typeof ap.ip!=='string'||typeof username!=='string'||typeof password!=='string')throw Error('Invalid managed AP connection');
++  const snapshot=await readManagedApSnapshot({connectionId,site,apMac:normalizeMac(ap.mac),host:ap.ip,username,password,requirePinned:true,deadlineMs:6000}) as Row;
++  if(!Array.isArray(snapshot.vap_table)||!Array.isArray(snapshot.guestAuthorizedMacs))throw Error('Invalid AP cache proof');
++  const wlans=snapshot.vap_table.flatMap((v:Row)=>{const wlanId=mappedGuestWlan(v,ap.vap_table);return wlanId&&v.up===true&&v.state==='RUN'?[{wlanId,ssid:normalizeSsid(v.essid)}]:[];});
++  result.aps.push({name:typeof ap.name==='string'?ap.name:'',apMac:normalizeMac(ap.mac),checkedAt:Date.now(),members:new Set(snapshot.guestAuthorizedMacs.map(normalizeMac)),wlans});
++ }catch{result.failed++;}}}));result.at=Date.now();fleets.set(key,result);return result;
++}
++/** Prepare already-consented MACs before their next AP arrival; never open an unknown MAC. */
++export async function runCampaignPrewarmTick():Promise<void>{
++ if(process.env.APP_SERVER_MODE!=='backend'||process.env.CAMPAIGN_HOTSPOT_ENABLED!=='true'||process.env.UNIFI_ROAMING_PREWARM_ENABLED!=='true')return;
++ const start=Date.now();let apReads=0,apFailed=0,queued=0,confirmed=0,pending=0,failed=0,remaining=0,considered=0;
++ try{
++  const connection=await resolveConnection('UNIFI');
++  for(const site of configuredHotspotSites(connection)){
++   const client=hotspotClient(connection,site);
++   const [cache,wlans,campaigns,owned,records]=await Promise.all([fleet(client,connection.id,site),readHotspotWlans(client),effectiveHotspotCampaigns(),prisma.systemSetting.findUnique({where:{key:hotspotOwnershipKey(connection.id,site)}}),prisma.systemSetting.findMany({where:{key:{startsWith:SESSION_PREFIX+connection.id+':'+site+':'},value:{path:['state'],equals:'active'}}})]);
++   apReads+=cache.aps.length;apFailed+=cache.failed;
++   const ownership=parseHotspotOwnership(owned?.value);if(!ownership||ownership.connectionId!==connection.id||ownership.site!==site)continue;
++   const scopes=records.flatMap(record=>{try{const s=parseGuestSession(record.value);return record.key===sessionKey(s)&&s.state==='active'&&!s.resetRequired&&!s.accessMode&&s.expiresAt>Date.now()&&!(s as Row).roamingPending?[{key:record.key,scope:s}]:[];}catch{return [];}});
++   const page=rotate(scopes,pageCursors,connection.id+':'+site,128);
++   const policyIds=Array.from(new Set(page.map(r=>r.scope.campaignId)));
++   const policies=new Map(await Promise.all(policyIds.map(async id=>[id,readSessionPolicyConfig((await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(id)}}))?.value)] as const)));
++   const contexts=page.flatMap(record=>{
++    const s=record.scope,w=wlans.find(w=>w._id===s.wlanId&&w.is_guest===true&&isOpenWlan(w)&&ownership.wlans.some(o=>o.wlanId===w._id)&&wlanName(w)===s.ssid);if(!w)return [];
++    const c=matchCampaign(w,wlans,campaigns,site,new Date(),configuredHotspotSites(connection)[0]);if(!c||c.id!==s.campaignId)return [];
++    const deadline=Math.min(s.expiresAt,workSessionDeadline(s,policies.get(s.campaignId)!),new Date(c.endTime).getTime());if(deadline<=Date.now()+75000)return [];
++    const source=cache.aps.find(a=>a.apMac===s.apMac)?.name||'';
++    const targets=cache.aps.filter(a=>a.wlans.some(w=>w.wlanId===s.wlanId&&w.ssid===s.ssid)&&Date.now()-a.checkedAt<=45000).sort((a,b)=>warmTargetRank(source,a.name)-warmTargetRank(source,b.name)||a.apMac.localeCompare(b.apMac));
++    return [{...record,deadline,end:new Date(c.endTime),generation:prewarmGeneration(s),targets}];
++   });
++   const pairs=contexts.flatMap(c=>c.targets.map(ap=>({c,ap,key:`campaign-prewarm:ap:${connection.id}:${site}:${c.scope.mac}:${ap.apMac}`})));
++   const marks=pairs.length?await redis.mget(...pairs.map(p=>p.key)):[];
++   const queues=new Map<string,typeof pairs>();
++   pairs.forEach((p,i)=>{
++    const mark=parseWarmMark(marks[i]),member=p.ap.members.has(p.c.scope.mac),same=mark?.generation===p.c.generation&&mark?.deadline===p.c.deadline&&mark?.accepted===true;
++    if(same&&member){confirmed++;return;}remaining++;
++    if(shouldQueuePrewarm(mark,p.c.generation,p.c.deadline,member,Date.now())){const list=queues.get(p.c.key)||[];list.push(p);queues.set(p.c.key,list);}
++   });
++   const groups=contexts.filter(c=>queues.has(c.key));
++   const recent=groups.filter(c=>Date.now()-c.scope.authorizedAt<90000).sort((a,b)=>b.scope.authorizedAt-a.scope.authorizedAt).slice(0,4);
++   const selected=[...recent,...rotate(groups.filter(c=>!recent.some(r=>r.key===c.key)),clientCursors,connection.id+':'+site,8-recent.length)];
++   let next=0;await Promise.all(Array.from({length:Math.min(4,selected.length)},async()=>{while(next<selected.length){const c=selected[next++];for(const pair of (queues.get(c.key)||[]).slice(0,4)){
++    considered++;try{
++     const target:VerifiedGuestAp={verified:true,checkedAt:pair.ap.checkedAt,connectionId:connection.id,site,apMac:pair.ap.apMac,wlanId:c.scope.wlanId,ssid:c.scope.ssid};
++     const result=await prewarmTimedGuest(c.scope,target,client,c.end);
++     if(result.status==='ineligible')continue;
++     const accepted=result.status==='queued';if(accepted)queued++;else pending++;
++     const ttl=accepted?Math.max(1,result.deadline-Date.now()):15000;
++     await redis.set(pair.key,JSON.stringify({generation:c.generation,deadline:c.deadline,sentAt:Date.now(),accepted}),'PX',ttl);
++    }catch{failed++;}
++   }}}));
++  }
++  await redis.set(CAMPAIGN_PREWARM_STATUS_KEY,JSON.stringify({status:failed||apFailed?'needs-attention':remaining?'warming':'healthy',lastRunAt:new Date().toISOString(),apReads,apFailed,considered,queued,confirmed,pending,failed,remaining,durationMs:Date.now()-start}),'EX',120);
++ }catch{await redis.set(CAMPAIGN_PREWARM_STATUS_KEY,JSON.stringify({status:'error',lastRunAt:new Date().toISOString(),error:'Không thể chuẩn bị quyền WiFi; sẽ thử lại.'}),'EX',120).catch(()=>{});}
++}
++const state=globalThis as unknown as {campaignPrewarmTimer?:ReturnType<typeof setTimeout>};
++export function startCampaignPrewarmWorker(intervalMs=2000):void{
++ if(process.env.APP_SERVER_MODE!=='backend'||process.env.CAMPAIGN_HOTSPOT_ENABLED!=='true'||process.env.UNIFI_ROAMING_PREWARM_ENABLED!=='true'||state.campaignPrewarmTimer)return;
++ const tick=async()=>{try{await runCampaignPrewarmTick();}finally{state.campaignPrewarmTimer=setTimeout(()=>{void tick();},intervalMs);state.campaignPrewarmTimer.unref?.();}};
++ state.campaignPrewarmTimer=setTimeout(()=>{void tick();},1000);state.campaignPrewarmTimer.unref?.();
++}
+--- /dev/null
++++ b/tests/campaign-session-prewarm.test.ts
+@@ -0,0 +1,30 @@
++import {beforeEach,afterEach,it,expect,vi} from 'vitest';
++const m=vi.hoisted(()=>({rows:new Map<string,any>(),set:vi.fn(),eval:vi.fn(),save:vi.fn(),exempt:vi.fn()}));
++vi.mock('@/lib/prisma',()=>({prisma:{systemSetting:{findUnique:async({where}:any)=>m.rows.get(where.key)||null,upsert:m.save}}}));
++vi.mock('@/lib/redis',()=>({redis:{set:m.set,eval:m.eval}}));
++vi.mock('@/lib/network/unifi-exempt-store',()=>({readDeviceExemption:m.exempt}));
++import {prewarmTimedGuest} from '@/lib/network/campaign-session-prewarm';
++import {sessionKey} from '@/lib/network/campaign-sessions';
++import {campaignResetKey} from '@/lib/network/campaign-reset-policy';
++import {sessionPolicyKey} from '@/lib/network/campaign-session-policy';
++const now=Date.parse('2026-11-07T07:00:00Z');
++const scope={version:1 as const,state:'active' as const,campaignId:'c',connectionId:'conn',site:'default',wlanId:'w',ssid:'Office',mac:'aa:bb:cc:dd:ee:ff',apMac:'22:33:44:55:66:77',authorizedAt:now-60000,expiresAt:now+1500000};
++const target=()=>({verified:true as const,checkedAt:Date.now(),connectionId:'conn',site:'default',apMac:'22:33:44:55:66:88',wlanId:'w',ssid:'Office'});
++let client:any;
++beforeEach(()=>{vi.resetAllMocks();vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(now);m.rows.clear();m.rows.set(sessionKey(scope),{value:structuredClone(scope)});m.set.mockResolvedValue('OK');m.eval.mockResolvedValue(1);m.exempt.mockResolvedValue(null);client={authorizeGuest:vi.fn(async()=>true),unauthorizeGuest:vi.fn(async()=>true),siteRequest:vi.fn(async()=>({data:[{mac:scope.mac,expired:false,end:(now+1440000)/1000}]})),kickClient:vi.fn()};});
++afterEach(()=>vi.useRealTimers());
++const warm=(t:any=target())=>prewarmTimedGuest(scope,t,client,new Date(now+86400000));
++it('queues native cache delivery on a same-WLAN AP without moving the ledger or renewing consent',async()=>{expect(await warm()).toEqual({status:'queued',deadline:scope.expiresAt});expect(client.authorizeGuest).toHaveBeenCalledWith(scope.mac,24,target().apMac);expect(m.rows.get(sessionKey(scope)).value).toEqual(scope);expect(m.save).not.toHaveBeenCalled();expect(client.kickClient).not.toHaveBeenCalled();});
++it.each([{state:'pending'},{state:'waiting'},{state:'revoked'},{state:'released'},{resetRequired:true},{accessMode:'exempt'},{expiresAt:now},{authorizedAt:now},{wlanId:'foreign'},{campaignId:'foreign'},{connectionId:'other'},{site:'other'},{ssid:'Other'}])('never warms an ineligible or superseded consent: %j',async patch=>{m.rows.set(sessionKey(scope),{value:{...scope,...patch}});expect(await warm()).toEqual({status:'ineligible'});expect(client.authorizeGuest).not.toHaveBeenCalled();});
++it.each([{verified:false},{checkedAt:now-45001},{checkedAt:now+6000},{site:'other'},{connectionId:'other'},{ssid:'Other'},{wlanId:'foreign'},{apMac:'injected;cmd'}])('rejects stale, unverified, or cross-network AP metadata: %j',async patch=>{expect(await warm({...target(),...patch})).toEqual({status:'ineligible'});expect(client.authorizeGuest).not.toHaveBeenCalled();});
++it('does not create a session when consent is missing',async()=>{m.rows.clear();expect(await warm()).toEqual({status:'ineligible'});expect(client.authorizeGuest).not.toHaveBeenCalled();});
++it('does not issue a stale queued operation after a manual reset',async()=>{m.rows.set(campaignResetKey(scope.campaignId),{value:{version:1,epoch:'new',resetAt:now}});expect(await warm()).toEqual({status:'ineligible'});expect(client.authorizeGuest).not.toHaveBeenCalled();});
++it('revokes an old in-flight grant if Reset changes during its API request',async()=>{client.authorizeGuest.mockImplementation(async()=>{m.rows.set(campaignResetKey(scope.campaignId),{value:{version:1,epoch:'new',resetAt:now}});return true});expect(await warm()).toEqual({status:'ineligible'});expect(client.unauthorizeGuest).toHaveBeenCalledWith(scope.mac);expect(m.save).not.toHaveBeenCalled();});
++it('never grants across the 13:00 Vietnam boundary',async()=>{vi.setSystemTime('2026-11-07T05:59:30Z');const s={...scope,authorizedAt:Date.parse('2026-11-07T05:00:00Z'),expiresAt:Date.parse('2026-11-07T10:00:00Z')};m.rows.set(sessionKey(scope),{value:s});m.rows.set(sessionPolicyKey(scope.campaignId),{value:{version:1,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:Date.parse('2026-11-07T04:00:00Z')}});expect(await prewarmTimedGuest(s,target(),client,new Date(s.expiresAt))).toEqual({status:'ineligible'});expect(client.authorizeGuest).not.toHaveBeenCalled();});
++it('keeps a busy MAC lease pending and leaves the new login alone',async()=>{m.set.mockResolvedValue(null);expect(await warm()).toEqual({status:'pending'});expect(client.authorizeGuest).not.toHaveBeenCalled();expect(client.unauthorizeGuest).not.toHaveBeenCalled();});
++it('does not mark an ambiguous API response as delivered',async()=>{client.authorizeGuest.mockResolvedValue(false);expect(await warm()).toEqual({status:'pending'});});
++it('rejects a native grant extending beyond the portal deadline',async()=>{client.siteRequest.mockResolvedValue({data:[{mac:scope.mac,expired:false,end:(scope.expiresAt+1000)/1000}]});await expect(warm()).rejects.toThrow('vượt thời hạn');expect(client.unauthorizeGuest).toHaveBeenCalledWith(scope.mac);});
++it('leaves a newly approved exemption to its own policy worker',async()=>{m.exempt.mockResolvedValue({enabled:true});expect(await warm()).toEqual({status:'ineligible'});expect(client.authorizeGuest).not.toHaveBeenCalled();});
++it('retains an API timeout as pending rather than assuming delivery',async()=>{client.authorizeGuest.mockRejectedValue(Error('timeout'));expect(await warm()).toEqual({status:'pending'});});
++it('still fences Reset when an ambiguous API call throws',async()=>{client.authorizeGuest.mockImplementation(async()=>{m.rows.set(campaignResetKey(scope.campaignId),{value:{version:1,epoch:'new',resetAt:now}});throw Error('timeout')});expect(await warm()).toEqual({status:'ineligible'});expect(client.unauthorizeGuest).toHaveBeenCalledWith(scope.mac);});
++it.each([[],[{mac:scope.mac,expired:true,end:(now+100000)/1000}],[{mac:scope.mac,expired:false}],[{mac:scope.mac,expired:false,end:(now+100000)/1000},{mac:scope.mac,expired:false,end:(now+100000)/1000}]].map(data=>[data]))('does not confirm an absent or ambiguous native deadline: %j',async data=>{client.siteRequest.mockResolvedValue({data});expect(await warm()).toEqual({status:'pending'});});
+--- /dev/null
++++ b/tests/campaign-prewarm-policy.test.ts
+@@ -0,0 +1,9 @@
++import {it,expect} from 'vitest';
++import {apFloor,warmTargetRank,parseWarmMark,shouldQueuePrewarm} from '@/lib/network/campaign-prewarm-policy';
++it.each([['HL - T6',6],['HL- T8',8],['T5-501-2',5],['T5 - 501-1',5],['PHÒNG HỌP 902',9],['PHÒNG HỌP T11 - 2',11],['T1 - Sảnh',1],['Unknown',null]])('maps known floor naming without treating transmit power as permission: %s',(name,floor)=>expect(apFloor(name)).toBe(floor));
++it('prepares the hallway before other rooms when leaving a room',()=>expect(warmTargetRank('T6 - 601','HL - T6')).toBeLessThan(warmTargetRank('T6 - 601','T6 - 607')));
++it('prepares same-floor rooms before a different-floor hallway',()=>expect(warmTargetRank('HL - T6','T6 - 607')).toBeLessThan(warmTargetRank('HL - T6','HL - T5')));
++it('bounds acknowledgements while waiting for actual AP cache evidence',()=>{const m={generation:'g',deadline:100000,sentAt:100,accepted:true};expect(shouldQueuePrewarm(m,'g',100000,false,200)).toBe(false);expect(shouldQueuePrewarm(m,'g',100000,false,45101)).toBe(true);expect(shouldQueuePrewarm(m,'g',100000,true,45101)).toBe(false)});
++it('never reuses an old consent/reset/deadline marker even if a MAC remains in the AP set',()=>{const m={generation:'old',deadline:100000,sentAt:100,accepted:true};expect(shouldQueuePrewarm(m,'new',100000,true,200)).toBe(true);expect(shouldQueuePrewarm(m,'old',90000,true,200)).toBe(true)});
++it('does not repeatedly send ambiguous native operations within their retry window',()=>{const m={generation:'g',deadline:100000,sentAt:100,accepted:false};expect(shouldQueuePrewarm(m,'g',100000,true,200)).toBe(false);expect(shouldQueuePrewarm(m,'g',100000,true,15101)).toBe(true)});
++it.each(['bad','{}','null','{"generation":"g","deadline":1,"sentAt":2,"accepted":"true"}'])('does not trust malformed cached markers: %s',s=>expect(parseWarmMark(s)).toBe(null));
+--- /dev/null
++++ b/tests/campaign-prewarm-worker.test.ts
+@@ -0,0 +1,25 @@
++import {beforeEach,it,expect,vi} from 'vitest';
++const m=vi.hoisted(()=>({findMany:vi.fn(),findUnique:vi.fn(),set:vi.fn(),mget:vi.fn(),resolve:vi.fn(),req:vi.fn(),read:vi.fn(),warm:vi.fn(),wlans:vi.fn(),campaigns:vi.fn()}));
++vi.mock('@/lib/prisma',()=>({prisma:{systemSetting:{findMany:m.findMany,findUnique:m.findUnique}}}));
++vi.mock('@/lib/redis',()=>({redis:{set:m.set,mget:m.mget}}));
++vi.mock('@/lib/network/connections',()=>({resolveConnection:m.resolve}));
++vi.mock('@/lib/network/ap-ssh',()=>({readManagedApSnapshot:m.read}));
++vi.mock('@/lib/network/campaign-hotspot',()=>({configuredHotspotSites:()=>['s'],hotspotClient:()=>({siteRequest:m.req}),controllerRows:(r:any)=>r.data,readHotspotWlans:m.wlans,effectiveHotspotCampaigns:m.campaigns}));
++vi.mock('@/lib/network/campaign-session-prewarm',async original=>{const actual=await original<any>();return {...actual,prewarmTimedGuest:m.warm}});
++import {runCampaignPrewarmTick,CAMPAIGN_PREWARM_STATUS_KEY} from '@/lib/network/campaign-prewarm-worker';
++import {sessionKey} from '@/lib/network/campaign-sessions';
++let serial=0,id:string,aps:any[],scopes:any[];
++beforeEach(()=>{vi.resetAllMocks();process.env.APP_SERVER_MODE='backend';process.env.CAMPAIGN_HOTSPOT_ENABLED='true';process.env.UNIFI_ROAMING_PREWARM_ENABLED='true';id='conn'+(++serial);
++ aps=Array.from({length:9},(_,i)=>{const mac=`02:00:00:00:02:${i.toString(16).padStart(2,'0')}`;return {mac,type:'uap',state:1,name:i===0?'HL - T6':'T6 - 60'+i,ip:'192.168.0.'+(10+i),vap_table:[{id:'w',wlanconf_id:'w',bssid:mac,essid:'Office',is_guest:true,up:true,state:'RUN'}]}});
++ scopes=Array.from({length:20},(_,i)=>({version:1,state:'active',campaignId:'campaign',connectionId:id,site:'s',wlanId:'w',ssid:'Office',mac:`02:00:00:00:01:${i.toString(16).padStart(2,'0')}`,apMac:aps[0].mac,authorizedAt:Date.now()-120000,expiresAt:Date.now()+3600000}));
++ m.resolve.mockResolvedValue({id});m.req.mockImplementation(async path=>({data:path==='stat/device'?aps:[{key:'mgmt',x_ssh_username:'u',x_ssh_password:'p'}]}));m.read.mockImplementation(async input=>({mac:input.apMac,guestAuthorizedMacs:[],vap_table:aps.find(a=>a.mac===input.apMac).vap_table}));m.wlans.mockResolvedValue([{_id:'w',name:'Office',enabled:true,security:'open',is_guest:true}]);m.campaigns.mockResolvedValue([{id:'campaign',ssid:'Office',unifiSite:'s',active:true,startTime:new Date(Date.now()-3600000),endTime:new Date(Date.now()+86400000),template:{publishedRevision:{}}}]);
++ m.findMany.mockImplementation(async()=>scopes.map(s=>({key:sessionKey(s),value:s})));m.findUnique.mockImplementation(async({where}:any)=>where.key.startsWith('campaignHotspot:owned:')?{value:{version:1,connectionId:id,site:'s',wlans:[{wlanId:'w',originalGuest:false}]}}:null);m.set.mockResolvedValue('OK');m.mget.mockImplementation(async(...keys)=>keys.map(()=>null));m.warm.mockImplementation(async s=>({status:'queued',deadline:s.expiresAt}));
++});
++const status=()=>JSON.parse(m.set.mock.calls.filter(c=>c[0]===CAMPAIGN_PREWARM_STATUS_KEY).at(-1)![1]);
++it('does nothing without explicit activation and never starts on the frontend',async()=>{process.env.UNIFI_ROAMING_PREWARM_ENABLED='false';await runCampaignPrewarmTick();expect(m.resolve).not.toHaveBeenCalled();process.env.UNIFI_ROAMING_PREWARM_ENABLED='true';process.env.APP_SERVER_MODE='frontend';await runCampaignPrewarmTick();expect(m.resolve).not.toHaveBeenCalled()});
++it('bounds grants and concurrency while queuing same-WLAN caches without pretending AP delivery is confirmed',async()=>{let active=0,max=0;m.warm.mockImplementation(async s=>{active++;max=Math.max(max,active);await new Promise(r=>setTimeout(r,1));active--;return {status:'queued',deadline:s.expiresAt}});await runCampaignPrewarmTick();expect(m.warm).toHaveBeenCalledTimes(32);expect(max).toBeLessThanOrEqual(4);expect(status()).toMatchObject({status:'warming',apReads:9,apFailed:0,queued:32,confirmed:0,failed:0});expect(m.read).toHaveBeenCalledWith(expect.objectContaining({requirePinned:true,deadlineMs:6000}));for(const [scope,target] of m.warm.mock.calls)expect(target).toMatchObject({verified:true,connectionId:scope.connectionId,site:scope.site,wlanId:scope.wlanId,ssid:scope.ssid});});
++it('excludes inactive, expired, exempt, and reset-required ledgers',async()=>{scopes=scopes.slice(0,5);Object.assign(scopes[0],{state:'revoked'});Object.assign(scopes[1],{accessMode:'exempt'});Object.assign(scopes[2],{resetRequired:true});Object.assign(scopes[3],{expiresAt:Date.now()-1});Object.assign(scopes[4],{roamingPending:true});await runCampaignPrewarmTick();expect(m.warm).not.toHaveBeenCalled();});
++it('does not warm a foreign or no-longer-owned WLAN',async()=>{m.findUnique.mockResolvedValue(null);await runCampaignPrewarmTick();expect(m.warm).not.toHaveBeenCalled();});
++it('does not use an AP that failed pinned verification and keeps the failure visible',async()=>{const bad=aps[0].mac;const read=m.read.getMockImplementation()!;m.read.mockImplementation(async input=>{if(input.apMac===bad)throw Error('identity');return read(input)});await runCampaignPrewarmTick();expect(status().apFailed).toBe(1);expect(m.warm.mock.calls.every(c=>c[1].apMac!==bad)).toBe(true);});
++it('backs off an acknowledged request while waiting for AP cache propagation',async()=>{scopes=scopes.slice(0,1);const generation=JSON.stringify(['campaign','w',scopes[0].authorizedAt,scopes[0].expiresAt,'','Office']);m.mget.mockImplementation(async(...keys)=>keys.map(()=>JSON.stringify({generation,deadline:scopes[0].expiresAt,sentAt:Date.now(),accepted:true})));await runCampaignPrewarmTick();expect(m.warm).not.toHaveBeenCalled();expect(status()).toMatchObject({status:'warming',confirmed:0});});
++it('reports real cache confirmation only for the matching consent generation',async()=>{scopes=scopes.slice(0,1);const generation=JSON.stringify(['campaign','w',scopes[0].authorizedAt,scopes[0].expiresAt,'','Office']);const read=m.read.getMockImplementation()!;m.read.mockImplementation(async input=>({...await read(input),guestAuthorizedMacs:[scopes[0].mac]}));m.mget.mockImplementation(async(...keys)=>keys.map(()=>JSON.stringify({generation,deadline:scopes[0].expiresAt,sentAt:Date.now(),accepted:true})));await runCampaignPrewarmTick();expect(m.warm).not.toHaveBeenCalled();expect(status()).toMatchObject({status:'healthy',confirmed:9,remaining:0});});
+--- a/.env.example
++++ b/.env.example
+@@ -60,3 +60,6 @@
+ # Explicit "all" observes online guest-WLAN APs in the configured site (maximum 96).
+ # Requires existing SSH pins; at most eight simultaneous reads, six-second AP deadline.
+ UNIFI_ROAMING_OBSERVER_APS=
++# Explicitly prepare finite native guest caches before same-WLAN AP arrivals.
++# Independent of the observer; only active consent, existing SSH pins and owned guest WLANs.
++UNIFI_ROAMING_PREWARM_ENABLED=false

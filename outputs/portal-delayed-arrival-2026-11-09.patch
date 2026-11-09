@@ -1,0 +1,208 @@
+--- a/src/lib/network/campaign-hotspot.ts
++++ b/src/lib/network/campaign-hotspot.ts
+@@ -66,7 +66,7 @@
+   return !!site || !!readPortalSessionId(portalSessionId)?.unifiSite;
+ }
+ /** Validate the live context before minting a signed session, and again before granting access. */
+-export async function inspectUnifiPortal(context: GuestContext,allowPending=false) {
++export async function inspectUnifiPortal(context: GuestContext,allowPending=false,followLocation=false) {
+   if (process.env.CAMPAIGN_HOTSPOT_ENABLED !== 'true') throw new CampaignHotspotError('Campaign hotspot is disabled', 503);
+   try {
+     const connection = await resolveConnection('UNIFI'); // never accept request-selected connection/site credentials
+@@ -82,14 +82,20 @@
+       || !ownership.wlans.some(entry => entry.wlanId === matches[0]._id)) {
+       throw new CampaignHotspotError('WLAN is not managed by campaign hotspot');
+     }
+-    let liveVerified=true;try{
+-      if(allowPending){
++    let liveVerified=true,resolvedApMac=context.apMac;try{
++      // A saved popup is only a location hint. Resolve fresh radio evidence
++      // before selecting the policy that the visitor will actually consent to.
++      // Authorization keeps its separate comparison under the MAC lease.
++      if(followLocation){
++        const current=await readUnifiPortalAssociation(client,connection.id,context,matches[0]._id,clients,true,true);
++        resolvedApMac=normalizeMac(current.ap_mac);
++      }else if(allowPending){
+         try{validGuestClient(context,clients,context.unifiSite);}
+         catch(error){if(error instanceof GuestClientPendingError)throw error;await readUnifiPortalAssociation(client,connection.id,context,matches[0]._id,clients);}
+       }else await readUnifiPortalAssociation(client,connection.id,context,matches[0]._id,clients);
+     }catch(error){if(!allowPending||!(error instanceof GuestClientPendingError))throw error;liveVerified=false;}
+     const campaign = matchCampaign(matches[0], wlans, campaigns, context.unifiSite, new Date(), configuredHotspotSites(connection)[0])!;
+-    return { client, campaign, wlan: matches[0], connectionId: connection.id,liveVerified };
++    return { client, campaign, wlan: matches[0], connectionId: connection.id,liveVerified,resolvedApMac };
+   } catch (error) {
+     if (error instanceof CampaignHotspotError) throw error;
+     throw new CampaignHotspotError('UniFi controller unavailable', 502);
+--- a/src/app/api/portal/route.ts
++++ b/src/app/api/portal/route.ts
+@@ -25,10 +25,11 @@
+     const ssid = pickFirst('ssid', 'SSID', 'ssid-name', 'called-station-id');
+     const mac = pickFirst('mac', 'MAC', 'mac-address', 'macaddress', 'client-mac');
+     const ip = pickFirst('ip', 'IP', 'ip-address', 'client-ip');
+-    const apMac = pickFirst('apMac', 'ap-mac', 'ap', 'AP');
++    let apMac = pickFirst('apMac', 'ap-mac', 'ap', 'AP');
+     const unifiSite = pickFirst('unifiSite', 'site');
+     const templateId = unifiSite ? '' : pickFirst('templateId', 'template_id', 'template', 'id');
+-    const unifi = unifiSite ? await inspectUnifiPortal({ mac, ssid, apMac, unifiSite },true) : null;
++    const unifi = unifiSite ? await inspectUnifiPortal({ mac, ssid, apMac, unifiSite },true,true) : null;
++    if(unifi)apMac=unifi.resolvedApMac||apMac;
+     if(unifi?.liveVerified && await readDeviceExemption({connectionId:unifi.connectionId,site:unifiSite,mac}) && !await isGuestResetRequired({connectionId:unifi.connectionId,site:unifiSite,mac})){
+       await authorizeTimedGuest({campaignId:unifi.campaign.id,connectionId:unifi.connectionId,site:unifiSite,wlanId:unifi.wlan._id,ssid,mac,apMac},unifi.client,new Date(unifi.campaign.endTime),async()=>validGuestClient({mac,ssid,apMac,unifiSite},controllerRows(await unifi.client.siteRequest('stat/sta')),unifiSite),true);
+       return NextResponse.json({success:true,data:{bypass:true,redirectUrl:normalizeRedirectUrl((unifi.campaign as {redirectUrl?:string|null}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)}},{headers:{'Cache-Control':'no-store'}});
+--- /dev/null
++++ b/src/lib/portal-wake.ts
+@@ -0,0 +1,27 @@
++/** Restart discovery after sleep/network restoration, without granting consent. */
++export function observePortalWake(
++  restart:()=>void,
++  windowTarget:EventTarget,
++  documentTarget:EventTarget&{readonly visibilityState:string},
++):()=>void {
++  let wasHidden=documentTarget.visibilityState==='hidden';
++  let lastRestart=-Infinity;
++  const refresh=()=>{
++    if(documentTarget.visibilityState!=='visible'||Date.now()-lastRestart<1000)return;
++    lastRestart=Date.now();restart();
++  };
++  const visibility=()=>{
++    const hidden=documentTarget.visibilityState==='hidden';
++    const resumed=wasHidden&&!hidden;wasHidden=hidden;
++    if(resumed)refresh();
++  };
++  const restored=(event:Event)=>{if((event as PageTransitionEvent).persisted)refresh();};
++  documentTarget.addEventListener('visibilitychange',visibility);
++  windowTarget.addEventListener('online',refresh);
++  windowTarget.addEventListener('pageshow',restored);
++  return()=>{
++    documentTarget.removeEventListener('visibilitychange',visibility);
++    windowTarget.removeEventListener('online',refresh);
++    windowTarget.removeEventListener('pageshow',restored);
++  };
++}
+--- a/src/app/portal/page.tsx
++++ b/src/app/portal/page.tsx
+@@ -8,6 +8,7 @@
+ import type { PortalParams } from '@/types';
+ import { isTemplateConfig } from '@/types';
+ import type { AttendanceSessionDto } from '@/types/attendance';
++import {observePortalWake} from '@/lib/portal-wake';
+ 
+ interface PortalData {
+   layout:unknown;params:Partial<PortalParams>;templateId?:string;campaignId?:string;redirectUrl?:string;
+@@ -21,6 +22,7 @@
+   const pollingAbort=useRef<AbortController|null>(null);
+   const stopPolling=useCallback(()=>{pollingAbort.current?.abort();},[]);
+   const [pendingMessage,setPendingMessage]=useState('');const [retry,setRetry]=useState(0);
++  useEffect(()=>observePortalWake(()=>setRetry(n=>n+1),window,window.document),[]);
+   useEffect(()=>{
+     const params=new URLSearchParams();const abort=new AbortController();pollingAbort.current=abort;setLoading(true);setError('');setData(null);setPendingMessage('');
+     const aliases:Record<string,string[]>={
+--- a/src/app/wifi/page.tsx
++++ b/src/app/wifi/page.tsx
+@@ -1,8 +1,10 @@
+ 'use client';
+ import {useEffect,useState} from 'react';
+ import {discoveredPortalUrl} from '@/lib/network/portal-discovery';
++import {observePortalWake} from '@/lib/portal-wake';
+ export default function WifiDiscoveryPage(){
+  const [retry,setRetry]=useState(0),[error,setError]=useState(false);
++ useEffect(()=>observePortalWake(()=>setRetry(n=>n+1),window,window.document),[]);
+  useEffect(()=>{const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;setError(false);
+   const pause=()=>new Promise<void>(resolve=>{timer=setTimeout(resolve,1000);});
+   void(async()=>{
+--- a/tests/campaign-hotspot-portal.test.ts
++++ b/tests/campaign-hotspot-portal.test.ts
+@@ -266,6 +266,37 @@
+   m.request.mockImplementation(async(path:string)=>path==='stat/device'?{data:[{type:'uap',state:1,mac:ap,ip:'192.168.0.80'},{type:'uap',state:1,mac:next,ip:'192.168.0.81'}]}:prior(path));
+   m.apRead.mockImplementation(async(input:any)=>({mac:input.apMac,guestAuthorizedMacs:authorized?[mac]:[],vap_table:[{id:'w1',essid:'Open',up:true,state:'RUN',sta_table:input.apMac===next?[{mac,authorized}]:[]}]}));
+  }
++ it('renders the destination AP policy before consent when a T1 popup is opened after moving floors',async()=>{
++  const next='22:33:44:55:66:77';roam(next);
++  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));
++  expect(response.status).toBe(200);const data=(await response.json()).data;
++  expect(data.params.apMac).toBe(next);expect(data.connectionPending).toBe(false);expect(m.authorize).not.toHaveBeenCalled();
++  const result=await connect(request(`/api/connect?mac=${mac}&portalSessionId=${data.portalSessionId}`));expect(result.status).toBe(302);expect(m.authorize).toHaveBeenCalledWith(mac,expect.any(Number),next);
++ });
++ it('resolves a delayed popup at its actual AP even while the Controller omits the unauthenticated arrival',async()=>{
++  const next='22:33:44:55:66:77';roam(next);const prior=m.request.getMockImplementation()!;
++  m.request.mockImplementation(async path=>path==='stat/sta'?{data:[]}:prior(path));m.hints.mockResolvedValue([{mac,apMac:next,ssid:'Open',wlanId:'w1',observedAt:Date.now()}]);
++  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));expect(response.status).toBe(200);const data=(await response.json()).data;
++  expect(data.params.apMac).toBe(next);expect(data.connectionPending).toBe(false);expect(m.authorize).not.toHaveBeenCalled();
++ });
++ it('selects destination attendance requirements when the old floor never received consent',async()=>{
++  const next='22:33:44:55:66:77';roam(next);const time=new Date();
++  m.db.attendanceSession.findMany.mockResolvedValue([{id:'destination-room',ssid:'Open',unifiSite:'s1',status:'ACTIVE',startTime:campaign.startTime,endTime:campaign.endTime,targetApMacs:[next],campaignId:'c1',templateId:'t1',createdAt:time,updatedAt:time}]);m.db.campaign.findUnique.mockResolvedValue(campaign);
++  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));expect(response.status).toBe(200);const data=(await response.json()).data;
++  expect(data.params.apMac).toBe(next);expect(data.attendanceSession.id).toBe('destination-room');expect(m.authorize).not.toHaveBeenCalled();
++ });
++ it('refreshes a sleeping pre-13:00 page at the new AP with the post-reset epoch before explicit consent',async()=>{
++  vi.useFakeTimers({toFake:['Date']});vi.setSystemTime('2026-11-09T05:55:00Z');
++  const daily={...campaign,startTime:new Date('2026-11-09T00:00:00Z'),endTime:new Date('2026-11-09T23:00:00Z')};
++  m.db.campaign.findMany.mockResolvedValue([daily]);m.db.campaign.findFirst.mockResolvedValue(daily);
++  const initial=m.db.systemSetting.findUnique.getMockImplementation()!;
++  m.db.systemSetting.findUnique.mockImplementation(async(args:any)=>args.where.key==='campaignHotspot:sessionPolicy:c1'?{value:{version:1,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:Date.parse('2026-11-08T00:00:00Z')}}:initial(args));
++  const old=await session(),next='22:33:44:55:66:77';vi.setSystemTime('2026-11-09T06:02:00Z');roam(next);
++  const stale=await connect(request(`/api/connect?mac=${mac}&portalSessionId=${old}`));expect(stale.status).toBe(303);expect(new URL(stale.headers.get('location')!,'https://portal.example').pathname).toBe('/portal');expect(m.authorize).not.toHaveBeenCalled();
++  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));expect(response.status).toBe(200);const data=(await response.json()).data;
++  expect(data.portalSessionId).not.toBe(old);expect(data.params.apMac).toBe(next);expect(data.bypass).not.toBe(true);expect(m.authorize).not.toHaveBeenCalled();
++  expect((await connect(request(`/api/connect?mac=${mac}&portalSessionId=${data.portalSessionId}`))).status).toBe(302);expect(m.authorize).toHaveBeenCalledWith(mac,expect.any(Number),next);
++ });
+  it('grants on the freshly proven destination AP without needing Forget Network or a new click',async()=>{
+   const token=await session(),next='22:33:44:55:66:77';roam(next);
+   const response=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`));
+--- /dev/null
++++ b/tests/portal-wake.test.ts
+@@ -0,0 +1,17 @@
++import {afterEach,beforeEach,expect,it,vi} from 'vitest';
++import {observePortalWake} from '@/lib/portal-wake';
++let win:EventTarget,doc:EventTarget&{visibilityState:string};
++beforeEach(()=>{vi.useFakeTimers();win=new EventTarget();doc=Object.assign(new EventTarget(),{visibilityState:'visible'});});
++afterEach(()=>vi.useRealTimers());
++it('rechecks a page resumed after sleep without depending on DHCP renewal or a new page load',()=>{
++ const restart=vi.fn(),cleanup=observePortalWake(restart,win,doc);
++ doc.dispatchEvent(new Event('visibilitychange'));expect(restart).not.toHaveBeenCalled();
++ doc.visibilityState='hidden';doc.dispatchEvent(new Event('visibilitychange'));vi.advanceTimersByTime(60000);doc.visibilityState='visible';doc.dispatchEvent(new Event('visibilitychange'));expect(restart).toHaveBeenCalledTimes(1);cleanup();
++});
++it('coalesces online and restored-page wake events and removes all listeners on cleanup',()=>{
++ const restart=vi.fn(),cleanup=observePortalWake(restart,win,doc);win.dispatchEvent(new Event('online'));const restored=Object.assign(new Event('pageshow'),{persisted:true});win.dispatchEvent(restored);expect(restart).toHaveBeenCalledTimes(1);
++ vi.advanceTimersByTime(1500);win.dispatchEvent(restored);expect(restart).toHaveBeenCalledTimes(2);cleanup();vi.advanceTimersByTime(1500);win.dispatchEvent(new Event('online'));expect(restart).toHaveBeenCalledTimes(2);
++});
++it('does not reload on the initial pageshow or while the phone remains hidden',()=>{
++ const restart=vi.fn(),cleanup=observePortalWake(restart,win,doc);win.dispatchEvent(new Event('pageshow'));doc.visibilityState='hidden';doc.dispatchEvent(new Event('visibilitychange'));win.dispatchEvent(new Event('online'));expect(restart).not.toHaveBeenCalled();cleanup();
++});
+--- /dev/null
++++ b/docs/portal-delayed-arrival-2026-11-09.md
+@@ -0,0 +1,33 @@
++# Portal khi chuyển tầng trước xác thực và thức dậy sau reset
++
++Ngày 2026-11-09, giờ vận hành Asia/Ho_Chi_Minh (UTC+7).
++
++## Nguyên nhân và thay đổi
++
++API dựng Portal trước đây chọn AP trong URL callback. Bước cấp quyền đã có thể tìm AP mới bằng chứng cứ radio, nhưng bước chọn cấu hình trang và ký phiên vẫn có thể giữ AP cũ. Hai bài kiểm tra tái hiện việc URL T1 tiếp tục trả AP T1 khi thiết bị thực tế ở AP khác; trường hợp Controller chưa liệt kê thiết bị cũng tái hiện lỗi này.
++
++`inspectUnifiPortal` thêm chế độ đối soát vị trí trước khi dựng trang. API `/api/portal` dùng chứng cứ hostapd mới, kiểm tra SSH pin và WLAN thuộc chiến dịch để chọn AP hiện tại. URL, Controller và chỉ mục radio chỉ giúp tìm ứng viên; không tự chứng minh quyền truy cập. Cấu hình, yêu cầu điểm danh và chữ ký phiên đều dùng AP đã đối soát. Nếu chưa có bằng chứng, trang tiếp tục chờ có giới hạn. DHCP không phải bằng chứng đã xác thực.
++
++Khi bấm kết nối, hệ thống vẫn kiểm tra lại dưới khóa MAC. Nếu AP thay đổi trong thời gian người dùng xem trang, chỉ giữ xác thực khi toàn bộ điều kiện đã ký còn giống nhau. Thay đổi chiến dịch, điểm danh hoặc epoch reset phải tải lại trang với điều kiện mới. Không cấp quyền trước khi có thao tác xác thực hợp lệ; phiên đã xác thực còn hạn vẫn theo cơ chế nối tiếp hiện hành.
++
++Trang `/wifi` và `/portal` kiểm tra lại khi chuyển từ ẩn sang hiển thị, có sự kiện online hoặc được khôi phục từ bộ nhớ lịch sử trình duyệt. Các sự kiện trùng trong một giây được gộp. Lượt tải cũ được hủy khi bắt đầu lượt mới, tránh giữ trang chờ/token trước reset khi điện thoại thức dậy.
++
++Không thay công suất, RSSI, kênh, SSID, DHCP, deadline phiên hoặc lịch reset. Không chạy thêm lượt ngắt thiết bị trong thay đổi này.
++
++## Kiểm chứng trước triển khai
++
++- Hai tình huống dựng trang sai AP thất bại trước sửa, qua sau sửa.
++- Kiểm tra URL AP cũ → radio AP mới → dựng đúng trang → bấm kết nối và cấp quyền AP mới.
++- Kiểm tra Controller thiếu thiết bị nhưng chỉ mục radio tìm được AP mới; vẫn cần đọc trực tiếp radio.
++- Kiểm tra chọn yêu cầu điểm danh của phòng đích trước xác thực.
++- Kiểm tra trang mở 12:55, thức dậy 13:02 tại AP khác: token cũ yêu cầu tải lại; trang mới nhận epoch sau reset; chỉ cấp quyền sau xác thực mới.
++- Kiểm tra sự kiện thức dậy/online/khôi phục và việc gỡ listener khi hủy trang.
++- Bộ hồi quy 65 tệp, 812 kiểm tra; TypeScript và build phải được xác nhận trước triển khai. Kết quả triển khai và HTTP thật ghi trong `outputs/portal-delayed-arrival-2026-11-09-verification.json`.
++
++Đối soát trực tiếp lúc 12:22:53: 72 AP guest online, T2‑204 ở 192.168.0.34, T4‑404 ở 192.168.0.52; không thấy trùng IP quản trị trong danh sách AP online. DHCP 192.168.0.0/22, gateway 192.168.0.1, Option 114 ép gửi HTTPS `/api/captive`, external Portal HTTP còn bật. Mốc reset tiếp theo 13:00. Một lượt observer có 71 AP đọc thành công/1 lỗi tạm thời; prewarm cùng thời điểm 72/72, 0 lỗi. Worker reset có 11 bản ghi lịch sử bị chặn bởi kiểm tra phạm vi, không được gọi tổng thể là healthy.
++
++## Giới hạn và nghiệm thu
++
++Máy chủ không thể bắt buộc mọi iOS/Android tự mở cửa sổ khi người dùng đánh thức máy hay mở ứng dụng HTTPS bất kỳ. Hệ điều hành quyết định kiểm tra và mở Portal. Giữ đồng thời API captive qua Option 114 và chuyển hướng HTTP; API captive vẫn cần HTTPS hợp lệ. Có thể mở `https://wifi.nxbctqg.net/wifi` nếu hệ điều hành chỉ hiện thông báo đăng nhập.
++
++Cần nghiệm thu thật T1 → T5 trước xác thực, T1 → phòng 204, và điện thoại ngủ qua 13:00 → mở máy → xác thực. Kiểm tra tự động và HTTP phía máy chủ không chứng minh cửa sổ đã xuất hiện trên điện thoại. Không hứa phủ sóng tới AP gần nhất theo khoảng cách: thiết bị chọn AP, còn Portal đối soát AP thiết bị thực sự đang kết nối.

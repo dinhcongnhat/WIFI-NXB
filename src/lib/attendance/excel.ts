@@ -7,6 +7,7 @@ import {
   AttendanceDeviceHistoryDto,
 } from '@/types/attendance';
 import { STATUS_CONFIG } from './constants';
+import { totalBreakMinutes as computeTotalBreakMinutes } from './observations';
 
 /**
  * Format a Date or ISO string into Asia/Ho_Chi_Minh timezone
@@ -107,7 +108,13 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
 
   sheetSummary.getCell('F4').value = 'Thời gian diễn ra:';
   sheetSummary.getCell('F4').font = { bold: true };
-  sheetSummary.getCell('G4').value = `${formatVietnamTime(data.session.startTime)} - ${formatVietnamTime(data.session.endTime)}`;
+  const effectiveEndDisplay = data.session.endedAt
+    ? formatVietnamTime(data.session.endedAt)
+    : data.session.endTime && !String(data.session.endTime).startsWith('2099-')
+      ? formatVietnamTime(data.session.endTime)
+      : 'Chưa kết thúc';
+  const totalBreakMinutes = computeTotalBreakMinutes(data.session.breaks);
+  sheetSummary.getCell('G4').value = `${formatVietnamTime(data.session.startTime)} - ${effectiveEndDisplay}${totalBreakMinutes > 0 ? ` (Giải lao: ${totalBreakMinutes}p)` : ''}`;
 
   sheetSummary.getCell('B5').value = 'Địa điểm:';
   sheetSummary.getCell('B5').font = { bold: true };

@@ -15,9 +15,18 @@ test('campaign menu saves duration and scopes an explicitly selected reset to th
  const writes=await setup(page);await page.getByRole('button',{name:'Thời hạn phiên WiFi',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'Thời hạn phiên WiFi'});await expect(dialog).toBeVisible();
  await dialog.getByLabel('Thời hạn phiên (phút)',{exact:true}).fill('30');await dialog.getByRole('button',{name:'Lưu thời hạn',exact:true}).click();await expect(dialog).toHaveCount(0);
- expect(writes).toEqual([{path:'/api/campaigns/session-campaign/session-policy',method:'PUT',body:{sessionMinutes:30}}]);
+ expect(writes).toEqual([{path:'/api/campaigns/session-campaign/session-policy',method:'PUT',body:{sessionMinutes:30,workSessionEnabled:false}}]);
  await page.getByRole('button',{name:'Thao tác chiến dịch TEST campaign',exact:true}).click();await page.getByRole('button',{name:'Thời hạn phiên WiFi',exact:true}).click();
  await dialog.getByRole('button',{name:'1 giờ',exact:true}).click();await dialog.getByLabel('Ngắt các phiên hiện tại để áp dụng ngay').check();await dialog.getByRole('button',{name:'Lưu thời hạn',exact:true}).click();await expect(dialog).toHaveCount(0);
- expect(writes.slice(1)).toEqual([{path:'/api/campaigns/session-campaign/session-policy',method:'PUT',body:{sessionMinutes:60}},{path:'/api/campaigns/session-campaign/session-policy',method:'POST',body:{}}]);
+ expect(writes.slice(1)).toEqual([{path:'/api/campaigns/session-campaign/session-policy',method:'PUT',body:{sessionMinutes:60,workSessionEnabled:false}},{path:'/api/campaigns/session-campaign/session-policy',method:'POST',body:{}}]);
 });
 test('read-only users cannot change the campaign session duration',async({page})=>{await setup(page,'VIEWER');await expect(page.getByRole('button',{name:'Thời hạn phiên WiFi',exact:true})).toBeDisabled();});
+
+test('work-session toggle explains both Vietnam resets, disables relative minutes and saves the mode',async({page})=>{
+ const writes=await setup(page);await page.getByRole('button',{name:'Thời hạn phiên WiFi',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Thời hạn phiên WiFi'});const toggle=dialog.getByRole('switch',{name:/Phiên làm việc/});
+ await toggle.check();await expect(dialog.getByLabel('Thời hạn phiên (phút)',{exact:true})).toBeDisabled();
+ await expect(dialog.getByText(/Reset lúc 00:59 và 13:00 mỗi ngày/)).toBeVisible();
+ await dialog.getByRole('button',{name:'Lưu thời hạn',exact:true}).click();
+ expect(writes).toEqual([{path:'/api/campaigns/session-campaign/session-policy',method:'PUT',body:{sessionMinutes:240,workSessionEnabled:true}}]);
+});

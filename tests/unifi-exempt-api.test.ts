@@ -11,7 +11,7 @@ vi.mock('@/lib/prisma',()=>{
 import {GET,POST} from '@/app/api/unifi/exempt-devices/route';
 import {PUT,DELETE} from '@/app/api/unifi/exempt-devices/[mac]/route';
 const mac='aa:bb:cc:dd:ee:ff';const device={ownerName:'Đinh Công Nhất',deviceName:'Laptop',mac,enabled:true};
-const context={params:{mac}};
+const context={params:Promise.resolve({mac})};
 const req=(method='GET',body?:any,query='connectionId=conn&siteId=s1')=>new NextRequest('https://portal.test/api/unifi/exempt-devices?'+query,{method,...(body?{body:JSON.stringify(body)}:{})});
 beforeEach(()=>{vi.resetAllMocks();m.rows.clear();m.role='ADMIN';m.resolve.mockResolvedValue({id:'conn',isDefault:true,config:{site:'s1'}});});
 it('approves normalized devices with server-owned scope and actor, reads only this site and audits changes',async()=>{

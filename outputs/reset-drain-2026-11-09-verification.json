@@ -1,0 +1,151 @@
+{
+  "deployedAtUTC": "2026-11-09T13:26:47.986989031Z",
+  "deployedAtVietnam": "2026-11-09 20:26:47 UTC+7",
+  "image": "wifimarketing:reset-drain-20261109-production",
+  "imageId": "sha256:3a84ef8abd96d26cfd36d4dd0d7d0806250d3f61b589d6ac350d93a31befe6a2",
+  "policy": {
+    "startVietnam": "13:00",
+    "fixedFinish": null,
+    "continuesUntilDrained": true,
+    "unselectedDevicesKeepAccess": true,
+    "accessLeaseHours": 24,
+    "renewBeforeMinutes": 30,
+    "campaignEndRemainsHardLimit": true,
+    "maxJobsPerTick": 4,
+    "maxPulsePerAP": 1,
+    "pulseSeconds": 10,
+    "originHealthFailurePausesDueReset": true,
+    "baselinePreserved": true
+  },
+  "recovery": {
+    "continuousWorker": true,
+    "pendingConsentRetryCooldownSeconds": 30,
+    "discoveryWaitSeconds": 90,
+    "portalActivitySuppressSeconds": 300,
+    "discoveryMaxCandidatesPerTick": 2,
+    "unconsentedClientsGrantedAutomatically": false,
+    "OSPopupGuaranteed": false
+  },
+  "verification": {
+    "unitPassed": 1366,
+    "unitSkipped": 7,
+    "unitFailed": 0,
+    "productionBuildPassed": true,
+    "sourceFilesCompared": 361,
+    "sourceMismatches": 0,
+    "browserPassed": 16,
+    "browserScope": "Same Portal UI source, tested on release image before the final backend-worker-only additions.",
+    "queueCongestionSimulationMinutes": 35,
+    "CAPPORTQueueHoldTestVietnam": "15:30",
+    "nativeLeaseRenewalPreservesOriginalConsent": true,
+    "healthHTTPS": 200,
+    "nativeRecoveryNewerGenerationFenced": true
+  },
+  "observations": {
+    "atUTC": "2026-11-09T13:27:20.668Z",
+    "guestAPReads": 73,
+    "onlineGuestDevices": 14,
+    "migratedQueueSessions": 16,
+    "onlineWithoutQueueContract": 0,
+    "consentTimestampChanges": 0,
+    "dhcpNetworksUnchanged": true,
+    "dhcpOptionsUnchanged": true,
+    "wlanUnchanged": true,
+    "CAPPORTSamples": [
+      {
+        "status": 200,
+        "captive": false,
+        "durationMs": 3036
+      },
+      {
+        "status": 200,
+        "captive": false,
+        "durationMs": 609
+      },
+      {
+        "status": 200,
+        "captive": false,
+        "durationMs": 483
+      }
+    ],
+    "sourceBinding": {
+      "positive": true,
+      "wrongMac": 403,
+      "unsigned": 403
+    },
+    "workers": [
+      {
+        "status": "needs-attention",
+        "lastRunAt": "2026-11-09T13:28:43.602Z",
+        "revoked": 0,
+        "released": 0,
+        "waiting": 6,
+        "blocked": 10,
+        "failed": 0,
+        "authorizing": 0,
+        "deferred": 264,
+        "queuePending": 0,
+        "queueOldestAt": null,
+        "queueOldestAgeMs": 0,
+        "adopted": 0,
+        "adoptionPending": 143,
+        "adoptionPresentPending": 0,
+        "failureStages": {
+          "adoption": 0,
+          "policy": 0,
+          "retarget": 0,
+          "release": 0,
+          "expire": 0,
+          "native-revoke": 0,
+          "native-readback": 0,
+          "cache-cleanup": 0,
+          "reconnect": 0
+        },
+        "failureReasons": {
+          "unknown-station": 0,
+          "ap-timeout": 0,
+          "controller-timeout": 0,
+          "revoke-readback": 0,
+          "controller-refused": 0,
+          "other": 0
+        }
+      },
+      {
+        "status": "healthy",
+        "lastRunAt": "2026-11-09T13:28:35.961Z",
+        "considered": 8,
+        "audited": 8,
+        "restored": 8,
+        "pending": 0,
+        "failed": 0,
+        "recoveryAttempted": 0,
+        "discoveryWaiting": 0,
+        "discoveryNudged": 0,
+        "observerReads": 73,
+        "observerFailed": 0,
+        "observedStations": 13,
+        "durationMs": 10985
+      },
+      {
+        "status": "healthy",
+        "lastRunAt": "2026-11-09T13:28:44.582Z",
+        "apReads": 73,
+        "apFailed": 0,
+        "considered": 0,
+        "queued": 0,
+        "confirmed": 9088,
+        "pending": 0,
+        "failed": 0,
+        "remaining": 0,
+        "durationMs": 134
+      }
+    ]
+  },
+  "remaining": [
+    "Next 13:00 reset has not been observed on physical phones.",
+    "OS controls automatic popup vs sign-in notification.",
+    "Access renewal requires a working backend/AP control path; the native lease is finite.",
+    "One historical zero-expiry pending ledger continues reconnect retries; ten historical scope blocks are retained. Offline legacy ledgers are not blindly granted.",
+    "An HTTP transport test timed out while build and tests overlapped; the final entire suite passed on the production image with two workers and no timeout/assertion changes."
+  ]
+}

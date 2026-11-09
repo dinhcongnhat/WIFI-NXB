@@ -1,8 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDocument } from '../src/lib/template-document';
-import { nextFlowScreen, gateAction, MOCK_ATTENDANCE_SESSION } from '../src/components/renderer/flow-runtime';
+import { nextFlowScreen, completeFlowGate, gateAction, MOCK_ATTENDANCE_SESSION } from '../src/components/renderer/flow-runtime';
 
 describe('flow progression and mutation isolation', () => {
+  it('shows attendance for an in-window READY meeting', () => {
+    const variant = createDocument().variants.mobile;
+    Object.values(variant.flow).forEach(n => { if (n) n.element.enabled = true; });
+    const meeting = { session: { ...MOCK_ATTENDANCE_SESSION, status: 'READY' as const }, isAlreadyRegistered: false };
+    expect(nextFlowScreen(variant, ['video_gate'], meeting)).toBe('attendance_gate');
+  });
   it('orders video, eligible attendance, announcement, portal and skips registered or absent meetings', () => {
     const variant = createDocument().variants.mobile;
     Object.values(variant.flow).forEach(n => { if (n) n.element.enabled = true; });
@@ -29,6 +35,21 @@ describe('flow progression and mutation isolation', () => {
     await gateAction({screen:'attendance_gate',mode:'live',params:{mac:'aa',ssid:'network',apMac:'ap'} as any,portalSessionId:'stable',session:MOCK_ATTENDANCE_SESSION,answers:{name:'A'},request});
     expect(payloads[0]).toEqual({mac:'aa',portalSessionId:'stable'});
     expect(payloads[1]).toMatchObject({sessionId:MOCK_ATTENDANCE_SESSION.id,portalSessionId:'stable',ssid:'network',apMac:'ap',mac:'aa',answers:{name:'A'}});
+  });
+  it('guest attendance continuation goes directly to portal after video while leaving an unfinished video required',()=>{
+    const variant=createDocument().variants.mobile;
+    Object.values(variant.flow).forEach(node=>{if(node)node.element.enabled=true;});
+    const meeting={session:MOCK_ATTENDANCE_SESSION,isAlreadyRegistered:false};
+    expect(nextFlowScreen(variant,completeFlowGate(['video_gate'],'attendance_gate','guest'),meeting)).toBe('portal');
+    expect(nextFlowScreen(variant,completeFlowGate([],'attendance_gate','guest'),meeting)).toBe('video_gate');
+    expect(nextFlowScreen(variant,completeFlowGate(['video_gate'],'attendance_gate'),meeting)).toBe('announcement');
+  });
+  it('sends guest continuation only to the signed skip endpoint without submitting answers',async()=>{
+    const request=vi.fn(async(_url:RequestInfo|URL,_init?:RequestInit)=>({ok:true,json:async()=>({success:true})}) as Response);
+    await gateAction({screen:'attendance_gate',mode:'live',params:{mac:'aa',ssid:'network'},portalSessionId:'signed',session:MOCK_ATTENDANCE_SESSION,skipAttendance:true,request});
+    expect(request).toHaveBeenCalledWith('/api/attendance/portal/skip',expect.objectContaining({method:'POST'}));
+    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({portalSessionId:'signed',mac:'aa'});
+    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).not.toHaveProperty('answers');
   });
   it('announcement never records video completion, including live mode', async () => {
     const request = vi.fn(); await gateAction({screen:'announcement',mode:'live',params:{},request});
