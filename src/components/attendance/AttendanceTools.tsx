@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FileSpreadsheet } from 'lucide-react';
 import { authenticatedFetch } from '@/lib/api';
 import toast from 'react-hot-toast';
+import { downloadFilename } from '@/lib/attendance/export-filename';
 import './attendance.css';
 export function AttendanceExportButton({id}:{id:string}) {
   const [busy,setBusy]=useState(false);
@@ -12,7 +13,7 @@ export function AttendanceExportButton({id}:{id:string}) {
       const response=await authenticatedFetch(`/api/attendance/sessions/${id}/export`);
       if(!response.ok){const result=await response.json().catch(()=>({}));throw new Error(result.error || 'Không tải được báo cáo.');}
       const url=URL.createObjectURL(await response.blob());
-      const a=document.createElement('a');a.href=url;a.download=`diem-danh-${id}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      const a=document.createElement('a');a.href=url;a.download=downloadFilename(response.headers.get('Content-Disposition'));a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }catch(error){toast.error(error instanceof Error?error.message:'Không tải được báo cáo.');}finally{setBusy(false);}
   }
   return <button type="button" disabled={busy} aria-label="Xuất báo cáo Excel" title="Xuất báo cáo Excel" onClick={()=>void download()}><FileSpreadsheet />{busy?'Đang tải…':'Excel'}</button>;

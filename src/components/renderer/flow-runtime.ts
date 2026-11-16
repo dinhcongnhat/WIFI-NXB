@@ -4,6 +4,9 @@ import type { AttendanceSessionDto } from '@/types/attendance';
 
 export interface AttendanceContext { session: AttendanceSessionDto; isAlreadyRegistered: boolean }
 export type SimulationOutcome = 'success' | 'error' | 'wait';
+export class GateActionError extends Error {
+  constructor(message: string, public code?: string, public requiredField?: string) { super(message); }
+}
 export const MOCK_ATTENDANCE_SESSION: AttendanceSessionDto = {
   id:'preview-meeting', name:'Cuộc họp minh họa', unifiSite:'preview', ssid:'WiFi Demo', targetApMacs:[],
   formSchema:[{id:'fullname',label:'Họ và tên',type:'text',required:true},{id:'department',label:'Phòng ban / Đơn vị',type:'text',required:true}],
@@ -39,5 +42,20 @@ export async function gateAction({screen,mode,params,portalSessionId,session,ans
     }),
   });
   const json = await response.json();
-  if (!response.ok || !json.success) throw new Error(json.error || 'Không thể hoàn tất. Vui lòng thử lại.');
+  if (!response.ok || !json.success) throw new GateActionError(
+    json.error || 'Không thể hoàn tất. Vui lòng thử lại.',
+    typeof json.code === 'string' ? json.code : undefined,
+    typeof json.requiredField === 'string' ? json.requiredField : undefined,
+  );
+}
+
+/** Preparation starts a server-owned wait, without consenting to native WiFi access. */
+export async function startGateVideo(mode:RenderMode,params:Partial<PortalParams>,portalSessionId?:string,request:typeof fetch=fetch):Promise<number>{
+ if(mode!=='live')return 0;
+ if(!portalSessionId)throw new Error('Thiếu phiên kết nối. Vui lòng tải lại trang.');
+ const response=await request('/api/video-start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({portalSessionId,mac:params.mac||''})});
+ const body=await response.json();
+ if(!response.ok||!body.success)throw new Error(body.error||'Không thể chuẩn bị quảng cáo. Vui lòng thử lại.');
+ if(typeof body.remainingMs!=='number'||!Number.isFinite(body.remainingMs)||body.remainingMs<0)throw new Error('Không xác minh được thời gian quảng cáo. Vui lòng tải lại trang.');
+ return body.remainingMs;
 }

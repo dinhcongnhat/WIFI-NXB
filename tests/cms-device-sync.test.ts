@@ -55,6 +55,108 @@ describe('device synchronization', () => {
     expect(syncDeviceContent(after, 'mobile', 'content').updated).toBeGreaterThan(0);
     expect((after.variants.tablet.sections[0].nodes[0].element as any).content).toBe('Mới');
   });
+
+  it('synchronizes gate typography sub-properties (font, color, weight, decoration) in content-style mode without overwriting target fontSize, lineHeight, letterSpacing, align or video frame settings', () => {
+    const before = fixture();
+    for (const dev of ['mobile', 'tablet', 'desktop'] as const) {
+      const vg = flowNode(before.variants[dev], 'video_gate')!.element as any;
+      vg.aspectRatio = dev === 'mobile' ? '9:16' : '16:9';
+      vg.objectFit = dev === 'mobile' ? 'cover' : 'contain';
+      vg.objectPosition = dev === 'mobile' ? 'top center' : 'center center';
+      vg.maxVideoHeight = dev === 'mobile' ? 320 : 480;
+      vg.typography = {
+        title: {
+          fontSize: dev === 'mobile' ? 20 : dev === 'tablet' ? 26 : 32,
+          lineHeight: dev === 'mobile' ? 1.25 : 1.5,
+          letterSpacing: dev === 'mobile' ? 0.5 : 1.5,
+          align: dev === 'mobile' ? 'center' : 'left',
+          color: '#ffffff',
+          fontFamily: "'Be Vietnam Pro', sans-serif",
+          fontWeight: 600,
+        },
+      };
+      vg.appearance = {
+        cardPadding: dev === 'mobile' ? 16 : 32,
+        contentGap: dev === 'mobile' ? 12 : 20,
+        cardBgColor: '#0f172a',
+      };
+    }
+
+    const after = clone(before);
+    const mobileVg = flowNode(after.variants.mobile, 'video_gate')!.element as any;
+    mobileVg.buttonText = 'Tiếp tục ngay';
+    mobileVg.showVolumeControl = false;
+    mobileVg.aspectRatio = '1:1';
+    mobileVg.objectFit = 'cover';
+    mobileVg.objectPosition = 'bottom center';
+    mobileVg.maxVideoHeight = 260;
+    mobileVg.typography.title = {
+      fontSize: 18,
+      lineHeight: 1.1,
+      letterSpacing: 0,
+      align: 'right',
+      color: '#f59e0b',
+      fontFamily: "Georgia, 'Times New Roman', Times, serif",
+      fontWeight: 700,
+      fontStyle: 'italic',
+      textDecoration: 'underline',
+    };
+    mobileVg.appearance = {
+      cardPadding: 10,
+      contentGap: 8,
+      cardBgColor: '#1e293b',
+      cardBorderColor: '#38bdf8',
+    };
+
+    syncDeviceChanges(before, after, 'mobile', 'content-style');
+
+    const tabletVg = flowNode(after.variants.tablet, 'video_gate')!.element as any;
+    const desktopVg = flowNode(after.variants.desktop, 'video_gate')!.element as any;
+
+    // Content & behavior synced
+    expect(tabletVg.buttonText).toBe('Tiếp tục ngay');
+    expect(tabletVg.showVolumeControl).toBe(false);
+
+    // Style sub-properties synced
+    expect(tabletVg.typography.title.color).toBe('#f59e0b');
+    expect(tabletVg.typography.title.fontFamily).toContain('Georgia');
+    expect(tabletVg.typography.title.fontWeight).toBe(700);
+    expect(tabletVg.typography.title.fontStyle).toBe('italic');
+    expect(tabletVg.typography.title.textDecoration).toBe('underline');
+    expect(tabletVg.appearance.cardBgColor).toBe('#1e293b');
+    expect(tabletVg.appearance.cardBorderColor).toBe('#38bdf8');
+
+    // Device-local typography & frame properties preserved!
+    expect(tabletVg.typography.title.fontSize).toBe(26);
+    expect(desktopVg.typography.title.fontSize).toBe(32);
+    expect(tabletVg.typography.title.lineHeight).toBe(1.5);
+    expect(tabletVg.typography.title.letterSpacing).toBe(1.5);
+    expect(tabletVg.typography.title.align).toBe('left');
+    expect(tabletVg.aspectRatio).toBe('16:9');
+    expect(tabletVg.objectFit).toBe('contain');
+    expect(tabletVg.objectPosition).toBe('center center');
+    expect(tabletVg.maxVideoHeight).toBe(480);
+    expect(tabletVg.appearance.cardPadding).toBe(32);
+    expect(tabletVg.appearance.contentGap).toBe(20);
+  });
+
+  it('does not sync typography or appearance in content-only mode while syncing attendance labels and placeholders', () => {
+    const before = fixture();
+    const after = clone(before);
+    const mobileAtt = flowNode(after.variants.mobile, 'attendance_gate')!.element as any;
+    mobileAtt.nameLabel = 'Họ tên đại biểu';
+    mobileAtt.departmentPlaceholder = 'Nhập đơn vị';
+    mobileAtt.typography = { title: { color: '#ef4444', fontWeight: 700 } };
+    mobileAtt.appearance = { cardBgColor: '#111827' };
+
+    syncDeviceChanges(before, after, 'mobile', 'content');
+
+    const tabletAtt = flowNode(after.variants.tablet, 'attendance_gate')!.element as any;
+    expect(tabletAtt.nameLabel).toBe('Họ tên đại biểu');
+    expect(tabletAtt.departmentPlaceholder).toBe('Nhập đơn vị');
+    expect(tabletAtt.typography).toBeUndefined();
+    expect(tabletAtt.appearance).toBeUndefined();
+  });
 });
 
 describe('responsive variant copying', () => {

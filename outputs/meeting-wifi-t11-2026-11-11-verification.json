@@ -1,0 +1,46 @@
+{
+  "date": "2026-11-11",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "deployment": {
+    "image": "wifimarketing:meeting-t11-final-20261111",
+    "frontend": "running",
+    "backend": "running",
+    "portalRouteHttpStatus": 200,
+    "afternoonResetPreserved": "13:30",
+    "nightlyResetPreserved": "00:59"
+  },
+  "automatedVerification": {
+    "meetingAttendanceAndWifiTestFiles": 26,
+    "testsPassed": 345,
+    "typecheck": "passed",
+    "productionBuild": "passed"
+  },
+  "rf": [
+    {"ap": "PHÒNG HỌP T11 - 1", "channel": 36, "widthMHz": 20, "txPowerDbm": 12, "minimumRssi": false, "controllerVerified": true},
+    {"ap": "PHÒNG HỌP T11 - 2", "channel": 44, "widthMHz": 20, "txPowerDbm": 12, "minimumRssi": false, "controllerVerified": true}
+  ],
+  "canary": {
+    "sessionId": "3c3aff55-dd0c-4eea-8138-4e6399e71601",
+    "sessionName": "Kiểm thử WiFi phòng họp T11 - 2",
+    "status": "ACTIVE",
+    "plannedEndLocal": "2026-11-11 14:47 Asia/Ho_Chi_Minh",
+    "portalTemplate": "Mẫu 4",
+    "portalTemplatePublished": true,
+    "attendanceFormReady": true,
+    "meetingWlan": {"ssid": "WIFI PHÒNG HỌP", "enabled": true, "roomApVapsRun": 2},
+    "dailyWlan": {"ssid": "NXBST-2026", "enabled": true, "suppressedHallAndDisplayVaps": 0},
+    "automatedControllerVerification": "passed",
+    "phonePortalAttendanceInternetAndRoaming": "pending-user-test"
+  },
+  "recovery": {
+    "previousCanaryRestored": true,
+    "dailyWlanRestoredOnHallAndDisplay": true,
+    "meetingWlanDisabled": true,
+    "ownershipJournalCleared": true,
+    "cleanupQueueEmpty": true
+  },
+  "limitations": [
+    "RSSI/SNR survey at the meeting-room entrance and seating areas requires an on-site device.",
+    "End-to-end client portal, attendance, Internet, and roaming acceptance is awaiting the user's phone test."
+  ]
+}

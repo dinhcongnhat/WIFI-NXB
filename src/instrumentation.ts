@@ -16,6 +16,8 @@ export async function register() {
       startMonitorCollectorWorker(30000);
       const { startCampaignHotspotWorker } = await import('@/lib/network/campaign-hotspot-worker');
       startCampaignHotspotWorker(15000);
+      const {startPortalGrantWorker}=await import('@/lib/network/portal-grant-worker');
+      startPortalGrantWorker(1000);
       const { startCampaignSessionWorker } = await import('@/lib/network/campaign-session-worker');
       startCampaignSessionWorker(5000);
       const {startGuestPulseRecovery}=await import('@/lib/network/unifi-guest-pulse');

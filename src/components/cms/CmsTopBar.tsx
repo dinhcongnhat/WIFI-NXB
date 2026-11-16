@@ -121,9 +121,9 @@ export default function CmsTopBar({
   const optionsMenuId = useId();
 
   return (
-    <header className="cms-topbar min-h-13 bg-white border-b border-slate-200 flex items-center justify-between px-3 md:px-4 z-40 text-slate-700 select-none shadow-xs shrink-0 gap-2">
+    <header className="cms-topbar min-h-13 bg-white border-b border-slate-200 flex items-center justify-between px-3 md:px-4 z-40 text-slate-700 select-none shadow-xs shrink-0 gap-2 flex-wrap py-2 2xl:py-0">
       {/* ─── Left Section: Nav, Name & Screen Selector ─── */}
-      <div className="flex items-center gap-2 min-w-0 shrink-0">
+      <div className="order-1 flex flex-1 items-center gap-2 min-w-0 shrink-0 2xl:flex-none">
         <Link
           href="/admin/templates"
           className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors shrink-0"
@@ -267,7 +267,7 @@ export default function CmsTopBar({
       </div>
 
       {/* ─── Center Section: Device Switcher & Dimensions ─── */}
-      <div className="cms-device-tools flex items-center gap-1 bg-slate-50 p-1 rounded-lg border border-slate-200 shrink-0">
+      <div className="order-3 w-full justify-center 2xl:order-2 2xl:w-auto cms-device-tools flex items-center gap-1 bg-slate-50 p-1 rounded-lg border border-slate-200 shrink-0">
         <div className="flex items-center gap-0.5 shrink-0">
           {(
             [
@@ -362,7 +362,7 @@ export default function CmsTopBar({
       </div>
 
       {/* ─── Right Section: Zoom, Undo, Preview, Options Menu & Publish ─── */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="order-2 2xl:order-3 flex items-center gap-1.5 shrink-0">
         {/* Zoom Controls (- / % / +) */}
         <div className="flex items-center bg-slate-50 p-0.5 rounded-lg border border-slate-200 gap-0.5">
           <button

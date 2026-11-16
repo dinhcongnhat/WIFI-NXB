@@ -3,7 +3,7 @@ import {NextRequest,NextResponse} from 'next/server';
 import {prisma} from '@/lib/prisma';
 import {getIdentity,withPermission} from '@/lib/api-access';
 import {CampaignHotspotError} from '@/lib/network/campaign-hotspot-policy';
-import {readSessionPolicyConfig,sessionPolicyKey,validateSessionMinutes,validateWorkSessionEnabled} from '@/lib/network/campaign-session-policy';
+import {workSessionResetTimes,readSessionPolicyConfig,sessionPolicyKey,validateSessionMinutes,validateWorkSessionEnabled} from '@/lib/network/campaign-session-policy';
 import {queueCampaignDisconnect} from '@/lib/network/campaign-session-management';
 export const dynamic='force-dynamic';
 type Context={params:Promise<{id:string}>};
@@ -11,7 +11,7 @@ const fail=(error:unknown)=>NextResponse.json({success:false,error:error instanc
 async function existing(id:string){if(!await prisma.campaign.findUnique({where:{id}}))throw new CampaignHotspotError('Không tìm thấy chiến dịch.',404);}
 export const GET=withPermission('read',async(_req:NextRequest,{params: routeParams}:Context)=>{
   const params = await routeParams;
- try{const key=sessionPolicyKey(params.id);await existing(params.id);const row=await prisma.systemSetting.findUnique({where:{key}});return NextResponse.json({success:true,data:{...readSessionPolicyConfig(row?.value),minMinutes:1,maxMinutes:1440,timeZone:'Asia/Ho_Chi_Minh',resetTimes:['00:59','13:00']}},{headers:{'Cache-Control':'no-store'}});}catch(error){return fail(error);}
+ try{const key=sessionPolicyKey(params.id);await existing(params.id);const row=await prisma.systemSetting.findUnique({where:{key}});return NextResponse.json({success:true,data:{...readSessionPolicyConfig(row?.value),minMinutes:1,maxMinutes:1440,timeZone:'Asia/Ho_Chi_Minh',resetTimes:workSessionResetTimes()}},{headers:{'Cache-Control':'no-store'}});}catch(error){return fail(error);}
 });
 export const PUT=withPermission('operate',async(req:NextRequest,{params: routeParams}:Context)=>{
   const params = await routeParams;

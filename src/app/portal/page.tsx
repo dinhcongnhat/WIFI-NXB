@@ -3,6 +3,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import DocumentRenderer from '@/components/renderer/DocumentRenderer';
+import PortalRecoveryState from '@/components/portal/PortalRecoveryState';
+import {PortalAttendanceDraftProvider,attendanceDraftIdentity,usePortalAttendanceDraft} from '@/components/portal/PortalAttendanceDraft';
 import { isTemplateDocumentV2, toDocument, variantForWidth } from '@/lib/template-document';
 import { createPresetDocument } from '@/lib/template-presets';
 import type { PortalParams } from '@/types';
@@ -10,33 +12,39 @@ import { isTemplateConfig } from '@/types';
 import type { AttendanceSessionDto } from '@/types/attendance';
 import {observePortalWake} from '@/lib/portal-wake';
 
+function portalQuery(searchParams:{get:(key:string)=>string|null}):URLSearchParams {
+  const params=new URLSearchParams();
+  const aliases:Record<string,string[]>={
+    mac:['mac','MAC','mac-address','macaddress','client-mac'],ip:['ip','IP','ip-address','client-ip'],
+    ssid:['ssid','SSID','ssid-name','called-station-id'],apMac:['apMac','apmac','ap-mac','ap_mac','AP_MAC','ap','AP'],unifiSite:['unifiSite','site'],
+    'link-login':['link-login','linklogin','link_login','linkLogin'],
+    'link-login-only':['link-login-only','linkLoginOnly'],
+    'link-orig':['link-orig','linkorig','link_orig','linkOrig'],trial:['trial','link-trial','linktrial'],
+    templateId:['templateId','template_id','template','id'],preset:['preset','presetId'],
+  };
+  for (const [key,keys] of Object.entries(aliases)) {
+    if(key==='templateId' && (searchParams.get('unifiSite') || searchParams.get('site')))continue;
+    const value=keys.map(alias=>searchParams.get(alias)?.trim()).find(Boolean);if(value)params.set(key,value);
+  }
+  return params;
+}
 interface PortalData {
   layout:unknown;params:Partial<PortalParams>;templateId?:string;campaignId?:string;redirectUrl?:string;
   attendanceSession?:AttendanceSessionDto|null;isAlreadyRegistered?:boolean;portalSessionId?:string;
 }
-const loadingView = null;
-export default function PortalPage() {return <Suspense fallback={loadingView}><PortalContent /></Suspense>;}
+const loadingView = <PortalRecoveryState busy title="Đang mở trang WiFi" message="Đang tải trang kết nối. Vui lòng giữ kết nối với WiFi này." />;
+export default function PortalPage() {return <PortalAttendanceDraftProvider><Suspense fallback={loadingView}><PortalContent /></Suspense></PortalAttendanceDraftProvider>;}
 function PortalContent() {
+  const attendanceDraft=usePortalAttendanceDraft();
   const searchParams=useSearchParams();const [data,setData]=useState<PortalData|null>(null);
+  useEffect(()=>{if(data)attendanceDraft?.select(data.attendanceSession&&!data.isAlreadyRegistered&&data.params.mac?attendanceDraftIdentity(data.attendanceSession.id,data.params.mac):null);},[data,attendanceDraft]);
   const [loading,setLoading]=useState(true);const [error,setError]=useState('');
   const pollingAbort=useRef<AbortController|null>(null);
   const stopPolling=useCallback(()=>{pollingAbort.current?.abort();},[]);
   const [pendingMessage,setPendingMessage]=useState('');const [retry,setRetry]=useState(0);
   useEffect(()=>observePortalWake(()=>setRetry(n=>n+1),window,window.document),[]);
   useEffect(()=>{
-    const params=new URLSearchParams();const abort=new AbortController();pollingAbort.current=abort;setLoading(true);setError('');setData(null);setPendingMessage('');
-    const aliases:Record<string,string[]>={
-      mac:['mac','MAC','mac-address','macaddress','client-mac'],ip:['ip','IP','ip-address','client-ip'],
-      ssid:['ssid','SSID','ssid-name','called-station-id'],apMac:['apMac','apmac','ap-mac','ap_mac','AP_MAC','ap','AP'],unifiSite:['unifiSite','site'],
-      'link-login':['link-login','linklogin','link_login','linkLogin'],
-      'link-login-only':['link-login-only','linkLoginOnly'],
-      'link-orig':['link-orig','linkorig','link_orig','linkOrig'],trial:['trial','link-trial','linktrial'],
-      templateId:['templateId','template_id','template','id'],preset:['preset','presetId'],
-    };
-    for (const [key,keys] of Object.entries(aliases)) {
-      if(key==='templateId' && (searchParams.get('unifiSite') || searchParams.get('site')))continue;
-      const value=keys.map(alias=>searchParams.get(alias)?.trim()).find(Boolean);if(value)params.set(key,value);
-    }
+    const params=portalQuery(searchParams);const abort=new AbortController();pollingAbort.current=abort;setLoading(true);setError('');setData(null);setPendingMessage('');
     params.set('device',variantForWidth(window.innerWidth));
     const timeoutMessage='Chưa xác minh được kết nối WiFi. Hãy giữ kết nối với mạng này rồi bấm Thử lại.';
     const expiresAt=Date.now()+60000;let pendingTimer:ReturnType<typeof setTimeout>|undefined;
@@ -110,8 +118,9 @@ function PortalContent() {
       try { return createPresetDocument('van-hoa-doc'); } catch { return null; }
     }
   },[data]);
-  if(loading)return <p role="status" className="sr-only">{pendingMessage||'Đang mở trang WiFi…'}</p>;
-  if(error)return <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6"><div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 text-center"><h1 className="text-xl font-semibold text-slate-900">Chưa thể kết nối WiFi</h1><p role="alert" className="mt-3 text-slate-600">{error}</p><button type="button" onClick={()=>setRetry(value=>value+1)} className="mt-6 min-h-12 w-full rounded-lg bg-blue-600 px-4 py-3 font-semibold text-white">Thử lại</button></div></div>;
+  const portalUrl='/portal?'+portalQuery(searchParams).toString();
+  if(loading)return <PortalRecoveryState busy title="Đang xác minh kết nối WiFi" message={pendingMessage||'Đang mở trang WiFi…'} portalUrl={portalUrl} />;
+  if(error)return <PortalRecoveryState title="Chưa thể kết nối WiFi" message={error} retry={()=>setRetry(value=>value+1)} portalUrl={portalUrl} />;
   if(!data)return null;
   if(!document)return <div className="min-h-screen flex items-center justify-center p-4"><p role="alert">Định dạng mẫu không được hỗ trợ. Vui lòng liên hệ quản trị viên.</p></div>;
   return <DocumentRenderer onConnectionStart={stopPolling} document={document} variant={data.params.device || 'mobile'} params={data.params} campaignId={data.campaignId} redirectUrl={data.redirectUrl} portalSessionId={data.portalSessionId} attendanceContext={data.attendanceSession?{session:data.attendanceSession,isAlreadyRegistered:!!data.isAlreadyRegistered}:undefined} />;

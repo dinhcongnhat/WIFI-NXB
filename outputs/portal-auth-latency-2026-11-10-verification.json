@@ -1,0 +1,94 @@
+{
+  "image": "wifimarketing:portal-latency-20261110",
+  "imageId": "sha256:3e45105123d186631f008f58e797bcdd5f5cf81d3c44a2a35c1ffdc45ab2b3a3",
+  "deployedAtUtc": "2026-11-10T08:06:11Z",
+  "baseline": {
+    "window": "last 2h",
+    "connectRequests": 125,
+    "timings": {
+      "durationMs": {
+        "p50": 1483,
+        "p95": 5156,
+        "max": 14618
+      },
+      "sourceMs": {
+        "p50": 213,
+        "p95": 309,
+        "max": 399
+      },
+      "contextMs": {
+        "p50": 37,
+        "p95": 70,
+        "max": 201
+      },
+      "authorizationMs": {
+        "p50": 1232,
+        "p95": 4981,
+        "max": 14174
+      }
+    }
+  },
+  "tests": {
+    "isolatedFullSuite": {
+      "passed": 1513,
+      "skipped": 11,
+      "failed": 0
+    },
+    "affectedTestsAfterFinalTimingChange": {
+      "passed": 179,
+      "failed": 0
+    },
+    "typecheck": "passed",
+    "productionBuild": "passed"
+  },
+  "verification": {
+    "beforeAt": "2026-11-10T08:06:11.296Z",
+    "afterAt": "2026-11-10T08:06:35.819Z",
+    "nativeGuestsBefore": 112,
+    "nativeGuestsAfter": 112,
+    "previousGrantsStillPresent": 112,
+    "missingPreviousGrants": 0,
+    "previousNativeDeadlinesChanged": 0,
+    "wlanConfigUnchanged": true,
+    "guestAccessConfigUnchanged": true,
+    "resetPoliciesUnchanged": true,
+    "resetPolicyCount": 4,
+    "attemptsAfter": [
+      {
+        "_count": 2,
+        "state": "ready"
+      }
+    ]
+  },
+  "infrastructureContainersUnchanged": true,
+  "runtimeEnvFileUnchanged": true,
+  "publicPortalHttp": 200,
+  "unsignedStatusHttp": 403,
+  "changedApplicationSourceFilesComparedToPreviousImage": 10,
+  "databaseMigrationRun": false,
+  "durableCanaryExpanded": false,
+  "dhcpEvidenceCacheEnabled": false,
+  "policyCacheEnabled": false,
+  "postDeploymentP95Verified": false,
+  "phoneEndToEndVerified": false,
+  "previousImage": "wifimarketing:cms-gates-20261110",
+  "notes": [
+    "No synthetic consent or client authorization was sent to production.",
+    "Task performed controller reads only; no router/AP configuration, kick, reset, or bulk grant commands.",
+    "Native grant continuity is controller evidence, not a continuous packet-loss measurement on every phone.",
+    "Phase 3/4 are not enabled."
+  ],
+  "firstObservedPostDeploymentAuthorization": {
+    "connectRequestMs": 2046,
+    "authorizationMs": 1775,
+    "controllerLoginMs": 1,
+    "inspectMs": 32,
+    "leaseMs": 5,
+    "apSnapshot1Ms": 849,
+    "grantMs": 7,
+    "apSnapshot2Ms": 755,
+    "statGuestMs": 22,
+    "saveMs": 10,
+    "note": "One naturally occurring successful request, not a p50/p95 or phone end-to-end result."
+  }
+}

@@ -55,6 +55,8 @@ export default function LoginForm() {
   const { canInstallPrompt, isStandalone, installApp } = usePwa();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaRequired,setMfaRequired]=useState(false);
+  const [code,setCode]=useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +67,7 @@ export default function LoginForm() {
     setLoading(true);
     setError(null);
     try {
-      await login(username.trim(), password);
+      const result=await login(username.trim(), password,code||undefined);if(result==='mfa-required')setMfaRequired(true);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -310,6 +312,8 @@ export default function LoginForm() {
                     </button>
                   </div>
                 </div>
+
+                {mfaRequired && <div className="admin-login-field"><label htmlFor="admin-mfa-code">Mã xác thực hai bước hoặc mã khôi phục</label><input id="admin-mfa-code" name="code" value={code} onChange={event=>setCode(event.target.value)} autoComplete="one-time-code" maxLength={32} required disabled={loading}/></div>}
 
                 {error && (
                   <p id="login-error" role="alert" className="admin-error">

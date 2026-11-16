@@ -1,8 +1,13 @@
 'use client';
 
+import EditableText from './EditableText';
+import {portalVideoAsset} from '@/lib/portal-video';
+import {portalConnectPercent} from '@/lib/portal-progress';
 import {portalImageProps} from '@/lib/portal-images';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {readConnectCountdown,countdownLabel} from '@/lib/connect-countdown';
+import {usePortalConnectionPreparation,usePortalAdvertisementCompleted} from './PortalConnectionPreparation';
 import DocumentRenderer from './DocumentRenderer';
 import {connectPortalInline,PortalConnectionError} from '@/lib/portal-connect-client';
 import { toDocument } from '@/lib/template-document';
@@ -43,6 +48,7 @@ export function RenderElement({
   element,
   params,
   isPreview,
+  isPortalScreen=true,
   redirectUrl,
   campaignId,
   isDesktop,
@@ -54,6 +60,7 @@ export function RenderElement({
   element: TemplateElement;
   params: Partial<PortalParams>;
   isPreview?: boolean;
+  isPortalScreen?: boolean;
   redirectUrl?: string;
   campaignId?: string;
   isDesktop?: boolean;
@@ -69,7 +76,7 @@ export function RenderElement({
     case 'image': return <ImageRenderer el={element} isDesktop={isDesktop} />;
     case 'image_slider': return <ImageSliderRenderer el={element} isDesktop={isDesktop} />;
     case 'video': return <VideoRenderer el={element} isDesktop={isDesktop} autoPlayTrigger={autoPlayTrigger} />;
-    case 'connect_button': return <ConnectButtonRenderer el={element} params={params} isPreview={isPreview} redirectUrl={redirectUrl} campaignId={campaignId} isDesktop={isDesktop} onSimulateConnect={onSimulateConnect} onConnectionStart={onConnectionStart} portalSessionId={portalSessionId} />;
+    case 'connect_button': return <ConnectButtonRenderer el={element} params={params} isPreview={isPreview} isPortalScreen={isPortalScreen} redirectUrl={redirectUrl} campaignId={campaignId} isDesktop={isDesktop} onSimulateConnect={onSimulateConnect} onConnectionStart={onConnectionStart} portalSessionId={portalSessionId} />;
     case 'spacer': return <SpacerRenderer el={element} isDesktop={isDesktop} />;
     case 'video_gate': return <VideoGateMockupRenderer el={element as VideoGateElement} isDesktop={isDesktop} />;
     case 'attendance_gate': return <AttendanceGateMockupRenderer el={element as AttendanceGateElement} isDesktop={isDesktop} />;
@@ -267,12 +274,12 @@ function buildTypographyStyle(
 
 function TitleRenderer({ el }: { el: TitleElement }) {
   const style = buildTypographyStyle(el, { fontWeight: 700, padding: '8px 0', align: 'center' });
-  return <h1 style={style}>{el.content}</h1>;
+  return <h1 style={style}><EditableText id={el.id} field="content" text={el.content} formatting={el.textFormatting}/></h1>;
 }
 
 function DescriptionRenderer({ el }: { el: DescriptionElement }) {
   const style = buildTypographyStyle(el, { fontWeight: 400, padding: '4px 0', align: 'center' });
-  return <p style={style}>{el.content}</p>;
+  return <p style={style}><EditableText id={el.id} field="content" text={el.content} formatting={el.textFormatting}/></p>;
 }
 
 function ImageRenderer({ el, isDesktop }: { el: ImageElement; isDesktop?: boolean }) {
@@ -577,6 +584,7 @@ function ImageSliderRenderer({ el, isDesktop }: { el: ImageSliderElement; isDesk
 
 function VideoRenderer({ el, isDesktop, autoPlayTrigger }: { el: VideoElement; isDesktop?: boolean; autoPlayTrigger?: number }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [playbackBlocked,setPlaybackBlocked]=useState(false);
   const aspectMap: Record<string, string> = {
     '16:9': '16/9',
     '9:16': '9/16',
@@ -584,6 +592,7 @@ function VideoRenderer({ el, isDesktop, autoPlayTrigger }: { el: VideoElement; i
     '1:1': '1/1',
     'auto': 'auto',
   };
+  const asset=portalVideoAsset(el.src);
   const frameWidth = isDesktop ? (el.frameWidthDesktop || el.frameWidth || '100%') : (el.frameWidth || '100%');
 
   const shadowStyle = resolveShadowStyle(el.shadow || 'md');
@@ -597,7 +606,7 @@ function VideoRenderer({ el, isDesktop, autoPlayTrigger }: { el: VideoElement; i
     v.muted = el.muted ?? false;
     const playPromise = v.play();
     if (playPromise !== undefined) {
-      playPromise.catch(() => {});
+      playPromise.then(()=>setPlaybackBlocked(false)).catch(() => setPlaybackBlocked(true));
     }
   }, [autoPlayTrigger, el.autoplay, el.muted]);
 
@@ -643,7 +652,9 @@ function VideoRenderer({ el, isDesktop, autoPlayTrigger }: { el: VideoElement; i
           maxWidth: '100%',
           borderRadius: el.borderRadius || '14px',
           overflow: 'hidden',
-          aspectRatio: aspectMap[el.aspectRatio || 'auto'] || 'auto',
+          aspectRatio: el.frameHeight ? undefined : aspectMap[el.aspectRatio || 'auto'] || 'auto',
+          height: el.frameHeight || undefined,
+          maxHeight: el.frameHeight || undefined,
           background: '#090d16',
           boxShadow: shadowStyle,
           border: borderStyle !== 'none' ? borderStyle : '1px solid rgba(255,255,255,0.1)',
@@ -651,20 +662,18 @@ function VideoRenderer({ el, isDesktop, autoPlayTrigger }: { el: VideoElement; i
       >
         <video
           ref={videoRef}
-          src={el.src}
+          src={asset.src}
+          autoPlay={!!autoPlayTrigger && el.autoplay}
           muted={el.muted}
           loop={el.loop}
           playsInline
           preload="metadata"
-          poster={el.poster || undefined}
+          poster={el.poster || asset.poster || undefined}
           controls={el.controls}
-          style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', background: '#000' }}
+          onPlaying={()=>setPlaybackBlocked(false)}
+          style={{ width: '100%', height: '100%', objectFit: el.objectFit || 'contain', objectPosition: `calc(50% + ${el.posX ?? 0}px) calc(50% + ${el.posY ?? 0}px)`, transform: `scale(${el.zoom ?? 1})`, display: 'block', background: '#000' }}
         />
-
-        {/* Aspect ratio & video badge indicator */}
-        <div className="absolute top-2 left-2 pointer-events-none px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-md text-[10px] font-medium text-white/90 flex items-center gap-1 border border-white/10">
-          <span>{el.aspectRatio === '9:16' ? '📱 9:16 Dọc Reels' : '🎬 16:9 HD'}</span>
-        </div>
+        {playbackBlocked&&<button type="button" onClick={()=>{const video=videoRef.current;if(video)void video.play().then(()=>setPlaybackBlocked(false)).catch(()=>{});}} style={{position:'absolute',left:'50%',top:'50%',transform:'translate(-50%,-50%)',minHeight:44,padding:'10px 18px',border:0,borderRadius:12,background:'#ffffffed',color:'#1e293b',fontSize:14,fontWeight:600,cursor:'pointer'}}>Phát video</button>}
       </div>
     </div>
   );
@@ -793,6 +802,7 @@ function VideoGateMockupRenderer({ el, isDesktop }: { el: VideoGateElement; isDe
   const aspectMap: Record<string, string> = {
     '16:9': '16/9',
     '9:16': '9/16',
+    '1:1': '1/1',
     '4:3': '4/3',
     'auto': '16/9',
   };
@@ -864,10 +874,10 @@ function VideoGateMockupRenderer({ el, isDesktop }: { el: VideoGateElement; isDe
             {el.videoUrl ? (
               <video
                 src={el.videoUrl}
-                poster={el.poster || undefined}
+                poster={el.poster || portalVideoAsset(el.videoUrl).poster || undefined}
                 muted
                 playsInline
-                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                style={{ width: '100%', height: '100%', objectFit: el.objectFit || 'contain', objectPosition: el.objectPosition || 'center center' }}
               />
             ) : el.poster ? (
               <img src={el.poster} alt="Poster video gate" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -903,24 +913,7 @@ function VideoGateMockupRenderer({ el, isDesktop }: { el: VideoGateElement; isDe
               <span>⏱️ Bỏ qua sau {el.skipAfter ?? 5}s</span>
             </div>
 
-            {/* Aspect Ratio Badge */}
-            <div
-              style={{
-                position: 'absolute',
-                top: '10px',
-                right: '10px',
-                background: 'rgba(0,0,0,0.75)',
-                backdropFilter: 'blur(6px)',
-                color: '#93c5fd',
-                fontSize: '10px',
-                padding: '3px 8px',
-                borderRadius: '6px',
-                fontWeight: 600,
-                border: '1px solid rgba(255,255,255,0.15)',
-              }}
-            >
-              {isVertical ? '📱 9:16 Dọc' : '🎬 16:9 Ngang'}
-            </div>
+
           </div>
         </div>
 
@@ -944,7 +937,7 @@ function VideoGateMockupRenderer({ el, isDesktop }: { el: VideoGateElement; isDe
               cursor: 'pointer',
             }}
           >
-            <span>Tiếp tục kết nối WiFi</span>
+            <span>{el.buttonText || 'Tiếp tục kết nối WiFi'}</span>
             <span>→</span>
           </div>
         </div>
@@ -1156,6 +1149,7 @@ function ConnectButtonRenderer({
   el,
   params,
   isPreview,
+  isPortalScreen=true,
   redirectUrl,
   campaignId,
   isDesktop,
@@ -1166,6 +1160,7 @@ function ConnectButtonRenderer({
   el: ConnectButtonElement;
   params: Partial<PortalParams>;
   isPreview?: boolean;
+  isPortalScreen?: boolean;
   redirectUrl?: string;
   campaignId?: string;
   isDesktop?: boolean;
@@ -1174,6 +1169,7 @@ function ConnectButtonRenderer({
   portalSessionId?: string;
 }) {
   const [phone, setPhone] = useState('');
+  const [settledPhone,setSettledPhone]=useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const pendingConnect = useRef(false);
@@ -1182,64 +1178,92 @@ function ConnectButtonRenderer({
   const [submitted, setSubmitted] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const buttonWidth = isDesktop ? (el.buttonWidthDesktop || el.buttonWidth || '100%') : (el.buttonWidth || '100%');
+  const preparation=usePortalConnectionPreparation();
+  const advertisementCompleted=usePortalAdvertisementCompleted();
+  const countdown=readConnectCountdown(el),countdownActive=countdown.enabled&&isPortalScreen;
+  const editing=isPreview&&!onSimulateConnect;
+  const digits=phone.replace(/\D/g,'');
+  const countdownEligible=(!el.requireConfirm||confirmed)&&(!el.showPhone||(digits.length>=7&&digits.length<=15&&settledPhone===phone));
+  useEffect(()=>{const timer=setTimeout(()=>setSettledPhone(phone),600);return()=>clearTimeout(timer);},[phone]);
+  const timerKey=[portalSessionId,countdownActive,countdown.seconds,countdownEligible,editing].join('|');
+  const [countdownClock,setCountdownClock]=useState({key:timerKey,remaining:countdown.seconds});
+  const remaining=advertisementCompleted?0:countdownClock.key===timerKey?countdownClock.remaining:countdown.seconds;
+  useEffect(()=>{
+    setCountdownClock({key:timerKey,remaining:countdown.seconds});
+    if(!countdownActive||!countdownEligible||editing||advertisementCompleted)return;
+    const until=Date.now()+countdown.seconds*1000;
+    const tick=()=>{const next=Math.max(0,Math.ceil((until-Date.now())/1000));setCountdownClock(previous=>previous.key===timerKey&&previous.remaining===next?previous:{key:timerKey,remaining:next});if(next===0)clearInterval(timer);};
+    const timer=setInterval(tick,250);return()=>clearInterval(timer);
+  },[timerKey,countdownActive,countdownEligible,countdown.seconds,editing,advertisementCompleted]);
+  const connectUrl=useMemo(()=>{
+    if(typeof window==='undefined')return '';
+    const raw=params as Record<string,string|undefined>,url=new URL('/api/connect',window.location.origin);
+    const values:Record<string,string|undefined>={
+      mac:raw.mac||raw['mac-address']||raw.MAC,ip:raw.ip||raw['ip-address']||raw.IP,
+      ssid:raw.ssid||raw.SSID||raw['ssid-name'],apMac:params.apMac,unifiSite:params.unifiSite,phone,
+      trial:raw.trial||raw['link-trial']||raw.linktrial||raw['link-login-only']||raw.linkLoginOnly,
+      'link-login':raw['link-login']||raw['link-login-only']||raw.linkLogin||raw.linklogin||raw.linkLoginOnly,
+      redirectUrl,campaignId,portalSessionId,...(countdownActive?{countdown:'true',countdownElementId:el.id}:{}),
+    };
+    for(const [key,value] of Object.entries(values))if(value)url.searchParams.set(key,value);
+    return url.toString();
+  },[params,phone,redirectUrl,campaignId,portalSessionId,countdownActive,el.id]);
 
   const connectionAbort=useRef<AbortController|null>(null);
-  const [connectPercent,setConnectPercent]=useState(35);
+  const [connectPhase,setConnectPhase]=useState<string|undefined>();
+  const [connectElapsed,setConnectElapsed]=useState(0);
   const [connectStatus,setConnectStatus]=useState('Đang xác thực kết nối WiFi…');
   const [freshPortal,setFreshPortal]=useState('');
+  const [navigationUrl,setNavigationUrl]=useState('');
+  const [navigationSlow,setNavigationSlow]=useState(false);
+  useEffect(()=>{setNavigationSlow(false);if(!submitted)return;const timer=setTimeout(()=>setNavigationSlow(true),3000);return()=>clearTimeout(timer);},[submitted]);
   const [canRetryConnect,setCanRetryConnect]=useState(false);
-  useEffect(()=>{setCanRetryConnect(false);if(!submitting||submitted)return;const timer=setTimeout(()=>setCanRetryConnect(true),12000);return()=>clearTimeout(timer);},[submitting,submitted]);
+  // Prepare near the end of long ads so the verified handoff is still fresh.
+  const prepareWindow=remaining<=10;
+  useEffect(()=>{
+    if(!countdownActive||!countdownEligible||!prepareWindow||isPreview||!params.unifiSite||!portalSessionId||!connectUrl)return;
+    let active=true;
+    queueMicrotask(()=>{
+      if(!active)return;
+      onConnectionStart?.();setErrorMessage('');setFreshPortal('');
+      void preparation.prepare(connectUrl,state=>{if(active)setConnectStatus(state==='confirming'?'Đang xác nhận Internet…':'Đang kết nối Internet…');}).catch(error=>{
+        if(!active||error?.name==='AbortError')return;
+        setErrorMessage(error instanceof Error?error.message:'Chưa thể chuẩn bị kết nối. Bạn có thể bấm nút để thử lại.');
+        if(error instanceof PortalConnectionError&&error.portalUrl)setFreshPortal(error.portalUrl);
+      });
+    });
+    return()=>{active=false;};
+  },[countdownActive,countdownEligible,prepareWindow,isPreview,params.unifiSite,portalSessionId,connectUrl,preparation,onConnectionStart]);
+  useEffect(()=>{
+    if(!submitting)return;
+    const started=Date.now();setConnectElapsed(0);
+    const timer=setInterval(()=>setConnectElapsed(Date.now()-started),100);
+    return()=>clearInterval(timer);
+  },[submitting]);
+  useEffect(()=>{setCanRetryConnect(false);if(!submitting||submitted)return;const timer=setTimeout(()=>setCanRetryConnect(true),8000);return()=>clearTimeout(timer);},[submitting,submitted]);
   useEffect(()=>()=>connectionAbort.current?.abort(),[]);
-  useEffect(()=>{if(!submitting||submitted)return;const start=Date.now();setConnectPercent(35);const timer=setInterval(()=>setConnectPercent(Math.min(94,Math.floor(35+59*(1-Math.exp(-(Date.now()-start)/2500))))),150);return()=>clearInterval(timer);},[submitting,submitted]);
   const handleConnect = async () => {
     if (el.requireConfirm && !confirmed) return;
+    if(countdownActive&&(!countdownEligible||remaining>0))return;
     if (onSimulateConnect) { onSimulateConnect(); return; }
     if (isPreview || submitting || pendingConnect.current) return;
     pendingConnect.current = true;
 
     setErrorMessage('');
-    setSubmitting(true);
+    setSubmitting(true);setConnectPhase(undefined);
     let attemptAbort:AbortController|undefined;
 
     try {
-      const rawParams = params as Record<string, string | undefined>;
-      const mac = rawParams.mac || rawParams['mac-address'] || rawParams.MAC || '';
-      const ip = rawParams.ip || rawParams['ip-address'] || rawParams.IP || '';
-      const ssid = rawParams.ssid || rawParams.SSID || rawParams['ssid-name'] || '';
-      const linkLogin =
-        rawParams['link-login'] ||
-        rawParams['link-login-only'] ||
-        rawParams.linkLogin ||
-        rawParams.linklogin ||
-        rawParams.linkLoginOnly ||
-        '';
-      const trial =
-        rawParams.trial ||
-        rawParams['link-trial'] ||
-        rawParams.linktrial ||
-        rawParams['link-login-only'] ||
-        rawParams.linkLoginOnly ||
-        '';
-
-      const connectUrl = new URL('/api/connect', window.location.origin);
-      if (mac) connectUrl.searchParams.set('mac', mac);
-      if (ip) connectUrl.searchParams.set('ip', ip);
-      if (ssid) connectUrl.searchParams.set('ssid', ssid);
-      if (params.apMac) connectUrl.searchParams.set('apMac', params.apMac);
-      if (params.unifiSite) connectUrl.searchParams.set('unifiSite', params.unifiSite);
-      if (phone) connectUrl.searchParams.set('phone', phone);
-      if (trial) connectUrl.searchParams.set('trial', trial);
-      if (linkLogin) connectUrl.searchParams.set('link-login', linkLogin);
-      if (redirectUrl) connectUrl.searchParams.set('redirectUrl', redirectUrl);
-      if (campaignId) connectUrl.searchParams.set('campaignId', campaignId);
-      if (portalSessionId) connectUrl.searchParams.set('portalSessionId', portalSessionId);
-
       onConnectionStart?.();
+      const handoff=countdownActive?preparation.handoff(connectUrl):undefined;
+      // Recheck the signed attempt/epoch as JSON before navigating directly.
+      // This read never repeats consent or native authorization.
       if(params.unifiSite){
         const abort=new AbortController();attemptAbort=abort;connectionAbort.current=abort;setFreshPortal('');setConnectStatus('Đang xác thực kết nối WiFi…');
-        const target=await connectPortalInline(connectUrl.toString(),abort.signal,()=>setConnectStatus('Đang chờ điểm phát xác nhận Internet…'));
-        if(abort.signal.aborted)return;setSubmitted(true);setConnectPercent(100);setConnectStatus('Đã kết nối. Đang chuyển hướng…');window.location.replace(target);
-      }else{window.location.href=connectUrl.toString();}
+        const pending=(state?:string)=>{setConnectPhase(state);setConnectStatus(state==='accepted'||state==='resolving'?'Đang kiểm tra WiFi…':state==='confirming'?'Đang xác nhận Internet…':'Đang kết nối Internet…');};
+        const target=handoff?await connectPortalInline(handoff,abort.signal,pending):countdownActive&&!preparation.ready(connectUrl)?await preparation.prepare(connectUrl,pending):await connectPortalInline(connectUrl,abort.signal,pending);
+        if(abort.signal.aborted)return;setNavigationUrl(target);setSubmitted(true);setConnectStatus('Đã có Internet. Đang mở trang đích…');window.location.replace((countdownActive?preparation.handoff(connectUrl):undefined)||target);
+      }else{window.location.href=connectUrl;}
     } catch (err) {
       if(attemptAbort?.signal.aborted)return;
       setErrorMessage(err instanceof Error?err.message:'Không thể kết nối. Vui lòng thử lại.');
@@ -1338,6 +1362,10 @@ function ConnectButtonRenderer({
     return null;
   };
 
+  const counting=countdownActive&&remaining>0;
+  const countdownText=countdownLabel(countdown.text,remaining);
+  const buttonDisabled=submitting||counting||(!!el.requireConfirm&&!confirmed)||(countdownActive&&!countdownEligible);
+
   return (
     <div style={{ padding: '8px 0', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
       <div style={{ width: buttonWidth, maxWidth: '100%' }}>
@@ -1376,15 +1404,16 @@ function ConnectButtonRenderer({
           data-inline-connect-progress={submitting || submitted ? true : undefined}
           data-effect={isPreview && !onSimulateConnect ? 'none' : el.buttonEffect || 'none'}
           onClick={handleConnect}
-          disabled={submitting || (!!el.requireConfirm && !confirmed)}
+          data-connect-countdown={countdownActive?remaining:undefined}
+          disabled={buttonDisabled}
           aria-busy={submitting}
-          aria-label={el.text || 'Kết nối ngay'}
+          aria-label={counting?countdownText:el.text || 'Kết nối ngay'}
           style={{
             position: 'relative', overflow: 'hidden', width: '100%', minHeight: 44,
             padding: el.imageSrc && !imageFailed ? 0 : `${padY} 20px`,
             background: buttonBg, color: textColor, border: buttonBorder,
             borderRadius: el.radius || '8px', ...btnFontStyle,
-            cursor: submitting ? 'wait' : 'pointer',
+            cursor: submitting ? 'wait' : buttonDisabled?'not-allowed':'pointer',
             opacity: el.requireConfirm && !confirmed ? 0.6 : 1,
             boxShadow: buttonShadow,
             backdropFilter: el.buttonStyle === 'glass' ? 'blur(12px)' : undefined,
@@ -1393,7 +1422,7 @@ function ConnectButtonRenderer({
           }}
         >
           {/* Keep the CMS button's measured footprint while its status changes. */}
-          <span aria-hidden={submitting || submitted ? true : undefined} style={{display:'contents',visibility:submitting || submitted?'hidden':undefined}}>
+          <span aria-hidden={submitting || submitted || counting ? true : undefined} style={{display:'contents',visibility:submitting || submitted || counting?'hidden':undefined}}>
           {el.imageSrc && !imageFailed ? <img src={el.imageSrc} alt="" onError={() => setImageFailed(true)} style={{width: isDesktop ? (el.imageWidthDesktop || el.imageWidth || '100%') : (el.imageWidth || '100%'), maxWidth:'100%', display:'block', borderRadius:'inherit'}} /> : <>
             {el.buttonEffect === 'shimmer' && <span aria-hidden="true" className="portal-connect-shimmer" />}
             {el.buttonIcon !== 'arrow' && renderIcon()}
@@ -1401,18 +1430,21 @@ function ConnectButtonRenderer({
             {el.buttonIcon === 'arrow' && renderIcon()}
           </>}
           </span>
+          {counting&&!submitting&&!submitted&&<span role="timer" aria-live="off" style={{position:'absolute',inset:0,padding:'6px 12px',display:'flex',alignItems:'center',justifyContent:'center',fontSize:13,lineHeight:1.35,textTransform:'none',letterSpacing:'normal',whiteSpace:'normal',boxSizing:'border-box',background:el.imageSrc&&!imageFailed?buttonBg:undefined}}>{countdownText}</span>}
           {(submitting || submitted) && <span style={{position:'absolute',inset:0,padding:'6px 12px',display:'flex',flexDirection:'column',justifyContent:'center',gap:5,boxSizing:'border-box',textTransform:'none',letterSpacing:'normal',fontFamily:'system-ui,-apple-system,sans-serif'}}>
             <span style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,minWidth:0}}>
               <span role="status" aria-live="polite" title={connectStatus} style={{fontSize:11,lineHeight:'16px',fontWeight:600,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{connectStatus}</span>
-              <strong style={{fontSize:15,lineHeight:'18px',fontWeight:700,fontVariantNumeric:'tabular-nums',flexShrink:0,whiteSpace:'nowrap',overflowWrap:'normal'}}>{connectPercent}%</strong>
+              <strong style={{fontSize:15,lineHeight:'18px',fontWeight:700,flexShrink:0}}>{submitted?'100%':`${portalConnectPercent(connectElapsed,connectPhase)}%`}</strong>
             </span>
-            <span role="progressbar" aria-label="Tiến trình kết nối WiFi" aria-valuemin={0} aria-valuemax={100} aria-valuenow={connectPercent} aria-valuetext={`Ước tính ${connectPercent}%. ${connectStatus}`} style={{position:'relative',display:'block',height:4,flexShrink:0,borderRadius:999,overflow:'hidden'}}>
+            <span role="progressbar" aria-label="Tiến trình kết nối WiFi" aria-valuemin={0} aria-valuemax={100} aria-valuetext={`Tiến trình ước tính: ${connectStatus}`} aria-valuenow={submitted?100:portalConnectPercent(connectElapsed,connectPhase)} style={{position:'relative',display:'block',height:4,flexShrink:0,borderRadius:999,overflow:'hidden'}}>
               <span style={{position:'absolute',inset:0,background:'currentColor',opacity:0.2}} />
-              <span style={{position:'absolute',inset:'0 auto 0 0',width:`${connectPercent}%`,background:'currentColor',borderRadius:'inherit'}} />
+              <span style={{position:'absolute',inset:'0 auto 0 0',width:`${submitted?100:portalConnectPercent(connectElapsed,connectPhase)}%`,transition:'width 160ms ease-out',background:'currentColor',borderRadius:'inherit'}} />
             </span>
           </span>}
         </button>
-        {submitting&&canRetryConnect&&<button type="button" onClick={()=>{connectionAbort.current?.abort();pendingConnect.current=false;setSubmitting(false);setErrorMessage('Bạn có thể thử lại ngay, không cần tắt WiFi hoặc Quên mạng.');}} style={{display:'block',margin:'10px auto 0',padding:'8px 12px',minHeight:44,border:'1px solid currentColor',borderRadius:8,background:'transparent',color:'inherit',fontSize:14,cursor:'pointer'}}>Thử lại kết nối</button>}
+        {submitted&&navigationSlow&&<div role="status" style={{marginTop:10,textAlign:'center',fontSize:13,lineHeight:1.5}}><p>Internet đã sẵn sàng. Trang đích đang phản hồi chậm.</p><a href={navigationUrl} rel="noreferrer" style={{display:'inline-block',padding:'8px 12px',textDecoration:'underline'}}>Mở trang đích</a></div>}
+        {submitting&&!submitted&&canRetryConnect&&<button type="button" onClick={()=>{connectionAbort.current?.abort();if(countdownActive)preparation.clear();pendingConnect.current=false;setSubmitting(false);setErrorMessage('Bạn có thể thử lại ngay, không cần tắt WiFi hoặc Quên mạng.');}} style={{display:'block',margin:'10px auto 0',padding:'8px 12px',minHeight:44,border:'1px solid currentColor',borderRadius:8,background:'transparent',color:'inherit',fontSize:14,cursor:'pointer'}}>Thử lại kết nối</button>}
+        {countdownActive&&!countdownEligible&&<p role="status" style={{fontSize:12,lineHeight:1.5,marginTop:8}}>Hoàn tất thông tin và đồng ý điều khoản để bắt đầu đếm ngược.</p>}
         {el.requireConfirm && <label style={{display:'flex', gap:8, alignItems:'flex-start', marginTop:12, fontSize:13, lineHeight:1.5, color:'inherit', cursor:'pointer'}}>
           <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} style={{marginTop:3, width:16, height:16, flexShrink:0}} />
           <span>Tôi đồng ý với {el.termsText || 'điều khoản truy cập WiFi.'}</span>

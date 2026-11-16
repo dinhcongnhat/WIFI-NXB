@@ -1,3 +1,4 @@
+import {effectiveDurationSeconds} from './observations';
 import {
   AttendanceRegistrationStatus,
   AttendanceIntervalStatus,
@@ -28,6 +29,7 @@ export interface CurrentRegistrationState {
   totalAbsentSeconds: number;
   totalUnknownSeconds: number;
   warningCount: number;
+  openIntervalStatus?: AttendanceIntervalStatus;
 }
 
 export interface StateTransitionResult {
@@ -75,6 +77,18 @@ export function evaluateRegistrationState(
   const normTargetSsid = targetSsid.trim();
 
   // If controller is unhealthy/error, move to or maintain UNKNOWN without adding to present or absent
+  if (!isControllerHealthy && ['TEMPORARY_ABSENT','ALERT_ABSENT'].includes(currentState.status) && currentState.absentStartedAt) {
+    // Telemetry uncertainty is not a reconnection. Keep the confirmed status and
+    // warning anchor, but account for this observation interval as UNKNOWN.
+    const openingUnknown=currentState.openIntervalStatus!=='UNKNOWN';
+    const exceeded=currentState.status==='TEMPORARY_ABSENT'&&effectiveDurationSeconds(currentState.absentStartedAt,now,breaks)>=warningThresholdMinutes*60;
+    return {registrationId:currentState.id,newStatus:exceeded?'ALERT_ABSENT':currentState.status,currentApMac:currentState.currentApMac,
+      lastSeenAt:currentState.lastSeenAt,absentStartedAt:currentState.absentStartedAt,
+      consecutiveMissCount:currentState.consecutiveMissCount,deltaPresentSeconds:0,deltaAbsentSeconds:0,deltaUnknownSeconds:10,
+      newWarningCount:currentState.warningCount+(exceeded?1:0),
+      shouldCloseInterval:openingUnknown?{leftAt:now}:undefined,
+      shouldOpenInterval:openingUnknown?{status:'UNKNOWN',joinedAt:now,apMac:currentState.currentApMac}:undefined,logEvents:exceeded?[{type:'ALERT_TRIGGERED',message:`${currentState.displayName} đã vượt ngưỡng vắng ${warningThresholdMinutes} phút từ lần mất kết nối đã xác nhận.`,details:{absentStartedAt:currentState.absentStartedAt.toISOString(),warningThresholdMinutes,observationUnavailable:true}}]:[]};
+  }
   if (!isControllerHealthy) {
     const isFirstUnknown = currentState.status !== 'UNKNOWN';
     return {
@@ -118,6 +132,23 @@ export function evaluateRegistrationState(
   // =========================================================================
   if (isPresentOnTarget && observedClient) {
     const apMac = observedClient.apMac || currentState.currentApMac;
+    // Room presence follows fresh association on either room AP, including recovery
+    // from an absence warning. Other attendance policies retain their existing rule.
+    if (currentState.status === 'ALERT_ABSENT' && normTargetSsid !== 'WIFI PHÒNG HỌP') {
+      return {
+        registrationId: currentState.id,
+        newStatus: 'ALERT_ABSENT',
+        currentApMac: apMac,
+        lastSeenAt: now,
+        absentStartedAt: currentState.absentStartedAt,
+        consecutiveMissCount: currentState.consecutiveMissCount,
+        deltaPresentSeconds: 0,
+        deltaAbsentSeconds: 10,
+        deltaUnknownSeconds: 0,
+        newWarningCount: currentState.warningCount,
+        logEvents: [],
+      };
+    }
     let newStatus: AttendanceRegistrationStatus = 'PRESENT';
     let shouldOpenInterval: StateTransitionResult['shouldOpenInterval'];
     let shouldCloseInterval: StateTransitionResult['shouldCloseInterval'];
@@ -134,12 +165,9 @@ export function evaluateRegistrationState(
 
     // Returning to presence from absence / unknown
     if (currentState.status === 'TEMPORARY_ABSENT' || currentState.status === 'ALERT_ABSENT' || currentState.status === 'UNKNOWN') {
-      const wasAlert = currentState.status === 'ALERT_ABSENT';
       logEvents.push({
-        type: wasAlert ? 'RECOVERED' : 'RECONNECT',
-        message: wasAlert
-          ? `${currentState.displayName} đã quay lại phòng họp sau thời gian vắng mặt cảnh báo.`
-          : `${currentState.displayName} đã kết nối lại phòng họp.`,
+        type: 'RECONNECT',
+        message: `${currentState.displayName} đã kết nối lại phòng họp.`,
         details: { apMac, previousStatus: currentState.status },
       });
 
@@ -189,6 +217,12 @@ export function evaluateRegistrationState(
   // =========================================================================
   // CASE 2: Client IS NOT DETECTED on target AP
   // =========================================================================
+  // Hold a bounded roaming gap without refreshing the last real observation.
+  const lastObservation=currentState.lastSeenAt?new Date(currentState.lastSeenAt).getTime():NaN;
+  if(targetSsid.trim()==='WIFI PHÒNG HỌP'&&currentState.status==='PRESENT'&&!observedClient&&Number.isFinite(lastObservation)&&lastObservation<=now.getTime()&&now.getTime()-lastObservation<60000){
+    return {registrationId:currentState.id,newStatus:'PRESENT',currentApMac:currentState.currentApMac,lastSeenAt:currentState.lastSeenAt,absentStartedAt:null,
+      consecutiveMissCount:currentState.consecutiveMissCount+1,deltaPresentSeconds:0,deltaAbsentSeconds:0,deltaUnknownSeconds:0,newWarningCount:currentState.warningCount,logEvents:[]};
+  }
   const nextMissCount = currentState.consecutiveMissCount + 1;
   const mergedBreaks: Array<[number, number]> = [];
   if (breaks?.length) {
@@ -203,7 +237,7 @@ export function evaluateRegistrationState(
     }
   }
 
-  let absentStarted = currentState.status === 'UNKNOWN' ? now : currentState.absentStartedAt || now;
+  let absentStarted = currentState.absentStartedAt || now;
   if (currentState.status === 'PRESENT' && !currentState.absentStartedAt && currentState.lastSeenAt) {
     const lastSeenMs = new Date(currentState.lastSeenAt).getTime();
     if (!currentState.currentApMac && currentState.createdAt && new Date(currentState.createdAt).getTime() < lastSeenMs) {
@@ -220,6 +254,9 @@ export function evaluateRegistrationState(
   let newWarningCount = currentState.warningCount;
   let shouldCloseInterval: StateTransitionResult['shouldCloseInterval'];
   let isNewlyDisconnected = false;
+  const resumeConfirmedAbsence=currentState.openIntervalStatus==='UNKNOWN'&&!!currentState.absentStartedAt&&['TEMPORARY_ABSENT','ALERT_ABSENT','UNKNOWN'].includes(currentState.status);
+  const resumeAbsenceInterval=resumeConfirmedAbsence?{status:'ABSENT' as const,joinedAt:now,apMac:currentState.currentApMac}:undefined;
+  if(resumeConfirmedAbsence)shouldCloseInterval={leftAt:now};
 
   // A fresh, successful Controller snapshot is authoritative. Only enrollment gets
   // a short grace while guest authorization propagates; established clients leave immediately.
@@ -259,6 +296,7 @@ export function evaluateRegistrationState(
     });
   }
 
+  if(resumeConfirmedAbsence)shouldCloseInterval={leftAt:now};
   return {
     registrationId: currentState.id,
     newStatus,
@@ -272,7 +310,7 @@ export function evaluateRegistrationState(
     newWarningCount,
     shouldCloseInterval,
     isNewlyDisconnected,
-    shouldOpenInterval: isNewlyDisconnected ? {status:'ABSENT',joinedAt:absentStarted,apMac:currentState.currentApMac} : undefined,
+    shouldOpenInterval: resumeAbsenceInterval ?? (isNewlyDisconnected ? {status:'ABSENT',joinedAt:absentStarted,apMac:currentState.currentApMac} : undefined),
     logEvents,
   };
 }

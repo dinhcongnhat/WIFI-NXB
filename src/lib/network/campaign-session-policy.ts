@@ -22,11 +22,25 @@ export function readSessionPolicyConfig(value:unknown):CampaignSessionPolicy {
  return {version:1,sessionMinutes:validateSessionMinutes(p.sessionMinutes),workSessionEnabled:p.workSessionEnabled??false,...(p.workSessionEnabledAt!==undefined?{workSessionEnabledAt:p.workSessionEnabledAt}:{})};
 }
 export function readSessionPolicy(value:unknown):number {return readSessionPolicyConfig(value).sessionMinutes;}
-// Asia/Ho_Chi_Minh is UTC+07:00 year-round. UTC boundaries are 06:00 and 17:59.
+// Asia/Ho_Chi_Minh is UTC+07:00 year-round. Afternoon is configurable; nightly remains 00:59 local.
 const DAY=86400000;
+function afternoonMinute():number {
+ const value=process.env.UNIFI_WORK_RESET_AFTERNOON_UTC_MINUTE??'390';
+ if(value!=='360'&&value!=='390'&&value!=='420')throw new CampaignHotspotError('Mốc Reset buổi chiều không hợp lệ.',503);
+ return Number(value);
+}
+export function workSessionResetTimes():string[]{const local=afternoonMinute()+420;return ['00:59',`${String(Math.floor(local/60)).padStart(2,'0')}:${String(local%60).padStart(2,'0')}`];}
 export function previousWorkSessionBoundary(now:number):number {
+ const day=Math.floor(now/DAY)*DAY,afternoon=day+afternoonMinute()*60000;
+ return now>=day+1079*60000?day+1079*60000:now>=afternoon?afternoon:day-DAY+1079*60000;
+}
+/** Original rollout baseline is an immutable fence, independent of later schedule changes. */
+export function originalWorkSessionBoundary(now:number):number {
  const day=Math.floor(now/DAY)*DAY;
  return now>=day+1079*60000?day+1079*60000:now>=day+360*60000?day+360*60000:day-DAY+1079*60000;
+}
+export function validStoredWorkBoundary(boundary:number):boolean {
+ return Number.isFinite(boundary)&&[360,390,420,1079].includes((boundary%DAY)/60000);
 }
 export function rollingWorkResetEnabled():boolean{return process.env.UNIFI_WORK_RESET_ROLLING_ENABLED==='true';}
 export function workResetDrainEnabled():boolean{return rollingWorkResetEnabled()&&process.env.UNIFI_WORK_RESET_DRAIN_ENABLED==='true';}
@@ -50,7 +64,8 @@ export function workResetOffset(mac:string):number {
 }
 export function nextWorkSessionBoundary(now:number,mac?:string):number {
  const day=Math.floor(now/DAY)*DAY;
- const base=now<day+360*60000?day+360*60000:now<day+1079*60000?day+1079*60000:day+DAY+360*60000;
+ const afternoon=afternoonMinute()*60000;
+ const base=now<day+afternoon?day+afternoon:now<day+1079*60000?day+1079*60000:day+DAY+afternoon;
  return base+(mac&&rollingWorkResetEnabled()?workResetOffset(mac):0);
 }
 export interface WorkResetSchedule {authorizedAt:number;expiresAt:number;accessMode?:'exempt';mac?:string;workResetAt?:number;workResetQueueVersion?:1}

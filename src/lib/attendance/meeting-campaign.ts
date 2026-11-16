@@ -40,7 +40,7 @@ export interface MeetingCampaignSource {
 interface CampaignTarget {
   id: string; ssid: string; unifiSite?: string | null; wlanConfId?: string | null;
 }
-type LinkedCampaign = CampaignTarget & { redirectUrl?: string | null };
+type LinkedCampaign = CampaignTarget & { redirectUrl?: string | null;redirectPolicy?:unknown };
 export function isMeetingCampaignId(value: unknown): boolean {
   return typeof value === 'string' && /^meeting_[a-zA-Z\d_-]{1,92}$/.test(value);
 }
@@ -63,6 +63,7 @@ export function createMeetingCampaign<T extends { id: string; publishedRevision?
     startTime: new Date(Math.min(startMs, now.getTime())), endTime: new Date(meeting.endTime),
     createdAt: new Date(meeting.createdAt || meeting.startTime), updatedAt: new Date(meeting.updatedAt || meeting.startTime),
     redirectUrl: normalizeRedirectUrl(linked?.redirectUrl) || fallbackRedirect,
+    redirectPolicy: linked?.redirectPolicy ?? null,
     meetingSessionId: meeting.id, sourceCampaignId: meeting.campaignId || null,
   };
 }

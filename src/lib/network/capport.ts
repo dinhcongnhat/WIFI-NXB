@@ -5,17 +5,19 @@ import {normalizeMac,normalizeSsid,validMac,validGuestClient,hotspotOwnershipKey
 import {readAssociationHints} from './unifi-association-hints';
 import {stationFromApSnapshot,readUnifiPortalAssociation,PORTAL_AP_DEADLINE_MS} from './unifi-portal-association';
 import {CAPPORT_ORIGIN,resolveCapportSource,uniqueCapportStation,verifyCapportLease,type CapportEnvironment} from './capport-identity';
+import {meetingAttendanceComplete} from '@/lib/attendance/meeting-access-policy';
 export interface CapportEvidence {
  scope:CampaignSessionScope;campaignEnd:number;controllerAuthorized:boolean;apAuthorized:boolean;
  session:(CampaignGuestSession & {roamingResetEpoch?:string;roamingPending?:boolean})|null;
- policy:CampaignSessionPolicy;resetEpoch:string;resetAt:number|null;exempt:boolean;nativeEnd?:number;
+ policy:CampaignSessionPolicy;resetEpoch:string;resetAt:number|null;exempt:boolean;nativeEnd?:number;attendancePermitted?:boolean;
 }
-export interface CapportState {captive:boolean;'user-portal-url':string;'seconds-remaining'?:number}
+export interface CapportState {captive:boolean;'user-portal-url':string;'seconds-remaining'?:number;'can-extend-session'?:boolean}
 /** Read-only projection. Neither reporting nor polling may create, resume, renew or revoke a grant. */
 export function capportState(e:CapportEvidence,now=Date.now()):CapportState{
  const url=new URL('/portal',CAPPORT_ORIGIN);
  for(const [key,value] of Object.entries({mac:e.scope.mac,ssid:e.scope.ssid,apMac:e.scope.apMac,unifiSite:e.scope.site}))url.searchParams.set(key,value);
  const result:CapportState={captive:true,'user-portal-url':url.href},s=e.session;
+ if(e.attendancePermitted===false)return result;
  if(!s||s.version!==1||s.state!=='active'||s.resetRequired||s.roamingPending||(s.authorizationPendingUntil??0)>now||!e.controllerAuthorized||!e.apAuthorized)return result;
  if(['connectionId','site','campaignId','wlanId'].some(k=>s[k as keyof CampaignSessionScope]!==e.scope[k as keyof CampaignSessionScope])||normalizeMac(s.mac)!==e.scope.mac||normalizeSsid(s.ssid)!==normalizeSsid(e.scope.ssid))return result;
  if(!Number.isFinite(s.authorizedAt)||s.authorizedAt>now||!Number.isFinite(s.expiresAt)||e.exempt!==(s.accessMode==='exempt'))return result;
@@ -28,7 +30,9 @@ export function capportState(e:CapportEvidence,now=Date.now()):CapportState{
  const deadline=Math.min(workSessionDeadline(s,e.policy),e.exempt?Infinity:e.campaignEnd,nativeEnd);
  const seconds=Math.floor((deadline-now)/1000);
  if(!Number.isFinite(seconds)||seconds<1)return result;
- return {...result,captive:false,'seconds-remaining':seconds};
+ // Active discovery bypasses to the destination; no early renewal flow exists.
+ // Do not promise OS clients an extension that the Portal cannot yet perform.
+ return {...result,captive:false,'seconds-remaining':seconds,'can-extend-session':false};
 }
 /** Drain parallel reads before returning an error; failed polls leave no detached controller reads. */
 async function settled<const T extends readonly unknown[]>(values:T):Promise<{[K in keyof T]:Awaited<T[K]>}>{
@@ -148,6 +152,19 @@ export async function readCapportEvidence(source:string):Promise<CapportEvidence
  const pinned=/^[a-f\d]{64}$/.test(String((pin?.value as {sha256?:unknown})?.sha256??''));
  checkpoint();
  let scope={connectionId:connection.id,site:owner.site,campaignId:campaign.id,wlanId,ssid,mac,apMac};
+ let attendancePermitted=true;
+ if('meetingSessionId' in campaign){
+  try{
+   const registration=await prisma.attendanceRegistration.findFirst({where:{sessionId:campaign.meetingSessionId,primaryMac:mac},select:{status:true}});
+   attendancePermitted=meetingAttendanceComplete(registration?.status);
+  }catch(error){
+   // Negative-only failure handling: keep the OS captive and make the form reachable.
+   attendancePermitted=false;
+   console.warn('[capport] Attendance status unavailable; keeping managed meeting client captive',campaign.meetingSessionId,error instanceof Error?error.message:'Database unavailable');
+  }
+  if(!attendancePermitted)return {scope,campaignEnd:new Date(campaign.endTime).getTime(),controllerAuthorized:false,apAuthorized:false,session:null,
+   policy:readSessionPolicyConfig(undefined),resetEpoch:'',resetAt:null,exempt:false,attendancePermitted:false};
+ }
  const [sessionRow,policyRow,resetRow,resetEpoch,exempt,guests]=await settled([
   prisma.systemSetting.findUnique({where:{key:`${SESSION_PREFIX}${connection.id}:${owner.site}:${mac}`}}),
   prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(campaign.id)}}),prisma.systemSetting.findUnique({where:{key:campaignResetKey(campaign.id)}}),campaignResetEpoch(prisma,campaign.id,mac),readDeviceExemption(scope),owner.client.siteRequest('stat/guest').then(hotspot.controllerRows)]);checkpoint();
@@ -157,7 +174,7 @@ export async function readCapportEvidence(source:string):Promise<CapportEvidence
  const [latest,finalEpoch]=await settled([prisma.systemSetting.findUnique({where:{key:`${SESSION_PREFIX}${connection.id}:${owner.site}:${mac}`}}),campaignResetEpoch(prisma,campaign.id,mac)]);checkpoint();
  if(finalEpoch!==resetEpoch||JSON.stringify(latest?.value)!==JSON.stringify(sessionRow?.value))throw unavailable();
  };
- const evidence:CapportEvidence={scope,campaignEnd:new Date(campaign.endTime).getTime(),controllerAuthorized:station.authorized===true&&grants.length===1,apAuthorized:false,session:(sessionRow?.value??null) as unknown as CapportEvidence['session'],policy:readSessionPolicyConfig(policyRow?.value),resetEpoch,resetAt:resetRow?Number((resetRow.value as {resetAt?:unknown})?.resetAt):null,exempt:!!exempt,nativeEnd};
+ const evidence:CapportEvidence={scope,campaignEnd:new Date(campaign.endTime).getTime(),controllerAuthorized:station.authorized===true&&grants.length===1,apAuthorized:false,session:(sessionRow?.value??null) as unknown as CapportEvidence['session'],policy:readSessionPolicyConfig(policyRow?.value),resetEpoch,resetAt:resetRow?Number((resetRow.value as {resetAt?:unknown})?.resetAt):null,exempt:!!exempt,nativeEnd,attendancePermitted};
  // If even a fully forwarding AP cannot make this session valid, return the
  // verified guest's login hint immediately. Discovery never grants access.
  // A positive Internet claim still requires fresh pinned radio/forwarding proof.

@@ -14,7 +14,7 @@ interface AuthState {
 interface AuthContextType extends AuthState {
   canOperate: boolean;
   canAdmin: boolean;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string, code?:string) => Promise<'ready'|'mfa-required'>;
   logout: () => Promise<void>;
 }
 
@@ -88,14 +88,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const res = await api.post<{ success: boolean; data: { token: string; username: string; role:AdminRole } }>(
+  const login = useCallback(async (username: string, password: string, code?:string) => {
+    const res = await api.post<{ success: boolean; data: { token: string; username: string; role:AdminRole;mfaRequired?:boolean } }>(
       '/api/auth/login',
-      { username, password }
+      { username, password,...(code?{code}:{}) }
     );
+    if(res.data.mfaRequired)return 'mfa-required' as const;
     localStorage.setItem('token', res.data.token);
     localStorage.setItem('username', res.data.username);
     setState({ token: res.data.token, username: res.data.username, loading: false, role:isAdminRole(res.data.role)?res.data.role:'VIEWER' });
+    return 'ready' as const;
   }, []);
 
   const logout = useCallback(async () => {

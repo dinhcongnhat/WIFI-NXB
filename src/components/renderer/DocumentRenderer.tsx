@@ -1,11 +1,15 @@
 'use client';
 
+import {portalSectionHeight} from '@/lib/portal-layout';
+import {StudioNodeView,STUDIO_CUSTOM_CONTENT,StudioMotionStyles} from './StudioNodeView';
+import {studioPresentation,studioIsContainer} from '@/lib/puck/studio-types';
 import {portalImageSource} from '@/lib/portal-images';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { materializeElement, mediaUrl, variantForWidth, screenSurface, flowNode, toDocument, type TemplateDocumentV2, type DeviceVariant, type Viewport, type RenderMode, type DesignNode, type DesignSection, type ScreenId, type PreviewTarget, type GateScreenId, type DecorationElement } from '@/lib/template-document';
-import type { PortalParams, TemplateElement, VideoGateElement, AttendanceGateElement, AnnouncementElement } from '@/types';
+import type { PortalParams, TemplateElement, VideoGateElement, AttendanceGateElement, AnnouncementElement, AttendanceFormPreviewState } from '@/types';
 import { RenderElement, resolveShadowStyle, resolveBorderStyle, applyColorOpacity, buildMediaFilterCss } from './PortalRenderer';
 import FlowGate from './FlowGate';
+import {PortalConnectionPreparation} from './PortalConnectionPreparation';
 import { presetBackground } from '@/lib/preset-backgrounds';
 import { nextFlowScreen, completeFlowGate, MOCK_ATTENDANCE_SESSION, type AttendanceContext, type SimulationOutcome } from './flow-runtime';
 
@@ -137,14 +141,14 @@ function renderDecorationElement(element: DecorationElement): React.ReactNode {
 
 interface Props {
   document: TemplateDocumentV2; variant?: DeviceVariant; viewport?: Viewport; mode?: RenderMode;
-  screen?: ScreenId; previewTarget?: PreviewTarget; attendanceContext?: AttendanceContext; portalSessionId?: string;
+  screen?: ScreenId; previewTarget?: PreviewTarget; attendanceContext?: AttendanceContext; attendancePreviewState?: AttendanceFormPreviewState; portalSessionId?: string;
   params?: Partial<PortalParams>; campaignId?: string; redirectUrl?: string; editHref?: string;
   renderNodeOverlay?: (node: DesignNode, section: DesignSection) => React.ReactNode;
   onConnectionStart?: () => void;
   onSelectNode?: (nodeId: string | null, sectionId?: string | null) => void;
   selectedNodeId?: string | null;
 }
-export default function DocumentRenderer({ document, variant, viewport, mode = 'live', screen = 'portal', previewTarget = 'flow', attendanceContext, portalSessionId, params = {}, campaignId, redirectUrl, editHref, renderNodeOverlay, onSelectNode, selectedNodeId, onConnectionStart }: Props) {
+export default function DocumentRenderer({ document, variant, viewport, mode = 'live', screen = 'portal', previewTarget = 'flow', attendanceContext, attendancePreviewState, portalSessionId, params = {}, campaignId, redirectUrl, editHref, renderNodeOverlay, onSelectNode, selectedNodeId, onConnectionStart }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [width,setWidth] = useState(viewport?.width || 390);
   const [completed,setCompleted] = useState<GateScreenId[]>([]);
@@ -174,17 +178,19 @@ export default function DocumentRenderer({ document, variant, viewport, mode = '
     const element=materializeElement(node);
     const core=element.type==='flow_content';
     const autoCore=core&&!absolute;
-    const mediaHeight=['image','image_slider','video','container','shape','divider','spacer'].includes(element.type);
+    const studio=studioPresentation(node),studioContainer=studioIsContainer(node),customStudio=studio&&STUDIO_CUSTOM_CONTENT.has(studio.kind);
+    const mediaHeight=!studioContainer&&['image','image_slider','video','container','shape','divider','spacer'].includes(element.type);
+    if(element.type==='video'&&(!element.aspectRatio||element.aspectRatio==='auto')&&!element.frameHeight)element.frameHeight=`${node.layout.height}px`;
     if(element.type==='image'){element.width='100%';element.height=`${node.layout.height}px`;}
     if(element.type==='image_slider'||element.type==='spacer') { element.height=`${node.layout.height}px`; element.heightDesktop=element.height; }
     if(element.type==='logo'&&!element.src&&mode==='edit') { element.height=`${Math.max(64, node.layout.height)}px`; }
     const gate = core?flowNode(design,element.screen):undefined;
-    return <div key={node.id} data-node-id={node.id} data-section-id={section.id} aria-selected={mode==='edit'?selectedNodeId===node.id:undefined} onClick={mode==='edit'?event=>{event.stopPropagation();onSelectNode?.(node.id,section.id);}:undefined} style={{position:absolute?'absolute':'relative',zIndex:mode==='edit'&&nested?31:undefined,left:absolute?node.layout.x:undefined,top:absolute?node.layout.y:undefined,width:node.layout.width,maxWidth:absolute?undefined:'100%',alignSelf:!absolute&&node.grid&&mediaHeight?'center':undefined,gridColumn:!absolute&&node.grid?`${node.grid.column} / span ${node.grid.columnSpan||1}`:undefined,gridRow:!absolute&&node.grid?`${node.grid.row} / span ${node.grid.rowSpan||1}`:undefined,height:absolute||mediaHeight||core&&!autoCore?node.layout.height:'auto',minWidth:0,transform:`rotate(${node.layout.rotation}deg)`,overflowWrap:'anywhere'}}>
+    return <div key={node.id} className={mode!=='edit'&&studio?.animation&&studio.animation!=='none'?`portal-studio-${studio.animation}`:undefined} data-node-id={node.id} data-section-id={section.id} aria-selected={mode==='edit'?selectedNodeId===node.id:undefined} onClick={mode==='edit'?event=>{event.stopPropagation();onSelectNode?.(node.id,section.id);}:undefined} style={{position:absolute?'absolute':'relative',zIndex:mode==='edit'&&nested?31:undefined,left:absolute?node.layout.x:undefined,top:absolute?node.layout.y:undefined,width:node.layout.width,maxWidth:absolute?undefined:'100%',alignSelf:!absolute&&node.grid&&mediaHeight?'center':undefined,gridColumn:!absolute&&node.grid?`${node.grid.column} / span ${node.grid.columnSpan||1}`:undefined,gridRow:!absolute&&node.grid?`${node.grid.row} / span ${node.grid.rowSpan||1}`:undefined,height:absolute||mediaHeight||core&&!autoCore?node.layout.height:'auto',minWidth:0,transform:`rotate(${node.layout.rotation}deg)`,overflowWrap:'anywhere'}}>
       <div style={{pointerEvents:mode==='edit'?'none':undefined,height:absolute||mediaHeight||core&&!autoCore?'100%':undefined}}>
-        {core&&gate ? <FlowGate key={`${element.screen}-${device}-${restart}`} element={materializeElement(gate) as VideoGateElement|AttendanceGateElement|AnnouncementElement} screen={element.screen} mode={mode} params={params} portalSessionId={portalSessionId} attendanceContext={context} isDesktop={device!=='mobile'} outcome={outcome} autoHeight={autoCore} onDone={reason=>finish(element.screen,reason)} onResult={setResult} /> : element.type==='container'||element.type==='shape'||element.type==='divider'?renderDecorationElement(element):<RenderElement element={element as TemplateElement} params={params} isPreview={mode!=='live'} isDesktop={device!=='mobile'} campaignId={campaignId} redirectUrl={redirectUrl} portalSessionId={portalSessionId} autoPlayTrigger={mode!=='edit'&&activeScreen==='portal'?1:0} onSimulateConnect={mode==='simulate'?simulateConnect:undefined} onConnectionStart={onConnectionStart} />}
+        {customStudio ? <StudioNodeView node={node} mode={mode}>{node.children?.map(child=>nodeView(child,section,false,true))}</StudioNodeView> : core&&gate ? <FlowGate key={`${element.screen}-${device}-${restart}`} element={materializeElement(gate) as VideoGateElement|AttendanceGateElement|AnnouncementElement} screen={element.screen} mode={mode} params={params} portalSessionId={portalSessionId} attendanceContext={context} attendancePreviewState={attendancePreviewState} isDesktop={device!=='mobile'} outcome={outcome} autoHeight={autoCore} onDone={reason=>finish(element.screen,reason)} onResult={setResult} /> : element.type==='container'||element.type==='shape'||element.type==='divider'?renderDecorationElement(element):<RenderElement element={element as TemplateElement} params={params} isPreview={mode!=='live'} isPortalScreen={activeScreen==='portal'} isDesktop={device!=='mobile'} campaignId={campaignId} redirectUrl={redirectUrl} portalSessionId={portalSessionId} autoPlayTrigger={mode!=='edit'&&activeScreen==='portal'?1:0} onSimulateConnect={mode==='simulate'?simulateConnect:undefined} onConnectionStart={onConnectionStart} />}
       </div>
       {renderNodeOverlay?.(node,section)}
-      {node.children?.map(child=>nodeView(child,section,true,true))}
+      {!customStudio&&node.children?.map(child=>nodeView(child,section,true,true))}
     </div>;
   }
   const bg=surface.background;const storedImage=mediaUrl(surface.backgroundMedia.image);const bundledBackground=presetBackground(storedImage,device);const image=portalImageSource(bundledBackground||storedImage||'',device==='desktop');const video=mediaUrl(surface.backgroundMedia.video);
@@ -209,7 +215,7 @@ export default function DocumentRenderer({ document, variant, viewport, mode = '
         : `linear-gradient(180deg, ${bg.overlayGradientTo || 'rgba(0,0,0,0.08)'} 0%, ${bg.overlayColor || '#000000'} 100%)`)
     : bg.overlayColor;
 
-  return <div ref={root} className="portal-page" data-render-mode={mode} data-device-variant={device} data-screen={activeScreen} style={{position:'relative',width:'100%',padding:bg.pagePadding||undefined,boxSizing:'border-box',minHeight:viewport?.height || '100dvh',isolation:'isolate',display:device==='desktop'?'flex':'block',flexDirection:device==='desktop'?'column':undefined,justifyContent:device==='desktop'?'center':undefined}}>
+  return <PortalConnectionPreparation advertisementCompleted={completed.includes('video_gate')} scopeKey={[mode,portalSessionId,params.mac,params.ssid,params.unifiSite,campaignId,restart].join('|')}><div ref={root} className="portal-page" data-render-mode={mode} data-device-variant={device} data-screen={activeScreen} style={{position:'relative',width:'100%',padding:bg.pagePadding||undefined,boxSizing:'border-box',minHeight:viewport?.height || '100dvh',isolation:'isolate',display:device==='desktop'?'flex':'block',flexDirection:device==='desktop'?'column':undefined,justifyContent:device==='desktop'?'center':undefined,fontFamily:(bg as unknown as {fontFamily?:string}).fontFamily}}><StudioMotionStyles/>
     <div style={{position:'absolute',inset:0,zIndex:0,pointerEvents:'none',overflow:'hidden',backgroundColor:bg.color||'#0f172a',backgroundImage:surfaceGradient}}>
       {image && (
         <div
@@ -247,7 +253,8 @@ export default function DocumentRenderer({ document, variant, viewport, mode = '
       ) : null}
     </div>
     {mode!=='edit'&&(disabled||inactiveMeeting)?<div role="status" style={{padding:32,textAlign:'center',color:'#0f172a',background:'#fff'}}>{disabled?'Màn hình này đang tắt. Bật màn hình trong trình chỉnh sửa để chạy thử.':'Không có cuộc họp cần điểm danh.'}{editHref&&<p><a href={editHref}>Trở lại chỉnh sửa màn hình</a></p>}</div>:surface.sections.filter(section=>!section.hidden).map(section=>{
-      const scale=section.mode==='freeform'?width/section.width:1;
+      const scale=section.mode==='freeform'?Math.min(1,width/section.width):1;
+      const sectionHeight=portalSectionHeight(section,mode==='edit');
       const hasCardStyle = Boolean(section.backgroundImage || section.gradient || section.backdropBlur || section.borderRadius || (section.borderStyle && section.borderStyle !== 'none') || section.borderColor || (section.shadow && section.shadow !== 'none') || (section.bgOpacity !== undefined && section.bgOpacity < 1));
       const sectionBg = section.gradient || applyColorOpacity(section.background, section.bgOpacity) || section.background;
       const sectionBgImg = section.backgroundImage ? `url(${JSON.stringify(section.backgroundImage)})` : undefined;
@@ -274,13 +281,13 @@ export default function DocumentRenderer({ document, variant, viewport, mode = '
         backgroundRepeat: sectionBgImg ? (section.backgroundSize === 'repeat' ? 'repeat' : 'no-repeat') : undefined,
         backgroundPosition: sectionBgImg ? section.backgroundPosition || 'center center' : undefined,
       };
-      return <section key={`${activeScreen}-${section.id}`} data-design-section={section.id} data-section-id={section.id} data-section-scale={scale} style={{position:'relative',zIndex:1,width:'100%',height:section.mode==='freeform'?section.height*scale:undefined,background:hasCardStyle && section.mode !== 'freeform' ? 'transparent' : sectionBg}}>
-        <div style={section.mode==='freeform'?{position:'relative',width:section.width,height:section.height,transform:`scale(${scale})`,transformOrigin:'top left',backdropFilter:section.backdropBlur?`blur(${section.backdropBlur}px)`:undefined,borderRadius:section.borderRadius,border:sectionBorder,boxShadow:sectionShadow,...(hasCardStyle?cardBgStyle:{})}:{display:'grid',gridTemplateColumns:`repeat(${section.columns}, minmax(0, 1fr))`,gap:section.gap,padding:padValue,justifyItems:section.align,boxSizing:'border-box',maxWidth:maxW,margin:'0 auto',...(hasCardStyle?cardBgStyle:{}),backdropFilter:section.backdropBlur?`blur(${section.backdropBlur}px)`:undefined,borderRadius:section.borderRadius,border:sectionBorder,boxShadow:sectionShadow}}>{section.nodes.map(node=>nodeView(node,section,section.mode==='freeform'))}</div>
+      return <section key={`${activeScreen}-${section.id}`} data-design-section={section.id} data-section-id={section.id} data-section-scale={scale} style={{position:'relative',zIndex:1,width:'100%',height:section.mode==='freeform'?sectionHeight*scale:undefined,background:hasCardStyle && section.mode !== 'freeform' ? 'transparent' : sectionBg}}>
+        <div style={section.mode==='freeform'?{position:'relative',width:section.width,left:`calc(50% - ${section.width*scale/2}px)`,height:sectionHeight,transform:`scale(${scale})`,transformOrigin:'top left',backdropFilter:section.backdropBlur?`blur(${section.backdropBlur}px)`:undefined,borderRadius:section.borderRadius,border:sectionBorder,boxShadow:sectionShadow,...(hasCardStyle?cardBgStyle:{})}:{display:'grid',gridTemplateColumns:`repeat(${section.columns}, minmax(0, 1fr))`,gap:section.gap,padding:padValue,justifyItems:section.align,boxSizing:'border-box',maxWidth:maxW,margin:'0 auto',...(hasCardStyle?cardBgStyle:{}),backdropFilter:section.backdropBlur?`blur(${section.backdropBlur}px)`:undefined,borderRadius:section.borderRadius,border:sectionBorder,boxShadow:sectionShadow}}>{section.nodes.map(node=>nodeView(node,section,section.mode==='freeform'))}</div>
       </section>;
     })}
     {mode==='simulate'&&<div style={{position:'sticky',bottom:0,zIndex:60,padding:10,borderRadius:8,background:'#fff',color:'#0f172a',fontSize:12,boxShadow:'0 2px 12px #0003'}}>
       <label>Kết quả mô phỏng <select value={outcome} onChange={event=>{setOutcome(event.target.value as SimulationOutcome);setResult('');}}><option value="success">Thành công</option><option value="error">Lỗi</option><option value="wait">Chờ</option></select></label>{' '}<button type="button" onClick={()=>setRestart(n=>n+1)}>Bắt đầu lại</button>
       {result&&<p role="status">{result}</p>}
     </div>}
-  </div>;
+  </div></PortalConnectionPreparation>;
 }

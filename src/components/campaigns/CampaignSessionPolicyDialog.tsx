@@ -5,10 +5,11 @@ import toast from 'react-hot-toast';
 import {api} from '@/lib/api';
 interface Props {campaign:{id:string;name:string;ssid:string};token:string;canAdmin:boolean;onClose:()=>void}
 export default function CampaignSessionPolicyDialog({campaign,token,canAdmin,onClose}:Props){
+ const [resetTimes,setResetTimes]=useState<string[]>([]);
  const [minutes,setMinutes]=useState('240');const [workSessionEnabled,setWorkSessionEnabled]=useState(false);const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [disconnect,setDisconnect]=useState(false);const [error,setError]=useState('');const input=useRef<HTMLInputElement>(null);
  useEffect(()=>{
   let live=true;const previous=document.activeElement as HTMLElement|null;
-  api.get<{data:{sessionMinutes:number;workSessionEnabled?:boolean}}>(`/api/campaigns/${campaign.id}/session-policy`,token).then(result=>{if(live){setMinutes(String(result.data.sessionMinutes));setWorkSessionEnabled(result.data.workSessionEnabled===true);}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'Không thể đọc thời hạn phiên.');}).finally(()=>{if(live)setLoading(false);});
+  api.get<{data:{sessionMinutes:number;workSessionEnabled?:boolean;resetTimes?:string[]}}>(`/api/campaigns/${campaign.id}/session-policy`,token).then(result=>{if(live){setResetTimes(result.data.resetTimes??[]);setMinutes(String(result.data.sessionMinutes));setWorkSessionEnabled(result.data.workSessionEnabled===true);}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'Không thể đọc thời hạn phiên.');}).finally(()=>{if(live)setLoading(false);});
   return()=>{live=false;previous?.focus();};
  },[campaign.id,token]);
  useEffect(()=>{if(!loading&&!error)input.current?.focus();},[loading,error]);
@@ -19,7 +20,7 @@ export default function CampaignSessionPolicyDialog({campaign,token,canAdmin,onC
   try{
    await api.put(`/api/campaigns/${campaign.id}/session-policy`,{sessionMinutes:value,workSessionEnabled},token);saved=true;
    if(disconnect){const result=await api.post<{data:{queued:number}}>(`/api/campaigns/${campaign.id}/session-policy`,{},token);toast.success(`Đã lưu thời hạn và lên lịch ngắt ${result.data.queued} phiên của chiến dịch.`);}
-   else toast.success(workSessionEnabled?'Đã bật Phiên làm việc: Reset lúc 00:59 và 13:00 hằng ngày.':'Đã lưu thời hạn cho các lần đăng nhập tiếp theo.');
+   else toast.success(workSessionEnabled?`Đã bật Phiên làm việc: Reset lúc ${resetTimes.join(' và ')} hằng ngày.`:'Đã lưu thời hạn cho các lần đăng nhập tiếp theo.');
    onClose();
   }catch(cause){setError((saved?'Đã lưu thời hạn, nhưng chưa yêu cầu được đăng nhập lại. ':'')+(cause instanceof Error?cause.message:'Không thể lưu cấu hình.'));}
   finally{setSaving(false);}
@@ -33,7 +34,7 @@ export default function CampaignSessionPolicyDialog({campaign,token,canAdmin,onC
    <p className="mt-1 break-words text-sm text-slate-500">{campaign.name} · {campaign.ssid}</p>
    <p id="session-policy-description" className="mt-4 text-sm leading-6 text-slate-600">Chọn thời hạn tính từ lúc xác thực hoặc bật Phiên làm việc với mốc Reset cố định. Hết phiên, thiết bị sẽ phải đăng nhập lại. Ngắt WiFi rồi kết nối lại không làm mới thời hạn.</p>
    {loading?<p role="status" className="py-8 text-center text-slate-500">Đang tải thời hạn phiên…</p>:<form onSubmit={save}>
-    <label className="mt-5 flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700"><input ref={input} type="checkbox" role="switch" checked={workSessionEnabled} disabled={saving} onChange={event=>setWorkSessionEnabled(event.target.checked)} className="mt-1"/><span><span className="font-medium">Phiên làm việc</span><span className="mt-1 block text-xs leading-5 text-slate-500">Reset lúc 00:59 và 13:00 mỗi ngày theo giờ Việt Nam (Asia/Ho_Chi_Minh). Đăng nhập bất kỳ lúc nào chỉ dùng đến mốc Reset kế tiếp; kết nối lại không gia hạn. Áp dụng cả các phiên thông thường đang hoạt động. Thiết bị miễn xác thực giữ quyền truy cập.</span></span></label>
+    <label className="mt-5 flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700"><input ref={input} type="checkbox" role="switch" checked={workSessionEnabled} disabled={saving} onChange={event=>setWorkSessionEnabled(event.target.checked)} className="mt-1"/><span><span className="font-medium">Phiên làm việc</span><span className="mt-1 block text-xs leading-5 text-slate-500">Reset lúc {resetTimes.join(' và ')} mỗi ngày theo giờ Việt Nam (Asia/Ho_Chi_Minh). Buổi chiều xử lý tuần tự từng thiết bị; thiết bị chưa tới lượt giữ Internet. Lúc 00:59 kết thúc toàn bộ phiên cũ; kết nối lại không gia hạn. Áp dụng cả các phiên thông thường đang hoạt động. Thiết bị miễn xác thực giữ quyền truy cập.</span></span></label>
     <div className="mt-5 flex flex-wrap gap-2">{[{label:'30 phút',value:30},{label:'1 giờ',value:60},{label:'2 giờ',value:120},{label:'4 giờ',value:240}].map(option=><button key={option.value} type="button" disabled={saving||workSessionEnabled} onClick={()=>setMinutes(String(option.value))} className={`rounded-lg border px-3 py-2 text-sm ${Number(minutes)===option.value?'border-blue-500 bg-blue-50 text-blue-700':'border-slate-200 text-slate-600'}`}>{option.label}</button>)}</div>
     <label htmlFor="session-policy-minutes" className="mt-5 block text-sm font-medium text-slate-700">Thời hạn phiên (phút)</label>
     <input id="session-policy-minutes" type="number" min={1} max={1440} step={1} required disabled={saving||workSessionEnabled} value={minutes} onChange={event=>setMinutes(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"/>

@@ -18,7 +18,7 @@ test('Mẫu 4 without extra gates connects once and goes straight to the configu
  const layout=createPresetDocument('trien-lam');for(const variant of Object.values(layout.variants))for(const node of Object.values(variant.flow))if(node)node.element.enabled=false;
  let connects=0;const mutations:string[]=[];const context='mac=aa:bb:cc:dd:ee:ff&apMac=11:22:33:44:55:66&ssid=TEST+WIFI+MARKETING&unifiSite=s1';const redirect=wifiConnectionSuccess(destination);
  await page.route('**/api/**',async r=>{const u=new URL(r.request().url());if(r.request().method()!=='GET')mutations.push(u.pathname);if(u.pathname==='/api/portal')return r.fulfill({json:{success:true,data:{layout,params:{mac:'aa:bb:cc:dd:ee:ff',apMac:'11:22:33:44:55:66',ssid:'TEST WIFI MARKETING',unifiSite:'s1',device:'mobile'},campaignId:'c1',portalSessionId:'signed-test',redirectUrl:destination}}});if(u.pathname==='/api/connect'){connects++;expect(u.searchParams.get('portalSessionId')).toBe('signed-test');const response=wifiConnectionSuccess(destination,new Request(r.request().url(),{headers:r.request().headers()}));return r.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()});}return r.fulfill({json:{success:true,data:[]}});});
- await page.goto('/portal?'+context);await expect(page.locator('[data-screen="portal"]')).toBeVisible();await expect(page.locator('[data-flow-content]')).toHaveCount(0);await page.locator('button.portal-connect-button').click();await expect(page).toHaveURL(destination,{timeout:10000});await expect(page.getByRole('heading',{name:'Website Nhà xuất bản'})).toBeVisible();await expect(page.getByRole('link',{name:'Tiếp tục',exact:true})).toHaveCount(0);expect(connects).toBe(1);expect(mutations).toEqual([]);
+ await page.goto('/portal?'+context);await expect(page.locator('[data-screen="portal"]')).toBeVisible();await expect(page.locator('[data-flow-content]')).toHaveCount(0);await page.locator('button.portal-connect-button').click();await expect(page).toHaveURL(destination,{timeout:10000});await expect(page.getByRole('heading',{name:'Website Nhà xuất bản'})).toBeVisible();await expect(page.getByRole('link',{name:'Tiếp tục',exact:true})).toHaveCount(0);expect(connects).toBe(1);expect(mutations).toEqual(['/api/connect']);
 });
 
 test('the connection redirect works without JavaScript in the captive browser',async({browser,baseURL})=>{
@@ -50,7 +50,7 @@ test('an accepted delayed grant shows progress and reaches the target without a 
 
 test('a background portal poll cannot replace the connecting page with a server error during navigation',async({page})=>{
  const layout=createPresetDocument('trien-lam');for(const variant of Object.values(layout.variants))for(const node of Object.values(variant.flow))if(node)node.element.enabled=false;
- let polls=0,errors=0;let failPoll!:()=>void;const pollFailure=new Promise<void>(r=>{failPoll=r;});
+ let polls=0,heldPolls=0,holdPoll=false,errors=0;let failPoll!:()=>void;const pollFailure=new Promise<void>(r=>{failPoll=r;});
  await page.exposeFunction('recordPortalError',()=>{errors++;});
  await page.addInitScript(()=>{
   new MutationObserver(()=>{if(document.querySelector('[role="alert"]')?.textContent?.includes('Lỗi kết nối máy chủ'))(window as any).recordPortalError();}).observe(document,{subtree:true,childList:true,characterData:true});
@@ -58,7 +58,7 @@ test('a background portal poll cannot replace the connecting page with a server 
  await page.route('**/api/**',async route=>{
   const u=new URL(route.request().url());
   if(u.pathname==='/api/portal'){
-   polls++;if(polls>1){await pollFailure;try{await route.abort('failed');}catch{}return;}
+   polls++;if(holdPoll){heldPolls++;await pollFailure;try{await route.abort('failed');}catch{}return;}
    return route.fulfill({json:{success:true,data:{layout,connectionPending:true,params:{mac:'aa:bb:cc:dd:ee:ff',ssid:'Open',unifiSite:'s1',device:'mobile'},campaignId:'c1',portalSessionId:'signed-test'}}});
   }
   if(u.pathname==='/api/connect'){
@@ -66,7 +66,7 @@ test('a background portal poll cannot replace the connecting page with a server 
   }
   return route.fulfill({json:{success:true,data:[]}});
  });
- await page.goto('/portal?mac=aa:bb:cc:dd:ee:ff&ssid=Open&unifiSite=s1');await expect.poll(()=>polls).toBe(2);
+ await page.goto('/portal?mac=aa:bb:cc:dd:ee:ff&ssid=Open&unifiSite=s1');await expect(page.locator('button.portal-connect-button')).toBeVisible();holdPoll=true;await expect.poll(()=>heldPolls).toBeGreaterThan(0);
  await page.locator('button.portal-connect-button').click();await expect(page).toHaveURL(destination,{timeout:10000});expect(errors).toBe(0);
 });
 
@@ -84,11 +84,12 @@ test('initial portal loading recovers automatically from a network failure and a
  await page.goto('/portal?mac=aa:bb:cc:dd:ee:ff&ssid=Open&unifiSite=s1');await expect(page.locator('[data-screen="portal"]')).toBeVisible({timeout:15000});expect(reads).toBe(3);expect(grants).toBe(0);await expect(page.locator('p[role="alert"]')).toHaveCount(0);
 });
 test('persistent portal failures stop retrying and show an actionable recovery message',async({page})=>{
- let reads=0;await page.route('**/api/portal?**',r=>{reads++;return r.fulfill({status:503,contentType:'text/html',body:'Unavailable'});});
- await page.goto('/portal?ssid=Open&unifiSite=s1');await expect(page.locator('p[role="alert"]')).toContainText('Chưa tải được trang WiFi',{timeout:15000});expect(reads).toBe(3);await expect(page.getByRole('button',{name:'Thử lại',exact:true})).toBeVisible();
+ await page.addInitScript(()=>{const original=window.fetch;(window as any).portalResponses=0;window.fetch=async(...args)=>{const result=await original(...args);if(String(args[0]).includes('/api/portal?'))(window as any).portalResponses++;return result;};});
+ await page.route('**/api/portal?**',r=>r.fulfill({status:503,contentType:'text/html',body:'Unavailable'}));
+ await page.goto('/portal?ssid=Open&unifiSite=s1');await expect(page.locator('p[role="alert"]')).toContainText('Chưa tải được trang WiFi',{timeout:15000});expect(await page.evaluate(()=>(window as any).portalResponses)).toBe(3);await expect(page.getByRole('button',{name:'Thử lại',exact:true})).toBeVisible();
 });
 
-test('initial loading page is absent and connection progress stays within the landing page',async({page})=>{
+test('visible discovery recovers into the landing page and connection progress stays inline',async({page})=>{
  const layout=createPresetDocument('trien-lam');for(const v of Object.values(layout.variants))for(const n of Object.values(v.flow))if(n)n.element.enabled=false;
  let release!:()=>void;const landingReady=new Promise<void>(resolve=>{release=resolve;});let grants=0,connectingVisible=false;
  await page.exposeFunction('recordConnectingProgress',()=>{connectingVisible=true;});
@@ -100,7 +101,8 @@ test('initial loading page is absent and connection progress stays within the la
   return route.fulfill({json:{success:true,data:[]}});
  });
  await page.goto('/portal?mac=aa:bb:cc:dd:ee:ff&ssid=Open&unifiSite=s1');
- await expect(page.locator('[data-portal-progress]')).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'Đang xác minh kết nối WiFi'})).toBeVisible();
+ await expect(page.getByRole('status')).toContainText('Đang mở trang WiFi');
  await expect(page.getByRole('progressbar')).toHaveCount(0);expect(grants).toBe(0);
  release();await expect(page.locator('[data-screen="portal"]')).toBeVisible();
  await expect(page.getByRole('progressbar')).toHaveCount(0);
@@ -124,4 +126,18 @@ test('an unresponsive captive transport offers retry without forgetting or disab
  await page.clock.install();await page.locator('button.portal-connect-button').click();await page.clock.runFor(12001);
  await expect(page.getByRole('button',{name:'Thử lại kết nối',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Thử lại kết nối',exact:true}).click();await expect(page.locator('button.portal-connect-button')).toBeEnabled();
+});
+
+
+test('durable admission posts once, polls the same source-bound attempt and redirects only after confirmation',async({page})=>{
+ const layout=createPresetDocument('trien-lam');for(const variant of Object.values(layout.variants))for(const node of Object.values(variant.flow))if(node)node.element.enabled=false;
+ let admissions=0,polls=0;
+ await page.route('**/api/**',async route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(url.pathname==='/api/portal')return route.fulfill({json:{success:true,data:{layout,params:{mac:'aa:bb:cc:dd:ee:ff',ssid:'Open',unifiSite:'s1'},campaignId:'c1',portalSessionId:'signed-test'}}});
+  if(url.pathname==='/api/connect'){admissions++;expect(req.method()).toBe('POST');return route.fulfill({status:202,headers:{'Retry-After':'1'},json:{success:false,code:'PORTAL_GRANT_PENDING',attemptId:'attempt-1',statusUrl:'/api/connect/status?attemptId=attempt-1&mac=aa:bb:cc:dd:ee:ff&ssid=Open&unifiSite=s1',state:'accepted'}});}
+  if(url.pathname==='/api/connect/status'){polls++;expect(req.method()).toBe('GET');expect(req.headers()['x-portal-session']).toBe('signed-test');if(polls<2)return route.fulfill({status:202,headers:{'Retry-After':'1'},json:{success:false,code:'PORTAL_GRANT_PENDING',attemptId:'attempt-1',statusUrl:url.pathname+url.search,state:'confirming'}});return route.fulfill({json:{success:true,data:{authorized:true,redirectUrl:destination}}});}
+  return route.fulfill({json:{success:true,data:[]}});
+ });
+ await page.goto('/portal?mac=aa:bb:cc:dd:ee:ff&ssid=Open&unifiSite=s1');await page.locator('button.portal-connect-button').click();await expect(page.locator('[data-inline-connect-progress]')).toBeVisible();await expect(page.locator('[data-inline-connect-progress]')).not.toContainText('93%');await expect(page).toHaveURL(destination,{timeout:15000});expect(admissions).toBe(1);expect(polls).toBe(2);
 });

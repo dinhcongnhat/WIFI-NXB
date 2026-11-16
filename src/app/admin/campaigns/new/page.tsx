@@ -1,5 +1,6 @@
 'use client';
 
+import {CampaignRedirectEditor,type RedirectPolicyDraft} from '@/components/campaigns/CampaignRedirectEditor';
 import { localDateTimeToIso } from '@/lib/attendance/constants';
 import { useEffect, useState, FormEvent, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
@@ -49,6 +50,7 @@ export default function NewCampaignPage() {
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
   const [redirectUrl, setRedirectUrl] = useState('');
+  const [redirectPolicy, setRedirectPolicy] = useState<RedirectPolicyDraft|null>(null);
   const [portalEnabled, setPortalEnabled] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -108,7 +110,7 @@ export default function NewCampaignPage() {
 
     setLoading(true);
     try {
-      const saved=await api.post<{portalSync?:'ready'|'pending'}>(
+      const saved=await api.post<{portalSync?:'ready'|'pending';destinationSync?:'ready'|'pending'}>(
         '/api/campaigns',
         {
           name,
@@ -118,12 +120,14 @@ export default function NewCampaignPage() {
           templateId,
           startTime: localDateTimeToIso(startTime),
           endTime: localDateTimeToIso(endTime),
-          redirectUrl,
+          redirectUrl: redirectPolicy?.targets[0]?.url || redirectUrl,
+          redirectPolicy,
           portalEnabled,
         },
         token!
       );
       if(saved.portalSync==='pending')toast.error('Đã lưu chiến dịch nhưng portal chưa sẵn sàng. Vui lòng kiểm tra đồng bộ UniFi.');
+      else if(saved.destinationSync==='pending')toast('Đã lưu; tên miền trang đích đang chờ đồng bộ.', {icon:'⏳'});
       else toast.success('Tạo chiến dịch thành công');
       router.push('/admin/campaigns');
     } catch (err) {
@@ -360,18 +364,7 @@ export default function NewCampaignPage() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-2">
-                URL chuyển hướng sau kết nối (Tùy chọn)
-              </label>
-              <input
-                type="url"
-                value={redirectUrl}
-                onChange={(e) => setRedirectUrl(e.target.value)}
-                className="w-full px-4 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="https://www.nxbctqg.org.vn/"
-              />
-            </div>
+        <CampaignRedirectEditor value={redirectPolicy} onChange={setRedirectPolicy} fallbackUrl={redirectUrl} onFallbackChange={setRedirectUrl}/>
 
             <div className="flex items-center gap-3 pt-2">
               <input

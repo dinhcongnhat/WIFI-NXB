@@ -8,8 +8,9 @@ export class AccessError extends Error { constructor(public status: number, mess
 export async function getIdentity(req: NextRequest): Promise<AdminIdentity> {
   const payload=authenticateRequest(req);
   if(!payload || typeof payload.id!=='string')throw new AccessError(401,'Vui lòng đăng nhập để tiếp tục.');
-  const account=await prisma.admin.findUnique({where:{id:payload.id},select:{id:true,username:true,role:true,disabled:true}});
+  const account=await prisma.admin.findUnique({where:{id:payload.id},select:{id:true,username:true,role:true,disabled:true,mfaEnabled:true,mfaGeneration:true}});
   if(!account || account.disabled || !isAdminRole(account.role))throw new AccessError(401,'Tài khoản không còn hiệu lực. Vui lòng đăng nhập lại.');
+  if((account.mfaEnabled&&!account.mfaGeneration)||(account.mfaGeneration&&payload.mfaGeneration!==account.mfaGeneration))throw new AccessError(401,'Vui lòng xác thực hai bước để tiếp tục.');
   return {id:account.id,username:account.username,role:account.role};
 }
 export function errorResponse(error: unknown): NextResponse {
@@ -38,7 +39,7 @@ export function withPermission<C = any>(level: Permission, handler: (req: NextRe
     try {
       const user=await getIdentity(req); checkWriteOrigin(req);
       let required=level;
-      if(!['GET','HEAD','OPTIONS'].includes(req.method)){
+      if(!['GET','HEAD','OPTIONS'].includes(req.method) && (!req.headers.get('content-type')||/^(?:application\/json|application\/[a-z0-9.+-]+\+json|text\/plain)(?:;|$)/i.test(req.headers.get('content-type') || ''))){
         let body:unknown;
         try{body=await req.clone().json();}catch{}
         if(requiresAdminAction(body))required='admin';

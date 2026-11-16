@@ -1,11 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { NextRequest } from 'next/server';
-
-function signingSecret(): string {
-  const secret=process.env.JWT_SECRET;
-  if(!secret || secret==='change-me-in-production')throw new Error('Máy chủ chưa cấu hình JWT_SECRET.');
-  return secret;
-}
+import { signingSecret } from '@/lib/signing-secret';
 
 export function signToken(payload: Record<string, unknown>): string {
   return jwt.sign(payload, signingSecret(), { expiresIn: '24h' });

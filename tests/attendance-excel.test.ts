@@ -142,7 +142,7 @@ describe('Attendance Excel Workbook Generator', () => {
     ],
   };
 
-  it('generates a valid 3-sheet Excel workbook with correct metadata and sanitization', async () => {
+  it('generates a valid 4-sheet Excel workbook with correct metadata and sanitization', async () => {
     const buffer = await generateAttendanceExcelWorkbook(mockData);
     expect(buffer).toBeDefined();
     expect(buffer.length).toBeGreaterThan(1000);
@@ -151,14 +151,14 @@ describe('Attendance Excel Workbook Generator', () => {
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as any);
 
-    // Verify 3 sheets exist
-    expect(workbook.worksheets.length).toBe(3);
-    expect(workbook.getWorksheet('Báo cáo Tổng hợp')).toBeDefined();
-    expect(workbook.getWorksheet('Lịch sử Ra - Vào')).toBeDefined();
-    expect(workbook.getWorksheet('Sự cố và Điều chỉnh')).toBeDefined();
+    // Verify all report sheets exist
+    expect(workbook.worksheets.length).toBe(4);
+    expect(workbook.getWorksheet('Điểm danh')).toBeDefined();
+    expect(workbook.getWorksheet('Lịch sử ra vào')).toBeDefined();
+    expect(workbook.getWorksheet('Nhật ký')).toBeDefined();
 
     // Verify Sheet 1 contents
-    const sheet1 = workbook.getWorksheet('Báo cáo Tổng hợp')!;
+    const sheet1 = workbook.getWorksheet('Điểm danh')!;
     expect(sheet1.getCell('A2').value).toContain('BÁO CÁO ĐIỂM DANH VÀ HIỆN DIỆN CUỘC HỌP');
 
     // Verify Row 8 Headers include 'Thời điểm ra gần nhất'
@@ -171,21 +171,21 @@ describe('Attendance Excel Workbook Generator', () => {
     // STT
     expect(row9.getCell(1).value).toBe(1);
     // Identity with leading zeros
-    expect(row9.getCell(2).value).toBe('012345');
+    expect(row9.getCell(3).value).toBe('012345');
     // Display name
-    expect(row9.getCell(3).value).toBe('Nguyễn Văn A');
+    expect(row9.getCell(2).value).toBe('Nguyễn Văn A');
     // Formula sanitization check: "=CMD|calc" should be prepended with "'"
     expect(row9.getCell(4).value).toBe("'=CMD|calc");
 
-    // Verify Sheet 2 contents
-    const sheet2 = workbook.getWorksheet('Lịch sử Ra - Vào')!;
+    // Verify interval history contents
+    const sheet2 = workbook.getWorksheet('Lịch sử ra vào')!;
     expect(sheet2.getCell('A1').value).toContain('NHẬT KÝ CHI TIẾT CÁC KHOẢNG HIỆN DIỆN');
 
-    // Verify Sheet 3 contents (Sự cố, điều chỉnh & log kết nối / ra ngoài)
-    const sheet3 = workbook.getWorksheet('Sự cố và Điều chỉnh')!;
+    // Verify audit log contents
+    const sheet3 = workbook.getWorksheet('Nhật ký')!;
     expect(sheet3.getCell('A1').value).toContain('NHẬT KÝ SỰ CỐ, CẢNH BÁO VÀ ĐỔI THIẾT BỊ');
     
-    // Check DISCONNECT & RECONNECT entries in sheet 3
+    // Check DISCONNECT & RECONNECT entries
     let foundDisconnect = false;
     let foundReconnect = false;
     sheet3.eachRow((row) => {
@@ -195,6 +195,52 @@ describe('Attendance Excel Workbook Generator', () => {
     });
     expect(foundDisconnect).toBe(true);
     expect(foundReconnect).toBe(true);
+  });
+
+  it('keeps attendance readable and technical evidence separate with print settings', async () => {
+    const data = structuredClone(mockData);
+    data.session.status = 'ACTIVE';
+    data.session.targetAps = [{mac: data.session.targetApMacs[0], name: 'Phòng họp 1'}];
+    data.registrations[0].totalUnknownSeconds = 600;
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await generateAttendanceExcelWorkbook(data) as any);
+    const summary = workbook.worksheets[0];
+    expect(summary.name).toBe('Điểm danh');
+    expect((summary.getRow(8).values as string[]).slice(1)).toEqual([
+      'STT', 'Họ và tên', 'Mã nhân viên', 'Phòng ban', 'Lần vào đầu', 'Thời điểm ra gần nhất',
+      'Tổng hiện diện (phút)', 'Tổng vắng mặt (phút)', 'Không xác định (phút)', 'Kết quả',
+    ]);
+    expect(summary.getRow(9).getCell(7).value).toBe(170);
+    expect(summary.getRow(9).getCell(8).value).toBe(3);
+    expect(summary.getRow(9).getCell(9).value).toBe(10);
+    const technical = JSON.stringify(workbook.getWorksheet('Chi tiết kỹ thuật')!.getSheetValues());
+    expect(technical).toContain('Phòng họp 1');
+    expect(technical).toContain('Hết pin điện thoại');
+    expect(technical).toContain('70:a7:41:99:88:77');
+    expect(summary.getCell('A2').value).toContain('TẠM THỜI');
+    for (const sheet of workbook.worksheets) {
+      expect(sheet.views[0].state).toBe('frozen');
+      expect(sheet.autoFilter).toBeTruthy();
+      expect(sheet.pageSetup.orientation).toBe('landscape');
+      expect(sheet.pageSetup.printTitlesRow).toBeTruthy();
+      expect(sheet.headerFooter.oddHeader).toContain('TẠM THỜI');
+    }
+  });
+
+  it('protects untrusted form labels and technical history from formulas', async () => {
+    const data = structuredClone(mockData);
+    data.session.formSchema[2].label = '=DANGEROUS()';
+    data.session.formSchema[0].isDisplayName = false;
+    data.session.formSchema[1].isIdentifier = false;
+    data.registrations[0].deviceVendor = '@SUM(1,1)';
+    data.registrations[0].displayName = '+DANGEROUS()';
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await generateAttendanceExcelWorkbook(data) as any);
+    const summary = workbook.worksheets[0];
+    expect(summary.getRow(8).getCell(4).value).toBe("'=DANGEROUS()");
+    expect(summary.getRow(8).cellCount).toBe(10);
+    expect(summary.getRow(9).getCell(2).value).toBe("'+DANGEROUS()");
+    expect(workbook.getWorksheet('Chi tiết kỹ thuật')!.getRow(2).getCell(5).value).toBe("'@SUM(1,1)");
   });
 
   it('correctly formats Vietnam time and durations', () => {
@@ -214,10 +260,10 @@ describe('Attendance Excel Workbook Generator', () => {
     data.logs.push({id:'unknown',sessionId:data.session.id,type:'SYSTEM_SYNC',message:'Controller gián đoạn',createdAt:'2026-09-09T09:00:00Z'});
     data.logs.push({id:'alert-custom',sessionId:data.session.id,type:'ALERT_TRIGGERED',message:'Vắng quá ngưỡng',createdAt:'2026-09-09T09:05:00Z'});
     const workbook=new ExcelJS.Workbook();await workbook.xlsx.load(await generateAttendanceExcelWorkbook(data) as any);
-    const summary=workbook.getWorksheet('Báo cáo Tổng hợp')!;
+    const summary=workbook.getWorksheet('Điểm danh')!;
     const headers=summary.getRow(8).values as string[];
     expect(headers).toContain('Không xác định (phút)');
-    const audit=JSON.stringify(workbook.getWorksheet('Sự cố và Điều chỉnh')!.getSheetValues());
+    const audit=JSON.stringify(workbook.getWorksheet('Nhật ký')!.getSheetValues());
     expect(audit).not.toContain('Đồng bộ MikroTik');expect(audit).toContain('5p');
   });
 

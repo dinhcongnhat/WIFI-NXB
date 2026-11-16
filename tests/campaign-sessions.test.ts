@@ -8,7 +8,7 @@ import {sessionPolicyKey,validateSessionMinutes} from '@/lib/network/campaign-se
 const scope={campaignId:'c1',connectionId:'conn',site:'s1',wlanId:'w1',ssid:'Open',mac:'aa:bb:cc:dd:ee:ff',apMac:'11:22:33:44:55:66'};
 const now=new Date('2026-10-29T05:00:00Z');const end=new Date('2026-10-30T05:00:00Z');
 let live:any;let client:any;
-beforeEach(()=>{
+beforeEach(()=>{vi.stubEnv('UNIFI_WORK_RESET_AFTERNOON_UTC_MINUTE','360');
  vi.resetAllMocks();m.rows.clear();vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(now);
  live={mac:scope.mac,essid:'Open',ap_mac:scope.apMac,is_wired:false,authorized:false};
  m.set.mockResolvedValue('OK');m.eval.mockResolvedValue(1);
@@ -612,4 +612,30 @@ it('converts an existing fixed-slot consent when regranting it on the new drain 
  await grant();const initial=structuredClone(m.rows.get(sessionKey(scope)).value);vi.stubEnv('UNIFI_WORK_RESET_DRAIN_ENABLED','true');live.authorized=false;await grant();const updated=m.rows.get(sessionKey(scope)).value;
  expect(updated.workResetAt).toBe(Date.UTC(2026,9,29,6));expect(updated.workResetQueueVersion).toBe(1);expect(updated.expiresAt).toBe(end.getTime());expect(updated.authorizedAt).toBe(initial.authorizedAt);
  }finally{vi.unstubAllEnvs();}
+});
+
+it('a delayed durable job keeps the click time and reduces the native grant rather than renewing consent',async()=>{
+ const acceptedAt=now.getTime()-120000;
+ await authorizeTimedGuest(scope,client,end,async()=>live,false,undefined,undefined,acceptedAt);
+ const value=m.rows.get(sessionKey(scope)).value;
+ expect(value.authorizedAt).toBe(acceptedAt);expect(value.expiresAt).toBeLessThanOrEqual(acceptedAt+240*60000+15000);
+ expect(client.authorizeGuest).toHaveBeenCalledWith(scope.mac,238,scope.apMac);
+});
+it('rechecks its MAC lease after a durable grant guard waits for DHCP',async()=>{
+ await expect(authorizeTimedGuest(scope,client,end,async()=>live,false,undefined,undefined,now.getTime(),async()=>{m.eval.mockResolvedValue(0);})).rejects.toThrow();
+ expect(client.authorizeGuest).not.toHaveBeenCalled();
+});
+
+it('assigns a redirect only after actual grant proof and reuses the original consent on repeated clicks',async()=>{
+ const completed:any[]=[];const onAuthorized=async(value:any)=>{completed.push(value);};
+ await authorizeTimedGuest(scope,client,end,async()=>live,false,undefined,undefined,undefined,undefined,onAuthorized);
+ expect(completed).toHaveLength(1);expect(completed[0].state).toBe('active');
+ const started=completed[0].authorizedAt;vi.setSystemTime(now.getTime()+60000);
+ await authorizeTimedGuest(scope,client,end,async()=>live,false,undefined,undefined,undefined,undefined,onAuthorized);
+ expect(completed).toHaveLength(2);expect(completed[1].authorizedAt).toBe(started);
+});
+it('does not assign a redirect while AP authorization is pending or refused',async()=>{
+ const completed:any[]=[];client.authorizeGuest.mockResolvedValue(true);
+ await expect(authorizeTimedGuest(scope,client,end,async()=>live,false,undefined,undefined,undefined,undefined,async v=>{completed.push(v);})).rejects.toThrow();
+ expect(completed).toHaveLength(0);
 });

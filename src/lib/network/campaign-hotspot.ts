@@ -1,16 +1,19 @@
+import {assignCampaignSessionRedirect} from './campaign-redirect-assignment';
 import {readUnifiPortalAssociation} from './unifi-portal-association';
 import {reconnectUniFiGuest,resetUniFiGuestWithPulse} from './unifi-guest-reconnect';
 import {clearUniFiGuestCache} from './unifi-guest-cache';
 import type {CampaignSessionScope} from './campaign-sessions';
+import {isVideoWatched} from '@/lib/redis';
 import { prisma } from '@/lib/prisma';
 import { UnifiClient } from '@/lib/unifi';
-import { readPortalSessionId,readEffectiveMeetingCampaigns,resolvePortalRuntime } from '@/lib/attendance/runtime';
+import { hasPublishedGate,readPortalSessionId,readEffectiveMeetingCampaigns,resolvePortalRuntime } from '@/lib/attendance/runtime';
 import {withMeetingCampaigns} from '@/lib/attendance/meeting-campaign';
 import { normalizeRedirectUrl, resolvePortalFallbackUrl } from '@/lib/redirect-url';
 import { resolveConnection, type ResolvedConnection } from './connections';
 import { CampaignHotspotError, GuestClientPendingError, GuestPortalChangedError, normalizeMac, hotspotOwnershipKey, matchCampaign, parseHotspotOwnership, validGuestClient, type GuestContext, type HotspotCampaign, type Wlan } from './campaign-hotspot-policy';
 
 import {authorizeTimedGuest} from './campaign-sessions';
+import {measurePortalAuthorization,withPortalAuthorizationTiming} from './portal-authorization-timing';
 
 export { CampaignHotspotError } from './campaign-hotspot-policy';
 export function configuredHotspotSites(connection: ResolvedConnection): string[] {
@@ -27,7 +30,7 @@ export function hotspotClient(connection: ResolvedConnection, site: string, requ
   const siteRequest=client.siteRequest.bind(client);
   let ready:Promise<unknown>|undefined;
   const preparedSiteRequest:typeof client.siteRequest=async(...args)=>{
-    ready??=client.login();
+    ready??=measurePortalAuthorization('controllerLogin',()=>client.login());
     await ready;
     requestSignal?.throwIfAborted();
     return siteRequest(...args);
@@ -101,15 +104,17 @@ export async function inspectUnifiPortal(context: GuestContext,allowPending=fals
     throw new CampaignHotspotError('UniFi controller unavailable', 502);
   }
 }
-export async function authorizeUnifiPortal(portalSessionId: unknown): Promise<{ redirect: string }> {
+export async function authorizeUnifiPortal(portalSessionId: unknown,consentAt?:number,beforeNative?:()=>Promise<void>): Promise<{ redirect: string }> {
+ return withPortalAuthorizationTiming(async()=>{
   const signed = readPortalSessionId(portalSessionId);
   if (!signed?.unifiSite) throw new CampaignHotspotError('Signed UniFi portal session required');
   // The live association is rechecked under the MAC lease immediately before the grant.
-  const { client, campaign, wlan, connectionId } = await inspectUnifiPortal(signed,true);
+  const { client, campaign, wlan, connectionId } = await measurePortalAuthorization('inspect',()=>inspectUnifiPortal(signed,true));
   if (campaign.id !== signed.campaignId) throw new CampaignHotspotError('The signed campaign is no longer effective');
   try {
     const scope={campaignId:campaign.id,connectionId,site:signed.unifiSite,wlanId:wlan._id,ssid:signed.ssid,mac:signed.mac,apMac:signed.apMac};
     let context:GuestContext=signed;
+    let redirect=normalizeRedirectUrl((campaign as HotspotCampaign & {redirectUrl?:string}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL);
     await authorizeTimedGuest(scope,client,new Date(campaign.endTime),async(confirmOnAp)=>{
       const current=await readUnifiPortalAssociation(client,connectionId,context,wlan._id,undefined,confirmOnAp,true);
       const apMac=normalizeMac(current.ap_mac);
@@ -124,13 +129,23 @@ export async function authorizeUnifiPortal(portalSessionId: unknown): Promise<{ 
         console.info('[portal-association]',{outcome:'verified-roam',mac:signed.mac,from:signed.apMac,to:apMac});
       }
       return current;
-    },false,signed.resetEpoch||'');
-    return {redirect:normalizeRedirectUrl((campaign as HotspotCampaign & {redirectUrl?:string}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)};
+    },false,signed.resetEpoch||'',undefined,consentAt,async()=>{
+      // All callers (sync connect, legacy login and durable worker) share this
+      // final eligibility check after AP/controller preparation, before the RPC.
+      await beforeNative?.();
+      const runtime=await resolvePortalRuntime(prisma,{...context,sessionId:signed.attendanceSessionId});
+      const current=readPortalSessionId(runtime.portalSessionId);
+      if(!current||runtime.attendanceAmbiguous||runtime.attendanceScopeExcluded||Object.keys({...signed,...current}).some(k=>k!=='apMac'&&signed[k as keyof typeof signed]!==current[k as keyof typeof current]))throw new GuestPortalChangedError(context);
+      if(runtime.strictMeetingAttendanceRequired&&!runtime.isAlreadyRegistered&&!runtime.isGuest)throw new CampaignHotspotError('Hoàn tất điểm danh cuộc họp trước khi cấp Internet.',403);
+      // A verified roam keeps the original signed consent/proof; only AP differs.
+      if(hasPublishedGate(runtime.layout,'video_gate',runtime.device)&&!(await isVideoWatched(`${String(portalSessionId)}:${normalizeMac(signed.mac)}`)))throw new CampaignHotspotError('Published video is not complete',403);
+    },async(session,check)=>{redirect=await assignCampaignSessionRedirect(session,(campaign as HotspotCampaign & {redirectPolicy?:unknown}).redirectPolicy,redirect,check);});
+    return {redirect};
   } catch(error) {
     if(error instanceof CampaignHotspotError)throw error;
     throw new CampaignHotspotError('UniFi guest authorization failed',502);
   }
-
+ });
 }
 
 /** Validate campaign targeting against the configured controller, without modifying a WLAN. */

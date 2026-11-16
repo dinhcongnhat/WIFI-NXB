@@ -3,7 +3,7 @@ import {isIP} from 'node:net';
 import {CAPPORT_ORIGIN,resolveCapportSource,verifyCapportLease} from './capport-identity';
 import {CampaignHotspotError,normalizeMac,validMac} from './campaign-hotspot-policy';
 type Environment=Record<string,string|undefined>;
-const failure=(status:number)=>new CampaignHotspotError('Không xác minh được nguồn kết nối WiFi. Vui lòng thử lại.',status);
+const failure=(status:number,diagnosticCode='SOURCE_UNVERIFIED')=>Object.assign(new CampaignHotspotError('Không xác minh được nguồn kết nối WiFi. Vui lòng thử lại.',status),{diagnosticCode});
 
 /** Only Caddy can seal the transport peer. Generic forwarding headers are never identity. */
 export function resolveSealedRequestSource(request:Request,env:Environment=process.env):string|null {
@@ -37,8 +37,22 @@ export async function assertPortalRequestSource(request:Request,mac:string,optio
  const headers=new Headers();
  for(const suffix of ['client-ip','proxy-token','proto','authority'])headers.set('x-capport-'+suffix,request.headers.get('x-portal-'+suffix)??'');
  try{resolveCapportSource(new Request(CAPPORT_ORIGIN,{headers}),{...env,CAPPORT_ENABLED:'true',CAPPORT_SOURCE_PRESERVED:'true'});}catch{throw failure(403);}
- let leases:unknown;
- try{leases=await (options.readLeases??readPortalLeases)();}catch{throw failure(503);}
- try{verifyCapportLease(leases,source,normalized,env.CAPPORT_DHCP_SERVER);}catch{throw failure(403);}
+ await assertPortalLeaseSource(source,normalized,options);
  return source;
+}
+
+/** Worker identity readback uses the saved, already sealed peer; never forwarding headers. */
+export async function assertPortalLeaseSource(source:string|null,mac:string,options:{env?:Environment;readLeases?:()=>Promise<unknown>}={}):Promise<void>{
+ const env=options.env??process.env;if(env.PORTAL_SOURCE_BINDING_ENABLED!=='true')return;
+ if(env.PORTAL_SOURCE_PRESERVED!=='true'||!source||!isIP(source))throw failure(403);
+ let leases:unknown;try{leases=await (options.readLeases??readPortalLeases)();}catch{throw failure(503,'DHCP_UNAVAILABLE');}
+ if(!Array.isArray(leases)||leases.some(l=>!l||typeof l!=='object'))throw failure(503,'DHCP_UNAVAILABLE');
+ const matches=leases.filter(l=>(l['active-address']||l.address)===source);
+ if(matches.length>1||matches.some(l=>l.status==='conflict'))throw failure(403,'DHCP_IP_CONFLICT');
+ if(matches.length!==1)throw failure(403,'DHCP_LEASE_UNBOUND');
+ const lease=matches[0];
+ if(env.CAPPORT_DHCP_SERVER&&(lease['active-server']||lease.server)!==env.CAPPORT_DHCP_SERVER)throw failure(403,'DHCP_SERVER_MISMATCH');
+ if(normalizeMac(lease['active-mac-address']||lease['mac-address'])!==normalizeMac(mac))throw failure(403,'DHCP_IDENTITY_CHANGED');
+ if(leases.filter(l=>l.status==='bound'&&normalizeMac(l['active-mac-address']||l['mac-address'])===normalizeMac(mac)).length>1)throw failure(403,'DHCP_MAC_CONFLICT');
+ try{verifyCapportLease(leases,source,normalizeMac(mac),env.CAPPORT_DHCP_SERVER);}catch{throw failure(403,'DHCP_LEASE_UNBOUND');}
 }

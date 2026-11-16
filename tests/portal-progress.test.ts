@@ -11,12 +11,12 @@ describe('captive connection progress without JavaScript',()=>{
   expect(html).toContain('role="progressbar"');
   expect(html).toContain('prefers-reduced-motion');
   expect(html).toContain('http-equiv="refresh"');
-  expect(html).toContain('aria-valuenow="60"');
-  expect(html).toContain('Tiến trình ước tính');
+  expect(html).not.toContain('aria-valuenow');
+  expect(html).not.toContain('Tiến trình ước tính');
   expect(html).not.toContain('<script');
  });
  it('stops showing busy progress when the verification deadline expires',async()=>{
-  const response=portalConnectionPending(new NextRequest('https://wifi.nxbctqg.net/api/connect?_wifiRetry=20'));
+  const response=portalConnectionPending(new NextRequest('https://wifi.nxbctqg.net/api/connect?_wifiRetry=45'));
   const html=await response.text();
   expect(response.status).toBe(408);
   expect(html).not.toContain('role="progressbar"');

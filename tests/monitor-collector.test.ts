@@ -3,14 +3,16 @@ import { UnifiClient } from "@/lib/unifi";
 
 const fixture = vi.hoisted(() => ({
   targets: new Map<string, any>(),
+  provider:"UNIFI",ssh:vi.fn(),
   connection: {} as any,
   pushed: [] as any[],
   items: [] as any[],
+  provision: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     networkConnection: {
-      findMany: async () => [{ id: "controller", provider: "UNIFI" }],
+      findMany: async () => [{ id: "controller", provider: fixture.provider }],
     },
     monitoringTarget: {
       findMany: async (query: any) =>
@@ -62,23 +64,14 @@ vi.mock("@/lib/monitor/zabbix", () => ({
   zabbix: {
     call: async () => "7.0.32",
     items: async () => fixture.items,
-    provision: async (
-      key: string,
-      _name: string,
-      metrics: Record<string, unknown>,
-    ) => ({
-      hostid: key,
-      items: Object.keys(metrics).map((metric) => ({
-        key_: metric,
-        itemid: `${key}:${metric}`,
-      })),
-    }),
+    provision: fixture.provision,
     push: async (samples: any[]) => {
       fixture.pushed.push(...samples);
     },
   },
 }));
-import { collectOnce } from "@/lib/monitor/collector";
+vi.mock("@/lib/network/mikrotik-ssh-readonly",()=>({readPinnedMikrotikSnapshot:fixture.ssh}));
+import { collectOnce, saveObservation } from "@/lib/monitor/collector";
 
 const json = (body: unknown, status = 200, headers = {}) =>
   new Response(JSON.stringify(body), {
@@ -86,9 +79,20 @@ const json = (body: unknown, status = 200, headers = {}) =>
     headers: { "Content-Type": "application/json", ...headers },
   });
 beforeEach(() => {
-  fixture.targets.clear();
+  fixture.targets.clear();fixture.provider="UNIFI";fixture.ssh.mockReset();
   fixture.pushed.length = 0;
   fixture.items = [];
+  fixture.provision.mockImplementation(async (
+    key: string,
+    _name: string,
+    metrics: Record<string, unknown>,
+  ) => ({
+    hostid: key,
+    items: Object.keys(metrics).map((metric) => ({
+      key_: metric,
+      itemid: `${key}:${metric}`,
+    })),
+  }));
   fixture.connection = {
     id: "controller",
     name: "Controller",
@@ -109,6 +113,24 @@ afterEach(() => {
 });
 
 describe("UniFi monitoring collection", () => {
+  it("does not create Zabbix hosts for not-applicable observations without numeric metrics", async () => {
+    await saveObservation({
+      key: "dhcp.edge-bridge.conflicts",
+      name: "DHCP conflicts",
+      kind: "service",
+      connectionId: "edge-bridge",
+      status: "not-applicable",
+      metrics: {},
+      metadata: { reason: "The switch does not run a DHCP server" },
+    });
+
+    expect(
+      fixture.targets.get("dhcp.edge-bridge.conflicts"),
+    ).toMatchObject({ status: "not-applicable" });
+    expect(fixture.provision).not.toHaveBeenCalled();
+    expect(fixture.pushed).toEqual([]);
+  });
+
   it("authenticates legacy reads and records devices from every selected site", async () => {
     vi.stubGlobal(
       "fetch",
@@ -232,4 +254,12 @@ describe("UniFi monitoring collection", () => {
       "memory.percent": { quality: "missing", observedAt: null },
     });
   });
+});
+it('uses pinned SSH-only switch snapshots without attempting a REST login',async()=>{
+ fixture.connection={...fixture.connection,provider:'MIKROTIK',baseUrl:'http://192.168.0.5',config:{deviceRole:'access-switch',sshOnly:true}};
+ fixture.provider='MIKROTIK';fixture.ssh.mockResolvedValue({'/system/resource':[{uptime:'1d2h', 'cpu-load':3,'free-memory':50,'total-memory':100,'board-name':'CRS','version':'7'}],'/system/identity':[{name:'T2'}],'/interface':[{'.id':'*1',name:'sfp-sfpplus2',running:true,'rx-byte':10,'tx-byte':20}],'/interface/bridge':[{name:'bridge','dhcp-snooping':true}],'/interface/bridge/port':[{interface:'sfp-sfpplus2',trusted:true}]});
+ const fetch=vi.fn(async(_input:unknown)=>{throw Error('No REST allowed')});vi.stubGlobal('fetch',fetch);
+ const result=await collectOnce();expect(result?.errors).not.toContain('Network collection failed');expect(fetch.mock.calls.some(call=>String(call[0]).includes('192.168.0.5'))).toBe(false);
+ expect(fixture.targets.get('mikrotik.controller')).toMatchObject({kind:'switch',name:'T2',metadata:{transport:'pinned-ssh',dhcpSnooping:[{name:'bridge',enabled:true}]}});
+ expect(fixture.ssh).toHaveBeenCalledWith(expect.anything(),expect.any(Array),10000,'background');
 });

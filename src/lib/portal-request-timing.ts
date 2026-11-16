@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
-type Phase='source'|'context'|'authorization';
+export type Phase='source'|'context'|'authorization'|'controllerLogin'|'inspect'|'lease'|'apSnapshot1'|'apSnapshot2'|'grant'|'statGuest'|'save';
 /** A single bounded record per request: caller payloads and exception text never enter diagnostics. */
-export function createPortalRequestTiming(route:'portal'|'connect'|'login',clock=()=>performance.now(),write:(...args:unknown[])=>void=console.info){
+export function createPortalRequestTiming(route:'portal'|'connect'|'login'|'authorization',clock=()=>performance.now(),write:(...args:unknown[])=>void=console.info){
  const requestId=randomUUID(),started=clock(),phases:Partial<Record<`${Phase}Ms`,number>>={};let finished=false;
  const elapsed=(start:number)=>Math.min(3600000,Math.max(0,Math.round(clock()-start)));
  return {

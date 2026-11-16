@@ -1,9 +1,9 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { NextRequest } from "next/server";
-const fixture = vi.hoisted(() => ({ call: vi.fn() }));
+const fixture = vi.hoisted(() => ({ call: vi.fn(), targets: [] as any[] }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    monitoringTarget: { findMany: async () => [{ zabbixHostId: "1" }] },
+    monitoringTarget: { findMany: async () => fixture.targets },
   },
 }));
 vi.mock("@/lib/redis", () => ({
@@ -16,7 +16,7 @@ vi.mock("@/lib/api-access", () => ({
 vi.mock("@/lib/network/audit", () => ({ recordAudit: vi.fn() }));
 vi.mock("@/lib/monitor/zabbix", () => ({ zabbix: { call: fixture.call } }));
 import { events } from "@/lib/monitor/api";
-beforeEach(()=>{vi.stubEnv("ZABBIX_API_URL", "http://zabbix.test");vi.stubEnv("ZABBIX_API_TOKEN", "test");});
+beforeEach(()=>{fixture.call.mockReset();fixture.targets=[{id:"target-1",zabbixHostId:"1",name:"Máy chủ",kind:"host",status:"online",lastSeenAt:new Date(),metadata:{metrics:{}}}];vi.stubEnv("ZABBIX_API_URL", "http://zabbix.test");vi.stubEnv("ZABBIX_API_TOKEN", "test");});
 afterEach(()=>vi.unstubAllEnvs());
 describe("custom event history boundary", () => {
   it("keeps pre-range active problems but excludes later-created current problems and identifies present state", async () => {
@@ -68,5 +68,45 @@ describe("custom event history boundary", () => {
       "event.get",
       expect.objectContaining({ time_till: Math.floor(end / 1000) }),
     );
+  });
+
+  it("does not turn old resource samples or unavailable sources into live device incidents", async () => {
+    const now = Date.now();
+    fixture.targets = [{
+      id: "stale-host",
+      zabbixHostId: "1",
+      name: "Máy chủ ứng dụng",
+      kind: "host",
+      status: "source-unavailable",
+      lastSeenAt: new Date(now - 2 * 60 * 60 * 1000),
+      metadata: { metrics: { "memory.percent": 98.3, "cpu.percent": 62.6 } },
+    }];
+    fixture.call.mockRejectedValue(new Error("Zabbix unavailable"));
+
+    const response = await events(new NextRequest("http://localhost/api/monitor/events"));
+    const body = await response.json();
+
+    expect(body.quality).toBe("degraded");
+    expect(body.source).toBe("local-fallback");
+    expect(body.data.stateNote).toContain("Zabbix");
+    expect(body.data.problems).toEqual([]);
+  });
+
+  it("keeps resource alerts for fresh online samples when the Zabbix API is unavailable", async () => {
+    fixture.targets = [{
+      id: "fresh-host",
+      zabbixHostId: "1",
+      name: "Máy chủ ứng dụng",
+      kind: "host",
+      status: "online",
+      lastSeenAt: new Date(),
+      metadata: { metrics: { "memory.percent": 98.3 } },
+    }];
+    fixture.call.mockRejectedValue(new Error("Zabbix unavailable"));
+
+    const response = await events(new NextRequest("http://localhost/api/monitor/events"));
+    const body = await response.json();
+
+    expect(body.data.problems.map((event: any) => event.eventid)).toContain("mem_fresh-host");
   });
 });

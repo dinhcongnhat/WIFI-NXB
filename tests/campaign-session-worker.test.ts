@@ -12,7 +12,7 @@ vi.mock('@/lib/network/campaign-session-management',()=>({resetWorkSessionCampai
 vi.mock('@/lib/network/unifi-guest-pulse',async original=>({...await original<any>(),readBlockingGuestPulses:m.pulses}));
 import {runCampaignSessionTick} from '@/lib/network/campaign-session-worker';
 const session={version:1,state:'active',campaignId:'c',connectionId:'conn',site:'s1',wlanId:'w1',ssid:'Open',mac:'aa:bb:cc:dd:ee:ff',apMac:'11:22:33:44:55:66',authorizedAt:1,expiresAt:2};
-beforeEach(()=>{
+beforeEach(()=>{vi.stubEnv('UNIFI_WORK_RESET_AFTERNOON_UTC_MINUTE','360');
  vi.resetAllMocks();m.pulses.mockResolvedValue([]);m.adopt.mockResolvedValue('adopted');m.policies=[];m.sweep.mockResolvedValue({queued:0,notQueued:0});process.env.CAMPAIGN_HOTSPOT_ENABLED='true';process.env.APP_SERVER_MODE='backend';
  m.find.mockImplementation(async({where}:any)=>where.key.startsWith==='campaignHotspot:sessionPolicy:'?m.policies:[{key:'campaignHotspot:session:conn:s1:'+session.mac,value:session}]);
  m.owned.mockResolvedValue({value:{version:1,connectionId:'conn',site:'s1',wlans:[{wlanId:'w1',originalGuest:false}]}});
@@ -218,4 +218,14 @@ it('pauses due reset turns and preserves Internet when the Portal origin is unav
  m.policies=[{key:'campaignHotspot:sessionPolicy:c',value:{version:1,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:1}}];
  m.find.mockImplementation(async({where}:any)=>where.key.startsWith==='campaignHotspot:sessionPolicy:'?m.policies:[{key:'campaignHotspot:session:conn:s1:'+session.mac,value}]);m.health.mockRejectedValueOnce(Error('Portal offline'));
  try{await runCampaignSessionTick();expect(m.expire).not.toHaveBeenCalled();expect(m.set.mock.calls.some(c=>c[0]==='campaign-session:status'&&JSON.parse(c[1]).resetPaused===true)).toBe(true);expect(value.expiresAt).toBeGreaterThan(Date.now());}finally{vi.unstubAllEnvs();}
+});
+it('classifies foreign connection scope separately without deleting or granting old records',async()=>{
+ m.resolve.mockResolvedValue({id:'other'});await runCampaignSessionTick();
+ const status=JSON.parse(m.set.mock.calls.find(c=>c[0]==='campaign-session:status')![1]);
+ expect(status).toMatchObject({blocked:0,legacyBlocked:1,failed:0,status:'needs-attention'});expect(m.release).not.toHaveBeenCalled();expect(m.expire).not.toHaveBeenCalled();
+});
+it('keeps current present ownership mismatches in blocked rather than legacy backlog',async()=>{
+ m.owned.mockResolvedValue(null);m.request.mockImplementation(async(path:string)=>({data:path==='stat/sta'?[{mac:session.mac,is_wired:false,ap_mac:session.apMac}]:[{_id:'w1',name:'Open',security:'open',enabled:true,is_guest:true}]}));
+ await runCampaignSessionTick();const status=JSON.parse(m.set.mock.calls.find(c=>c[0]==='campaign-session:status')![1]);
+ expect(status).toMatchObject({blocked:1,legacyBlocked:0});
 });

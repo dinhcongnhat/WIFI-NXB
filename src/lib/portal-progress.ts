@@ -4,6 +4,12 @@ export function portalProgressPercent(elapsedMs:number,phase:'loading'|'connecti
  const start=phase==='connecting'?35:12,limit=phase==='connecting'?94:90;
  return Math.min(limit,Math.floor(start+(limit-start)*(1-Math.exp(-elapsed/12000))));
 }
+/** Estimated stages, never completion evidence. Confirmed ready navigates immediately. */
+export function portalConnectPercent(elapsedMs:number,state?:string):number {
+ const floors:Record<string,number>={accepted:90,resolving:92,granting:96,confirming:98};
+ const elapsed=Number.isFinite(elapsedMs)?Math.max(0,elapsedMs):0;
+ return Math.min(98,Math.max(floors[state||'']||88,Math.floor(88+10*(1-Math.exp(-elapsed/1800)))));
+}
 /** Self-contained: usable in captive HTML responses without scripts or external assets. */
 export const portalProgressStyles = `
 .nxb-progress{box-sizing:border-box;min-height:100vh;min-height:100svh;display:flex;align-items:center;justify-content:center;padding:28px 20px;background:radial-gradient(ellipse at 50% 0%,#f8e8df 0,transparent 65%),#faf8f5;color:#24201f;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}

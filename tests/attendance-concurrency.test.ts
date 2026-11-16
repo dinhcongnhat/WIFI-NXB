@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 const dependencies = vi.hoisted(() => ({ db: {} as any }));
 vi.mock('@/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_target, key) => dependencies.db[key] }) }));
@@ -6,6 +6,7 @@ vi.mock('@/lib/auth', () => ({ authenticateRequest: () => ({ id: 'admin', userna
 vi.mock('@/lib/attendance/monitor', () => ({ broadcastSessionUpdate: vi.fn() }));
 vi.mock('@/lib/unifi', () => ({ UnifiClient: class {} }));
 vi.mock('@/lib/settings', () => ({ getUnifiClientFromRequest: vi.fn(async () => { throw new Error('Controller unavailable in isolated route test'); }) }));
+import { resolvePortalRuntime } from '@/lib/attendance/runtime';
 import { POST as submit } from '@/app/api/attendance/portal/submit/route';
 import { PATCH as patch } from '@/app/api/attendance/sessions/[id]/route';
 import { POST as create } from '@/app/api/attendance/sessions/route';
@@ -52,8 +53,9 @@ function memoryDatabase(initial: any[]) {
       update: async ({ where, data }: any) => { if (data.status === 'ENDED') await hooks.beforeEnd?.(); const value = sessions.find(item => item.id === where.id); Object.assign(value, data); return structuredClone(value); },
     },
     attendanceRegistration: {
+      findMany: async ({ where }: any) => structuredClone(registrations.filter(value => !where?.sessionId || value.sessionId === where.sessionId)),
       findFirst: async ({ where }: any) => registrations.find(value => value.sessionId === where.sessionId && value.primaryMac === where.primaryMac) || null,
-      findUnique: async ({ where }: any) => registrations.find(value => value.sessionId === where.sessionId_identityValue.sessionId && value.identityValue === where.sessionId_identityValue.identityValue) || null,
+      findUnique: async ({ where }: any) => registrations.find(value => where?.id ? value.id === where.id : where?.sessionId_identityKey ? value.sessionId === where.sessionId_identityKey.sessionId && value.identityKey === where.sessionId_identityKey.identityKey : where?.sessionId_identityValue ? value.sessionId === where.sessionId_identityValue.sessionId && value.identityValue === where.sessionId_identityValue.identityValue : false) || null,
       create: async ({ data }: any) => { await hooks.beforeRegister?.(); const value = { id: `reg-${registrations.length}`, ...data }; registrations.push(value); return structuredClone(value); },
       update: async ({ where, data }: any) => { const value = registrations.find(item => item.id === where.id); Object.assign(value, data); return structuredClone(value); },
     },
@@ -71,15 +73,17 @@ function memoryDatabase(initial: any[]) {
   db.$transaction = async (fn: (tx: any) => Promise<unknown>) => { const releases: Array<() => void> = []; try { return await fn(client(releases)); } finally { releases.reverse().forEach(release => release()); } };
   return { db, sessions, registrations, intervals, hooks };
 }
-beforeEach(() => { dependencies.db = {}; });
+beforeEach(() => { dependencies.db = {}; vi.stubEnv('PORTAL_SOURCE_BINDING_ENABLED','false'); });
+afterEach(()=>vi.unstubAllEnvs());
 describe('attendance concurrent session transitions', () => {
   it('does not register a visitor after END wins the session row lock', async () => {
     const state = memoryDatabase([fixture()]); dependencies.db = state.db;
+    const token = (await resolvePortalRuntime(state.db,{ssid:'Office',mac:'02:11:22:33:44:55'})).portalSessionId;
     const endReached = deferred(); const endMayFinish = deferred();
     state.hooks.beforeEnd = async () => { endReached.release(); await endMayFinish.promise; };
     const ending = patch(request({ status: 'ENDED' }), { params: Promise.resolve({ id: 'meeting' }) });
     await endReached.promise;
-    const submitting = submit(request({ sessionId: 'meeting', ssid: 'Office', mac: 'aa', answers: { fullname: 'Visitor' } }));
+    const submitting = submit(request({ sessionId: 'meeting', ssid: 'Office', mac: '02:11:22:33:44:55', portalSessionId:token, answers: { fullname: 'Visitor' } }));
     await new Promise(resolve => setTimeout(resolve, 5));
     endMayFinish.release();
     const [ended, submitted] = await Promise.all([ending, submitting]);
@@ -91,9 +95,10 @@ describe('attendance concurrent session transitions', () => {
   });
   it('closes the interval when registration wins the session row lock before END', async () => {
     const state = memoryDatabase([fixture()]); dependencies.db = state.db;
+    const token = (await resolvePortalRuntime(state.db,{ssid:'Office',mac:'02:11:22:33:44:55'})).portalSessionId;
     const registrationReached = deferred(); const registrationMayFinish = deferred();
     state.hooks.beforeRegister = async () => { registrationReached.release(); await registrationMayFinish.promise; };
-    const submitting = submit(request({ sessionId: 'meeting', ssid: 'Office', mac: 'aa', answers: { fullname: 'Visitor' } }));
+    const submitting = submit(request({ sessionId: 'meeting', ssid: 'Office', mac: '02:11:22:33:44:55', portalSessionId:token, answers: { fullname: 'Visitor' } }));
     await registrationReached.promise;
     const ending = patch(request({ status: 'ENDED' }), { params: Promise.resolve({ id: 'meeting' }) });
     await new Promise(resolve => setTimeout(resolve, 5));
@@ -105,12 +110,29 @@ describe('attendance concurrent session transitions', () => {
     expect(state.intervals[0].leftAt).toBeInstanceOf(Date);
     expect(state.intervals[0].leftAt).toEqual(state.sessions[0].endedAt);
   });
+  it('registers at most one identity when a signed device submits two identities concurrently',async()=>{
+    const state=memoryDatabase([fixture()]);dependencies.db=state.db;
+    const mac='02:11:22:33:44:55';
+    const portalSessionId=(await resolvePortalRuntime(state.db,{ssid:'Office',mac})).portalSessionId;
+    const replies=await Promise.all(['First visitor','Second visitor'].map(fullname=>submit(request({sessionId:'meeting',ssid:'Office',mac,portalSessionId,answers:{fullname}}))));
+    expect(replies.map(response=>response.status).sort()).toEqual([200,409]);
+    expect(state.registrations).toHaveLength(1);
+    expect(state.intervals).toHaveLength(1);
+  });
   it('accepts at most one concurrent overlapping READY creation', async () => {
     const state = memoryDatabase([]); dependencies.db = state.db;
     const { id, createdAt, updatedAt, ...legacyData } = fixture('new', 'READY');
     const data={...legacyData,ssid:'WIFI PHÒNG HỌP',targetApMacs:['a4:f8:ff:32:b4:b7','a4:f8:ff:32:c5:58']};
     const results = await Promise.all([create(request(data)), create(request({ ...data, name: 'Other meeting' }))]);
-    expect(results.map(result => result.status).sort()).toEqual([200, 400]);
+    expect(results.map(result => result.status).sort()).toEqual([200, 409]);
+    expect(state.sessions).toHaveLength(1);
+  });
+  it('allows only one managed READY reservation even for disjoint future times', async () => {
+    const state=memoryDatabase([]);dependencies.db=state.db;
+    const {id,createdAt,updatedAt,...legacyData}=fixture('new','READY');
+    const data={...legacyData,ssid:'WIFI PHÒNG HỌP',startTime:'2027-01-01T01:00:00Z',endTime:'2027-01-01T02:00:00Z'};
+    const results=await Promise.all([create(request(data)),create(request({...data,startTime:'2027-02-01T01:00:00Z',endTime:'2027-02-01T02:00:00Z'}))]);
+    expect(results.map(result=>result.status).sort()).toEqual([200,409]);
     expect(state.sessions).toHaveLength(1);
   });
   it('accepts at most one concurrent DRAFT-to-READY update on overlapping scope', async () => {

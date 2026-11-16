@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 const mocks = vi.hoisted(() => ({
-  skipStore:new Map<string,string>(), auth: vi.fn(), watched: vi.fn(), setWatched: vi.fn(),
+  inspect:vi.fn(), source:vi.fn(), skipStore:new Map<string,string>(), auth: vi.fn(), watched: vi.fn(), setWatched: vi.fn(),
   db: {
+    systemSetting:undefined as any,
     admin: { findUnique: vi.fn() },
     attendanceSession: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), count: vi.fn() },
     attendanceRegistration: { create: vi.fn(), update: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn() },
@@ -12,6 +13,8 @@ const mocks = vi.hoisted(() => ({
     wifiUser: { upsert: vi.fn() }, log: { create: vi.fn() }, $transaction: vi.fn(), $executeRaw: vi.fn(),
   },
 }));
+vi.mock('@/lib/network/campaign-hotspot',async importOriginal=>({...await importOriginal<typeof import('@/lib/network/campaign-hotspot')>(),inspectUnifiPortal:mocks.inspect}));
+vi.mock('@/lib/network/portal-source',()=>({assertPortalRequestSource:mocks.source}));
 vi.mock('@/lib/prisma', () => ({ prisma: mocks.db }));
 vi.mock('@/lib/auth', () => ({ authenticateRequest: mocks.auth }));
 vi.mock('@/lib/redis', () => ({ redis:{get:vi.fn(async(key:string)=>mocks.skipStore.get(key)||null),set:vi.fn(async(key:string,value:string)=>{mocks.skipStore.set(key,value);return 'OK';})}, isVideoWatched: mocks.watched, setVideoWatched: mocks.setWatched }));
@@ -24,6 +27,7 @@ import {POST as skipAttendance} from '@/app/api/attendance/portal/skip/route';
 import { POST as submit } from '@/app/api/attendance/portal/submit/route';
 import { POST as create, GET as list } from '@/app/api/attendance/sessions/route';
 import { PATCH as update, DELETE as remove } from '@/app/api/attendance/sessions/[id]/route';
+import { POST as startVideo } from '@/app/api/video-start/route';
 import { POST as complete } from '@/app/api/video-complete/route';
 import { GET as connect } from '@/app/api/connect/route';
 import { GET as registrations, PATCH as changeRegistration } from '@/app/api/attendance/sessions/[id]/registrations/route';
@@ -35,7 +39,11 @@ const template = (id: string, gate = 'attendance_gate') => ({ id, name: id, layo
 const req = (url: string, body?: unknown) => new NextRequest(`http://localhost${url}`, body === undefined ? undefined : { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv('MIKROTIK_HOST','192.168.1.1');
   mocks.skipStore.clear();
+  mocks.source.mockReset().mockResolvedValue(null);
+  mocks.inspect.mockReset().mockResolvedValue({liveVerified:true});
+  mocks.db.systemSetting=undefined;
   mocks.watched.mockReset();
   mocks.auth.mockReturnValue({ id: 'admin', username: 'admin' });
   mocks.db.admin.findUnique.mockResolvedValue({id:'admin',username:'admin',role:'ADMIN',disabled:false});
@@ -53,13 +61,22 @@ beforeEach(() => {
   mocks.db.attendanceRegistration.create.mockImplementation(async ({ data }: any) => ({ id: 'registration', ...data }));
   mocks.db.$transaction.mockImplementation(async (fn: any) => fn(mocks.db));
 });
+afterEach(()=>vi.unstubAllEnvs());
 describe('attendance/public route safety', () => {
+  it('rejects forged immediate video completion before a server-started published wait',async()=>{
+    mocks.db.attendanceSession.findMany.mockResolvedValue([{...session,templateId:'video'}]);
+    mocks.db.template.findUnique.mockResolvedValue(template('video','video_gate'));
+    const data=(await(await portal(req('/api/portal?ssid=Office&mac=aa'))).json()).data;
+    const response=await complete(req('/api/video-complete',{portalSessionId:data.portalSessionId,mac:'aa'}));
+    expect(response.status).toBe(409);
+    expect(mocks.setWatched).not.toHaveBeenCalled();
+  });
   it('guest attendance skip authorizes only attendance and still requires the published video',async()=>{
     mocks.db.attendanceSession.findMany.mockResolvedValue([session]);
     mocks.db.template.findUnique.mockResolvedValue({...template('direct'),publishedRevision:{id:'rev-direct',layoutJson:{elements:[{type:'video_gate',enabled:true},{type:'attendance_gate',enabled:true}]}}});
-    const data=(await(await portal(req('/api/portal?ssid=Office&mac=aa'))).json()).data;
-    expect((await skipAttendance(req('/api/attendance/portal/skip',{portalSessionId:data.portalSessionId,mac:'aa',ssid:'Office'}))).status).toBe(200);
-    const connection=()=>connect(req(`/api/connect?ssid=Office&mac=aa&portalSessionId=${encodeURIComponent(data.portalSessionId)}&trial=http://192.168.1.1/login`));
+    const data=(await(await portal(req('/api/portal?ssid=Office&mac=02:11:22:33:44:55'))).json()).data;
+    expect((await skipAttendance(req('/api/attendance/portal/skip',{portalSessionId:data.portalSessionId,mac:'02:11:22:33:44:55',ssid:'Office'}))).status).toBe(200);
+    const connection=()=>connect(req(`/api/connect?ssid=Office&mac=02:11:22:33:44:55&portalSessionId=${encodeURIComponent(data.portalSessionId)}&trial=http://192.168.1.1/login`));
     expect((await connection()).status).toBe(403);
     mocks.watched.mockResolvedValue(true);
     expect((await connection()).status).toBe(302);
@@ -92,8 +109,11 @@ describe('attendance/public route safety', () => {
     expect((await response.json()).data.attendanceSession).toBeNull();
   });
   it('rejects submit session IDs on another SSID instead of registering an arbitrary meeting', async () => {
-    const response = await submit(req('/api/attendance/portal/submit', { sessionId: 'meeting', ssid: 'Other', mac: 'aa', answers: {} }));
-    expect(response.status).toBe(404);
+    mocks.db.attendanceSession.findMany.mockResolvedValue([session]);
+    const {resolvePortalRuntime}=await import('@/lib/attendance/runtime');
+    const signed=await resolvePortalRuntime(mocks.db as any,{ssid:'Office',mac:'02:11:22:33:44:55'});
+    const response = await submit(req('/api/attendance/portal/submit', { portalSessionId:signed.portalSessionId, sessionId: 'meeting', ssid: 'Other', mac: '02:11:22:33:44:55', answers: {} }));
+    expect(response.status).toBe(400);
   });
   it('requires admin auth for list/create/update/delete', async () => {
     mocks.auth.mockReturnValue(null);
@@ -140,6 +160,14 @@ describe('attendance/public route safety', () => {
     expect((await registrations(req('/api/attendance/sessions/meeting/registrations'), { params: Promise.resolve({ id: 'meeting' }) })).status).toBe(401);
     expect((await changeRegistration(req('/api/attendance/sessions/meeting/registrations', {}), { params: Promise.resolve({ id: 'meeting' }) })).status).toBe(401);
   });
+  it('does not expose the internal attendance identity hash in registration responses', async () => {
+    mocks.db.attendanceRegistration.findMany.mockResolvedValue([{id:'reg',identityKey:'opaque-internal-key',identityValue:'Nguyễn Văn A',displayName:'Nguyễn Văn A',intervals:[],deviceHistories:[]}]);
+    const response=await registrations(req('/api/attendance/sessions/meeting/registrations'),{params:Promise.resolve({id:'meeting'})});
+    expect(response.status).toBe(200);
+    const payload=await response.json();
+    expect(payload.data[0]).not.toHaveProperty('identityKey');
+    expect(payload.data[0].displayName).toBe('Nguyễn Văn A');
+  });
   it('refuses an activation on a template whose only video settings are draft settings', async () => {
     const video = { ...template('draft-video'), layoutJson: { elements: [{ type: 'video_gate', enabled: true }] } };
     mocks.db.attendanceSession.findMany.mockResolvedValue([{ ...session, templateId: video.id }]);
@@ -154,7 +182,10 @@ describe('attendance/public route safety', () => {
     mocks.db.attendanceSession.findMany.mockResolvedValue([{ ...session, templateId: 'video' }]);
     mocks.db.template.findUnique.mockResolvedValue(template('video', 'video_gate'));
     const data = (await (await portal(req('/api/portal?ssid=Office&mac=AA'))).json()).data;
-    const completion = await complete(req('/api/video-complete', { portalSessionId: data.portalSessionId, mac: 'aa' }));
+    const body={portalSessionId:data.portalSessionId,mac:'aa'};
+    expect((await startVideo(req('/api/video-start',body))).status).toBe(200);
+    for(const [key,value] of mocks.skipStore)if(key.startsWith('video-wait:'))mocks.skipStore.set(key,String(Number(value)-5000));
+    const completion = await complete(req('/api/video-complete',body));
     expect(completion.status).toBe(200);
     mocks.watched.mockResolvedValue(true);
     const response = await connect(req(`/api/connect?mac=AA&portalSessionId=${encodeURIComponent(data.portalSessionId)}&trial=http://192.168.1.1/login`));
@@ -234,7 +265,7 @@ describe('attendance/public route safety', () => {
     const data = (await (await portal(req('/api/portal?ssid=Office&mac=aa'))).json()).data;
     expect(data.attendanceSession).toBeNull();
     expect((await connect(req(`/api/connect?mac=aa&portalSessionId=${encodeURIComponent(data.portalSessionId)}&trial=http://192.168.1.1/login`))).status).toBe(403);
-    expect((await submit(req('/api/attendance/portal/submit', { sessionId: 'meeting', ssid: 'Office', mac: 'aa', answers: { old: 'Visitor' } }))).status).toBe(404);
+    expect((await submit(req('/api/attendance/portal/submit', { sessionId: 'meeting', ssid: 'Office', mac: 'aa', answers: { old: 'Visitor' } }))).status).toBe(400);
   });
   it('signs and returns the requested device, and only that device visible gates apply', async () => {
     const deviceTemplate = template('devices');
@@ -248,7 +279,7 @@ describe('attendance/public route safety', () => {
     expect(desktop.portalSessionId).not.toBe(mobile.portalSessionId);
     expect((await complete(req('/api/video-complete', { portalSessionId: mobile.portalSessionId, mac: 'aa' }))).status).toBe(400);
     expect((await complete(req('/api/video-complete', { portalSessionId: tablet.portalSessionId, mac: 'aa' }))).status).toBe(400);
-    expect((await complete(req('/api/video-complete', { portalSessionId: desktop.portalSessionId, mac: 'aa' }))).status).toBe(200);
+    expect((await complete(req('/api/video-complete', { portalSessionId: desktop.portalSessionId, mac: 'aa' }))).status).toBe(409);
     expect((await connect(req(`/api/connect?mac=aa&portalSessionId=${encodeURIComponent(mobile.portalSessionId)}&trial=http://192.168.1.1/login`))).status).toBe(302);
     expect((await connect(req(`/api/connect?mac=aa&portalSessionId=${encodeURIComponent(tablet.portalSessionId)}&trial=http://192.168.1.1/login`))).status).toBe(302);
     expect((await connect(req(`/api/connect?mac=aa&portalSessionId=${encodeURIComponent(desktop.portalSessionId)}&trial=http://192.168.1.1/login`))).status).toBe(403);
@@ -292,7 +323,150 @@ describe('meeting management and month filters',()=>{
   expect((await remove(req('/api/attendance/sessions/meeting'),{params:Promise.resolve({id:'meeting'})})).status).toBe(409);
   expect(mocks.db.attendanceSession.delete).not.toHaveBeenCalled();
   mocks.db.attendanceSession.findUnique.mockResolvedValue({...session,status:'ENDED',registrations:[{id:'existing'}]});
+  mocks.db.systemSetting={findMany:vi.fn(async()=>[])};
   expect((await remove(req('/api/attendance/sessions/meeting'),{params:Promise.resolve({id:'meeting'})})).status).toBe(200);
   expect(mocks.db.attendanceSession.delete).toHaveBeenCalledWith({where:{id:'meeting'}});
  });
+});
+
+describe('meeting deletion waits for native WiFi cleanup',()=>{
+ const removeMeeting=()=>remove(req('/api/attendance/sessions/meeting'),{params:Promise.resolve({id:'meeting'})});
+ it('ends a future READY reservation directly without activating or accruing attendance',async()=>{
+  const ready={...session,status:'READY',startTime:new Date(Date.now()+3600000),endTime:new Date('2099-12-31T23:59:59Z')};
+  mocks.db.attendanceSession.findUnique.mockResolvedValue(ready);
+  const response=await update(req('/api/attendance/sessions/meeting',{status:'ENDED'}),{params:Promise.resolve({id:'meeting'})});
+  expect(response.status).toBe(200);
+  const ended=(await response.json()).data;
+  expect(ended.status).toBe('ENDED');
+  expect(ended.endedAt).toBeTruthy();
+  expect(mocks.db.attendanceInterval.create).not.toHaveBeenCalled();
+  expect(mocks.db.attendanceLog.create.mock.calls.some(([input]:any)=>input.data.type==='SESSION_START')).toBe(false);
+ });
+ it('requires ending READY before deletion because WiFi ownership starts immediately',async()=>{
+  mocks.db.attendanceSession.findUnique.mockResolvedValue({...session,status:'READY'});
+  expect((await removeMeeting()).status).toBe(409);
+  expect(mocks.db.attendanceSession.delete).not.toHaveBeenCalled();
+ });
+ it.each([
+  {key:'attendance:meeting-wifi:owned:controller:default',value:{owners:['meeting']}},
+  {key:'attendance:meeting-wifi:owned:controller:default',value:{owners:[],consentOwners:['meeting']}},
+  {key:'attendance:meeting-wifi:cleanup:controller:default',value:{meetingIds:['meeting']}},
+  {key:'campaignHotspot:session:controller:default:aa:bb:cc:dd:ee:ff',value:{campaignId:'meeting_meeting',state:'pending'}},
+  {key:'campaignHotspot:session:controller:default:aa:bb:cc:dd:ee:ff',value:{campaignId:'meeting_meeting',state:'active'}},
+  {key:'campaignHotspot:session:controller:default:aa:bb:cc:dd:ee:ff',value:{campaignId:'meeting_meeting',state:'waiting'}},
+ ])('preserves the ended row while cleanup evidence remains: $key $value',async record=>{
+  mocks.db.attendanceSession.findUnique.mockResolvedValue({...session,status:'ENDED'});
+  mocks.db.systemSetting={findMany:vi.fn(async({where}:any)=>record.key.startsWith('campaignHotspot:session:')?(where.value?.equals==='meeting_meeting'?[record]:[]):(where.OR?[record]:[]))};
+  expect((await removeMeeting()).status).toBe(409);
+  expect(mocks.db.attendanceSession.delete).not.toHaveBeenCalled();
+ });
+ it('retains an ended meeting during cleanup then permits deletion after native revocation',async()=>{
+  const records=[{key:'attendance:meeting-wifi:cleanup:c:default',value:{meetingIds:['meeting']}}];
+  mocks.db.systemSetting={findUnique:vi.fn(async()=>null),upsert:vi.fn(async()=>({})),findMany:vi.fn(async({where}:any)=>where.OR?records:[])};
+  const end=await update(req('/api/attendance/sessions/meeting',{status:'ENDED'}),{params:Promise.resolve({id:'meeting'})});
+  expect(end.status).toBe(200);
+  const ended=(await end.json()).data;
+  mocks.db.attendanceSession.findUnique.mockResolvedValue(ended);
+  expect((await removeMeeting()).status).toBe(409);
+  expect(mocks.db.attendanceSession.delete).not.toHaveBeenCalled();
+  records.splice(0);
+  expect((await removeMeeting()).status).toBe(200);
+  expect(mocks.db.attendanceSession.delete).toHaveBeenCalledWith({where:{id:'meeting'}});
+ });
+ it('allows ended deletion after ownership and cleanup queue clear and native sessions are revoked or released',async()=>{
+  mocks.db.attendanceSession.findUnique.mockResolvedValue({...session,status:'ENDED'});
+  mocks.db.systemSetting={findMany:vi.fn(async({where}:any)=>where.value?.equals==='meeting_meeting'?[{key:'campaignHotspot:session:c:default:aa',value:{campaignId:'meeting_meeting',state:'revoked'}},{key:'campaignHotspot:session:c:default:bb',value:{campaignId:'meeting_meeting',state:'released'}}]:[])};
+  expect((await removeMeeting()).status).toBe(200);
+  expect(mocks.db.attendanceSession.delete).toHaveBeenCalledWith({where:{id:'meeting'}});
+ });
+});
+
+
+describe('signed attendance submissions',()=>{
+ beforeEach(()=>{mocks.db.attendanceRegistration.findUnique.mockResolvedValue(null);mocks.db.attendanceRegistration.findFirst.mockResolvedValue(null);mocks.db.attendanceRegistration.update.mockImplementation(async({where,data}:any)=>({id:where.id,...data}));});
+ const mac='02:11:22:33:44:55',apMac='a4:f8:ff:32:b4:b7';
+ const identitySession={...session,formSchema:[{id:'fullname',type:'text',label:'Họ và tên',required:true},{id:'work_unit',type:'text',label:'Cơ quan / Đơn vị công tác',required:true}],nameFieldKey:'fullname',idFieldKey:'fullname'};
+ async function identityBody(deviceMac:string,answers:Record<string,unknown>,meeting=identitySession){
+  mocks.db.attendanceSession.findMany.mockResolvedValue([meeting]);
+  const {resolvePortalRuntime}=await import('@/lib/attendance/runtime');
+  const data=await resolvePortalRuntime(mocks.db as any,{ssid:'Office',mac:deviceMac,apMac,unifiSite:'default'});
+  return {portalSessionId:data.portalSessionId,sessionId:meeting.id,ssid:'Office',mac:deviceMac,apMac,unifiSite:'default',answers};
+ }
+ async function body(overrides:Record<string,unknown>={}){
+  mocks.db.attendanceSession.findMany.mockResolvedValue([session]);
+  const {resolvePortalRuntime}=await import('@/lib/attendance/runtime');
+  const data=await resolvePortalRuntime(mocks.db as any,{ssid:'Office',mac,apMac,unifiSite:'default'});
+  return {portalSessionId:data.portalSessionId,sessionId:session.id,ssid:'Office',mac,apMac,unifiSite:'default',answers:{old:'Visitor'},...overrides};
+ }
+ const post=(body:unknown)=>submit(req('/api/attendance/portal/submit',body));
+ const noWrites=()=>{expect(mocks.db.attendanceRegistration.create).not.toHaveBeenCalled();expect(mocks.db.attendanceRegistration.update).not.toHaveBeenCalled();expect(mocks.db.attendanceInterval.create).not.toHaveBeenCalled();expect(mocks.db.attendanceLog.create).not.toHaveBeenCalled();};
+ it.each([undefined,'','forged'])('rejects missing or invalid token %s before writes',async token=>{expect((await post(await body({portalSessionId:token}))).status).toBe(400);noWrites();});
+ it.each([{mac:'02:11:22:33:44:66'},{ssid:'Other'},{apMac:'a4:f8:ff:32:c5:58'},{unifiSite:'other'},{sessionId:'other'},{device:'desktop'}])('rejects signed scope mismatch %j',async override=>{expect((await post(await body(override))).status).toBe(400);noWrites();});
+ it.each(['aa','01:11:22:33:44:55','ff:ff:ff:ff:ff:ff','00:00:00:00:00:00'])('rejects unusable MAC even in a signed context %s',async invalid=>{const b=await body({mac:invalid});const {resolvePortalRuntime}=await import('@/lib/attendance/runtime');b.portalSessionId=(await resolvePortalRuntime(mocks.db as any,{ssid:'Office',mac:invalid,apMac,unifiSite:'default'})).portalSessionId;expect((await post(b)).status).toBe(400);noWrites();});
+ it('rejects an issued token after its meeting expires',async()=>{const b=await body();mocks.db.attendanceSession.findMany.mockResolvedValue([{...session,endTime:new Date(Date.now()-1)}]);expect((await post(b)).status).toBe(404);noWrites();});
+ it('rejects PRESENT when the signed AP no longer matches live association',async()=>{const b=await body();const {CampaignHotspotError}=await import('@/lib/network/campaign-hotspot-policy');mocks.inspect.mockRejectedValue(new CampaignHotspotError('WiFi location changed',409));expect((await post(b)).status).toBe(409);noWrites();});
+ it('never caches successful or rejected attendance responses',async()=>{
+  const b=await body();
+  expect((await post(b)).headers.get('cache-control')).toBe('no-store');
+  expect((await post({...b,portalSessionId:'forged'})).headers.get('cache-control')).toBe('no-store');
+ });
+ it('redacts unexpected persistence errors from application logs',async()=>{
+  const b=await body();
+  const log=vi.spyOn(console,'error').mockImplementation(()=>{});
+  mocks.db.attendanceRegistration.create.mockRejectedValueOnce(new Error('Prisma payload contains private attendee answers'));
+  try{const response=await post(b);expect(response.status).toBe(500);expect(response.headers.get('cache-control')).toBe('no-store');expect(log).toHaveBeenCalled();expect(JSON.stringify(log.mock.calls)).not.toContain('private attendee');expect(log.mock.calls.every(args=>args.every(value=>typeof value==='string'))).toBe(true);}finally{log.mockRestore();}
+ });
+ it('prevents one signed device from registering multiple identities',async()=>{
+  const b=await body();
+  mocks.db.attendanceRegistration.findMany.mockResolvedValue([{id:'original',identityKey:'old',identityValue:'Already registered',displayName:'Already registered',formAnswers:{old:'Already registered'},primaryMac:mac}]);
+  const response=await post(b);
+  expect(response.status).toBe(409);
+  expect((await response.json()).isDeviceConflict).toBe(true);
+  noWrites();
+ });
+ it('checks sealed network source before writing and ignores forged body IP',async()=>{const b=await body({ip:'1.2.3.4'});mocks.source.mockResolvedValue('192.168.1.50');expect((await post(b)).status).toBe(200);expect(mocks.source).toHaveBeenCalledWith(expect.any(Request),mac);expect(mocks.db.attendanceRegistration.create.mock.calls[0][0].data.primaryIp).toBe('192.168.1.50');});
+ it('does not accept a DHCP or proxy rejection',async()=>{const b=await body();const {CampaignHotspotError}=await import('@/lib/network/campaign-hotspot-policy');mocks.source.mockRejectedValue(new CampaignHotspotError('Source rejected',403));expect((await post(b)).status).toBe(403);noWrites();});
+ it.each([{old:'Visitor',extra:'x'},{old:{}},{old:['Visitor']},{old:'x'.repeat(2049)}])('rejects invalid answers %j',async answers=>{expect((await post(await body({answers}))).status).toBe(422);noWrites();});
+ it('rejects actual oversized JSON without a length header',async()=>{expect((await post(await body({answers:{old:'x'.repeat(17000)}}))).status).toBe(413);noWrites();});
+ it('rejects advertised oversized body and malformed JSON',async()=>{const r=new NextRequest('http://localhost/api/attendance/portal/submit',{method:'POST',body:'{}',headers:{'content-length':'17000'}});expect((await submit(r)).status).toBe(413);expect((await submit(new NextRequest(r.url,{method:'POST',body:'{'}))).status).toBe(400);noWrites();});
+ it('accepts repeat signed submission without duplicating attendance intervals',async()=>{const b=await body();expect((await post(b)).status).toBe(200);const saved=mocks.db.attendanceRegistration.create.mock.calls[0][0].data;const existing={id:'registered',...saved,intervals:[]};mocks.db.attendanceRegistration.findMany.mockResolvedValue([existing]);mocks.db.attendanceRegistration.findUnique.mockResolvedValue(existing);expect((await post(b)).status).toBe(200);expect(mocks.db.attendanceInterval.create).toHaveBeenCalledTimes(1);expect(mocks.db.attendanceRegistration.update).toHaveBeenCalledTimes(1);});
+ it('allows identical names when their departments differ',async()=>{
+  const previous={id:'previous',sessionId:'meeting',identityKey:'old',identityValue:'Nguyễn Duy Trinh',displayName:'Nguyễn Duy Trinh',formAnswers:{fullname:'Nguyễn Duy Trinh',work_unit:'Phòng Biên tập'},primaryMac:'02:00:00:00:00:01'};
+  mocks.db.attendanceRegistration.findMany.mockResolvedValue([previous]);
+  const response=await post(await identityBody(mac,{fullname:'Nguyễn Duy Trinh',work_unit:'Phòng Kế toán'}));
+  expect(response.status).toBe(200);
+  expect(mocks.db.attendanceRegistration.create.mock.calls[0][0].data.identityKey).toBeTruthy();
+ });
+ it('asks for a phone number when name and department already belong to another attendee',async()=>{
+  mocks.db.attendanceRegistration.findMany.mockResolvedValue([{id:'previous',sessionId:'meeting',identityKey:'old',identityValue:'Nguyễn Duy Trinh',displayName:'Nguyễn Duy Trinh',formAnswers:{fullname:'Nguyễn Duy Trinh',work_unit:'Phòng Biên tập'},primaryMac:'02:00:00:00:00:01'}]);
+  const response=await post(await identityBody(mac,{fullname:'Nguyễn Duy Trinh',work_unit:'Phòng Biên tập'}));
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({code:'DUPLICATE_ATTENDEE_PHONE_REQUIRED',requiredField:'__duplicate_attendee_phone'});
+  expect(mocks.db.attendanceRegistration.create).not.toHaveBeenCalled();
+ });
+ it('reuses an optional phone field already present in the configured form',async()=>{
+  const meeting={...identitySession,formSchema:[...identitySession.formSchema,{id:'mobile',type:'phone',label:'Số điện thoại',required:false}]};
+  mocks.db.attendanceRegistration.findMany.mockResolvedValue([{id:'previous',sessionId:'meeting',identityKey:'old',identityValue:'Nguyễn Duy Trinh',displayName:'Nguyễn Duy Trinh',formAnswers:{fullname:'Nguyễn Duy Trinh',work_unit:'Phòng Biên tập'},primaryMac:'02:00:00:00:00:01'}]);
+  const response=await post(await identityBody(mac,{fullname:'Nguyễn Duy Trinh',work_unit:'Phòng Biên tập'},meeting));
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({code:'DUPLICATE_ATTENDEE_PHONE_REQUIRED',requiredField:'mobile'});
+ });
+ it('registers a same-name same-department attendee with a distinct phone and blocks reusing that phone on another device',async()=>{
+  const previous={id:'previous',sessionId:'meeting',identityKey:'old',identityValue:'Nguyễn Duy Trinh',displayName:'Nguyễn Duy Trinh',formAnswers:{fullname:'Nguyễn Duy Trinh',work_unit:'Phòng Biên tập'},primaryMac:'02:00:00:00:00:01'};
+  mocks.db.attendanceRegistration.findMany.mockResolvedValue([previous]);
+  const answers={fullname:'Nguyễn Duy Trinh',work_unit:'Phòng Biên tập',__duplicate_attendee_phone:'0912345678'};
+  const response=await post(await identityBody(mac,answers));
+  expect(response.status).toBe(200);
+  expect(mocks.db.attendanceRegistration.create.mock.calls[0][0].data.formAnswers.__duplicate_attendee_phone).toBe('0912345678');
+  expect(mocks.db.attendanceRegistration.create.mock.calls[0][0].data.identityKey).not.toBe(previous.identityKey);
+ });
+ it('prevents a second device from reusing the same phone for a same-name same-department attendee',async()=>{
+  const samePerson={id:'previous',sessionId:'meeting',identityKey:'old',identityValue:'Nguyễn Duy Trinh',displayName:'Nguyễn Duy Trinh',formAnswers:{fullname:'Nguyễn Duy Trinh',work_unit:'Phòng Biên tập',__duplicate_attendee_phone:'0912345678'},primaryMac:'02:00:00:00:00:01'};
+  mocks.db.attendanceRegistration.findMany.mockResolvedValue([samePerson]);
+  const response=await post(await identityBody(mac,{fullname:'Nguyễn Duy Trinh',work_unit:'Phòng Biên tập',__duplicate_attendee_phone:'+84 912 345 678'}));
+  expect(response.status).toBe(409);
+  expect((await response.json()).code).toBe('ATTENDANCE_DEVICE_CONFLICT');
+  expect(mocks.db.attendanceRegistration.create).not.toHaveBeenCalled();
+ });
+ it('protects guest skip against a rejected network source',async()=>{const b=await body();const {CampaignHotspotError}=await import('@/lib/network/campaign-hotspot-policy');mocks.source.mockRejectedValue(new CampaignHotspotError('Source rejected',403));expect((await skipAttendance(req('/api/attendance/portal/skip',b))).status).toBe(403);expect(mocks.skipStore.size).toBe(0);});
 });

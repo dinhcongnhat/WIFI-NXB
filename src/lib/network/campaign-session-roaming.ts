@@ -5,6 +5,9 @@ import {CampaignHotspotError,GuestClientPendingError,normalizeMac,validGuestClie
 import {campaignResetEpoch,campaignResetKey} from './campaign-reset-policy';
 import {hasWorkSessionNativeCap,nativeGrantMinutes,NATIVE_GRANT_BUDGET_MS,readSessionPolicyConfig,sessionPolicyKey,workSessionDeadline} from './campaign-session-policy';
 import {parseGuestSession,saveGuestSession,sessionKey,withGuestLease,verifyNativeDeadline,assertNativeGrantBudget,type CampaignGuestSession,type CampaignSessionScope,type SessionController} from './campaign-sessions';
+import {isMeetingCampaignId} from '@/lib/attendance/meeting-campaign';
+import {readMeetingSettings} from '@/lib/attendance/meeting-settings';
+import {meetingAttendanceComplete} from '@/lib/attendance/meeting-access-policy';
 
 type RoamingSession=CampaignGuestSession & {roamingPending?:boolean;roamingResetEpoch?:string};
 export type ResumeGuestResult='ineligible'|'authorized'|'pending';
@@ -21,6 +24,20 @@ export async function resumeTimedGuest(scope:CampaignSessionScope,client:Session
   const prior=parseGuestSession(row.value) as RoamingSession;
   if(!eligible(prior))return 'ineligible';
   if(prior.roamingPending!==undefined&&typeof prior.roamingPending!=='boolean')throw new CampaignHotspotError('Dữ liệu khôi phục phiên WiFi không hợp lệ.',503);
+  if(isMeetingCampaignId(prior.campaignId)){
+   const meetingId=prior.campaignId.slice('meeting_'.length),settings=await readMeetingSettings(prisma,meetingId);
+   const registration=await prisma.attendanceRegistration.findFirst({where:{sessionId:meetingId,primaryMac:normalizeMac(scope.mac)},select:{status:true}});
+   if(!settings.manageRoomWifi||!settings.attendanceEnabled||!meetingAttendanceComplete(registration?.status)){
+    await check();
+    const revoked=await client.unauthorizeGuest(scope.mac);
+    if(revoked){
+     await check();
+     await saveGuestSession(key,{...prior,state:'revoked',expiresAt:0,resetRequired:true,authorizationPendingUntil:0,roamingPending:false} as RoamingSession);
+     await client.kickClient(scope.mac).catch(()=>false);
+    }
+    return 'ineligible';
+   }
+  }
   const policy=readSessionPolicyConfig((await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(scope.campaignId)}}))?.value);
   const deadline=Math.min(workSessionDeadline(prior,policy),campaignEnd.getTime());
   if(!Number.isFinite(deadline)||deadline<=Date.now())return 'ineligible';

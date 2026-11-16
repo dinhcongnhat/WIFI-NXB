@@ -83,13 +83,12 @@ export default function TemplateSettingsPage() {
           <h1 className="text-2xl font-bold text-slate-900">Cài đặt mẫu</h1>
           <p className="text-slate-500 text-sm mt-1">Quản lý cấu hình mẫu giao diện</p>
         </div>
-        <Link
-          href={`/admin/templates/${id}/builder`}
+        <button type="button" onClick={()=>router.push(`/admin/templates/${id}/builder`)}
           className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors text-sm font-medium"
         >
           <Edit3 className="w-4 h-4" />
           Mở thiết kế
-        </Link>
+        </button>
       </div>
 
       <form onSubmit={handleSubmit} className="bg-white rounded-xl border border-slate-200 p-6 space-y-6">

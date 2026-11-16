@@ -47,6 +47,14 @@ describe('managed meeting portal campaign', () => {
     expect(readPortalSessionId(runtime.portalSessionId)).toMatchObject({ campaignId: syntheticId, attendanceSessionId: meeting.id, templateId: published.id, revisionId: 'meeting-revision', ssid: meeting.ssid });
     expect((await resolvePortalRuntime(mocks.db as any, context, now)).portalSessionId).toBe(runtime.portalSessionId);
   });
+  it('requires a fresh attendance submission again after the absence threshold is crossed', async () => {
+    mocks.db.attendanceRegistration.findFirst.mockResolvedValue({ id: 'reg-1', status: 'ALERT_ABSENT' });
+
+    const runtime = await resolvePortalRuntime(mocks.db as any, context, now);
+
+    expect(runtime.attendanceSession?.id).toBe(meeting.id);
+    expect(runtime.isAlreadyRegistered).toBe(false);
+  });
   it('keeps the same meeting portal outside target APs without enrolling attendance', async () => {
     const runtime = await resolvePortalRuntime(mocks.db as any, { ...context, apMac: '11:22:33:44:55:66' }, now);
     expect(runtime.campaign?.id).toBe(syntheticId);
@@ -99,11 +107,12 @@ describe('managed meeting portal campaign', () => {
     expect(runtime.layout).toMatchObject({ elements: [{ type: 'attendance_gate', enabled: true }] });
   });
   it('replaces only its explicitly linked campaign and fails closed on unrelated overlaps', async () => {
-    const linked = { id: 'linked', name: 'Linked', ssid: meeting.ssid, unifiSite: 'default', wlanConfId: 'room-wlan', active: true, portalEnabled: true, startTime: meeting.startTime, endTime: new Date('2026-11-03T12:00:00Z'), template: published, redirectUrl: 'https://example.org/meeting' };
+    const linked = { id: 'linked', name: 'Linked', ssid: meeting.ssid, unifiSite: 'default', wlanConfId: 'room-wlan', active: true, portalEnabled: true, startTime: meeting.startTime, endTime: new Date('2026-11-03T12:00:00Z'), template: published, redirectUrl: 'https://example.org/meeting', redirectPolicy:{version:1,mode:'rotation',targets:[{id:'one',url:'https://example.org/meeting'}]} };
     campaigns = [linked]; meetings = [{ ...meeting, campaignId: linked.id, campaign: linked } as any];
     const effective = await effectiveHotspotCampaigns(now);
     expect(effective.map(c => c.id)).toEqual([syntheticId]);
     expect(effective[0].redirectUrl).toBe(linked.redirectUrl);
+    expect(effective[0].redirectPolicy).toEqual(linked.redirectPolicy);
     expect((await effectiveHotspotCampaigns(meeting.endTime)).map(c => c.id)).toEqual(['linked']);
     campaigns = [linked, { ...linked, id: 'unrelated' }];
     expect(matchCampaign(wlan, [wlan], await effectiveHotspotCampaigns(now), 'default', now)).toBeNull();

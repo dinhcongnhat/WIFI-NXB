@@ -8,6 +8,8 @@ import './attendance.css';
 import { api, authenticatedFetch } from '@/lib/api';
 import { isoToLocalDateTime, localDateTimeToIso } from '@/lib/attendance/constants';
 import {MEETING_ROOM_APS,MEETING_ROOM_SSID} from '@/lib/attendance/meeting-settings';
+import {MeetingWifiStatus} from './MeetingWifiStatus';
+import {meetingWifiStatusForSession,type MeetingWifiSnapshot} from '@/lib/attendance/meeting-wifi-status';
 import { AttendanceSessionStatus } from '@/types/attendance';
 import { ArrowLeft, Calendar, Layers, Radio, RefreshCw, ExternalLink } from 'lucide-react';
 interface TemplateOption { id: string; name: string; thumbnail?: string | null; publishedRevisionId?: string | null; attendanceReady?: boolean }
@@ -32,7 +34,7 @@ export function AttendanceSessionForm({ sessionId }: { sessionId?: string }) {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [meetingWifi,setMeetingWifi]=useState<{status:string;sites?:{site:string;status:string;message?:string}[]}>();
+  const [meetingWifi,setMeetingWifi]=useState<MeetingWifiSnapshot>();
   const [networkUnavailable, setNetworkUnavailable] = useState(false);
   const set = <K extends keyof Fields>(key: K, value: Fields[K]) => setFields(previous => ({ ...previous, [key]: value }));
   const refreshNetwork = useCallback(async () => {
@@ -72,7 +74,7 @@ export function AttendanceSessionForm({ sessionId }: { sessionId?: string }) {
     void load();
     return () => { cancelled = true; };
   }, [token, sessionId,loadVersion]);
-  useEffect(()=>{if(!token)return;let cancelled=false;const load=()=>{void api.get<{data:{status:string;sites?:{site:string;status:string;message?:string}[]}}>('/api/attendance/meeting-wifi-status',token).then(result=>{if(!cancelled)setMeetingWifi(result.data);}).catch(()=>{});};load();const timer=setInterval(load,10000);return()=>{cancelled=true;clearInterval(timer);};},[token]);
+  useEffect(()=>{if(!token)return;let cancelled=false;const load=()=>{void api.get<{data:MeetingWifiSnapshot}>('/api/attendance/meeting-wifi-status',token).then(result=>{if(!cancelled)setMeetingWifi(result.data);}).catch(()=>{});};load();const timer=setInterval(load,10000);return()=>{cancelled=true;clearInterval(timer);};},[token]);
   useEffect(()=>{if(loading)return;const timer=setTimeout(()=>void refreshNetwork(),250);return()=>clearTimeout(timer);},[loading,refreshNetwork]);
   useEffect(()=>{
     let mounted=true;
@@ -145,7 +147,7 @@ export function AttendanceSessionForm({ sessionId }: { sessionId?: string }) {
           </div>
         </details>
         <label className="block text-sm">Chiến dịch (không bắt buộc)<select disabled={!canOperate || sealed} aria-label="Chiến dịch" className={`${inputClass} mt-2`} value={fields.campaignId} onChange={event => handleCampaign(event.target.value)}><option value="">Không chọn chiến dịch</option>{campaigns.map(campaign => <option key={campaign.id} value={campaign.id}>{campaign.name}</option>)}</select></label>
-        <p className="text-sm text-slate-500">Mẫu trực tiếp được ưu tiên. Có thể lưu mẫu nháp; để kích hoạt, hãy xuất bản mẫu có bố cục Điểm danh họp.</p>
+        <p className="text-sm text-slate-500">Mẫu trực tiếp được ưu tiên. Có thể lưu mẫu nháp; để lưu sẵn sàng hoặc kích hoạt, hãy xuất bản mẫu có bố cục Điểm danh họp.</p>
         {effectiveTemplateId && <div className="flex flex-wrap items-center gap-4 text-sm">{effectiveTemplate?.thumbnail && <img src={effectiveTemplate.thumbnail} alt={`Mẫu đã chọn: ${effectiveTemplate.name}`} className="h-14 w-24 rounded-lg border border-slate-200 object-cover" />}<span className="font-medium">{effectiveTemplate?.name || 'Mẫu đang chọn'}</span><span className="attendance-badge" data-status={effectiveTemplate?.attendanceReady?'READY':'DRAFT'}>{effectiveTemplate?.attendanceReady?'Điểm danh sẵn sàng trên 3 thiết bị':'Cần xuất bản mẫu có bố cục điểm danh'}</span><Link target="_blank" rel="noopener noreferrer" href={`/admin/templates/${effectiveTemplateId}/preview?screen=attendance_gate`} className="inline-flex items-center gap-1 text-blue-600"><ExternalLink size={14} /> Xem trước</Link><Link target="_blank" rel="noopener noreferrer" href={`/admin/templates/${effectiveTemplateId}/builder?screen=attendance_gate`} className="text-blue-600">Chỉnh sửa mẫu</Link></div>}
       </section>
       <section className={cardClass}>
@@ -162,13 +164,14 @@ export function AttendanceSessionForm({ sessionId }: { sessionId?: string }) {
       </section>
       <section className={cardClass}>
         <div className="flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold"><Radio size={18} /> Mạng WiFi và Access Point</h2><button type="button" onClick={() => void refreshNetwork()} disabled={refreshing} className="inline-flex items-center gap-2 text-sm text-blue-600"><RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} /> Làm mới UniFi</button></div>
-        {meetingWifi?.sites?.filter(site=>site.site===fields.unifiSite&&['blocked','applying'].includes(site.status)).map(site=><p key={site.site} role="status" className="text-sm text-amber-700">{site.message}</p>)}
+        {sessionId && fields.manageRoomWifi && <MeetingWifiStatus status={meetingWifiStatusForSession({id:sessionId,...fields},meetingWifi||null)}/>}
         {networkUnavailable && <p className="text-sm text-amber-700">Không kết nối được UniFi. Hãy kiểm tra lại kết nối trước khi kích hoạt mạng phòng họp.</p>}
         {networks.length > 0 && <label className="block text-sm">SSID từ UniFi<select disabled={!canOperate || sealed} aria-label="SSID từ UniFi" value={fields.wlanConfId} onChange={event => { const network = networks.find(item => item._id === event.target.value); if (network) setFields(previous => ({ ...previous, wlanConfId: network._id, ssid: network.name })); else set('wlanConfId', ''); }} className={`${inputClass} mt-2`}><option value="">{fields.manageRoomWifi?MEETING_ROOM_SSID:'Nhập SSID thủ công'}</option>{networks.filter(network=>!fields.manageRoomWifi||network.name.trim()===MEETING_ROOM_SSID).map(network => <option key={network._id} value={network._id}>{network.name}</option>)}</select></label>}
         <div className="grid gap-4 sm:grid-cols-2"><label className="block text-sm">SSID<input disabled={!canOperate || sealed} aria-label="SSID" readOnly={fields.manageRoomWifi} required className={`${inputClass} mt-2`} value={fields.ssid} onChange={event => setFields(previous=>({...previous,ssid:event.target.value,wlanConfId:''}))} /></label><label className="block text-sm">UniFi site<input aria-label="UniFi site" disabled={!canOperate || sealed} className={`${inputClass} mt-2`} required value={fields.unifiSite} onChange={event => {setFields(previous=>({...previous,unifiSite:event.target.value,wlanConfId:'',targetApMacs:MEETING_ROOM_APS.map(ap=>ap.mac)}));}} /></label></div>
         <div className="space-y-2"><p className="text-sm font-medium">AP phòng họp được cấu hình sẵn</p>{MEETING_ROOM_APS.map(ap=><p key={ap.mac} className="text-sm">{ap.name} <span className="text-xs text-slate-500">{ap.mac}</span></p>)}</div>
-        <p className="text-xs text-slate-500">Điểm danh chỉ hiện trên đúng SSID và AP của buổi họp. Khi bật điểm danh trong khung giờ họp, hệ thống sẽ kiểm tra việc chuyển WiFi trên hai AP phòng họp; ngoài giờ sẽ khôi phục cấu hình trước đó.</p>
+        <p className="text-xs text-slate-500">Điểm danh chỉ hiện trên đúng SSID và AP của buổi họp. Khi lưu sẵn sàng hoặc kích hoạt, hệ thống áp dụng WiFi phòng họp trên hai AP và mở đăng ký sớm; thời gian điểm danh chỉ tính từ giờ bắt đầu. Kết thúc buổi họp để khôi phục WiFi thường ngày.</p>
       </section>
+      {fields.manageRoomWifi && !sealed && <p role="note" className="text-sm text-amber-700">Lưu sẵn sàng hoặc kích hoạt sẽ chuyển WiFi T11 sang mạng phòng họp. Thiết bị đang dùng NXBST-2026 tại T11 sẽ ngắt kết nối và cần kết nối lại. Chỉ một buổi họp được giữ WiFi phòng họp; các buổi tiếp theo có thể lưu nháp.</p>}
       <div className="flex flex-wrap justify-end gap-3"><Link href="/admin/attendance" className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm">Hủy</Link>{fields.status !== 'ACTIVE' && fields.status !== 'ENDED' && <><button disabled={!canOperate || saving} type="button" onClick={() => void handleSave('DRAFT')} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm">Lưu nháp</button><button disabled={!canOperate || saving} type="button" onClick={() => void handleSave('READY')} className="rounded-xl border border-blue-200 px-4 py-2.5 text-sm text-blue-700">Lưu sẵn sàng</button><button disabled={!canOperate || saving} type="button" onClick={() => void handleSave('ACTIVE')} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white">Lưu và kích hoạt</button></>}{(sessionId || fields.status === 'ACTIVE' || fields.status === 'ENDED') && <button disabled={!canOperate || saving} type="submit" className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white">{saving ? 'Đang lưu...' : 'Lưu thay đổi'}</button>}</div>
     </form>
   </div>;

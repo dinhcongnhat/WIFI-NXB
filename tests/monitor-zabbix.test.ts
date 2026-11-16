@@ -126,11 +126,23 @@ describe("Zabbix 7 transport", () => {
         items["2"] = [];
         result = { templateids: ["2"] };
       }
-      if (method === "host.get") result = hosts;
+      if (method === "host.get")
+        result = hosts.filter((host) => host.host === p.filter?.host?.[0]);
       if (method === "host.create") {
-        hosts.push({ hostid: "3" });
-        items["3"] = [...items["2"]];
-        result = { hostids: ["3"] };
+        if (hosts.some((host) => host.name === p.name))
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: -32602,
+                message: "Invalid params.",
+                data: `Host with the same visible name "${p.name}" already exists.`,
+              },
+            }),
+          );
+        const hostid = String(hosts.length + 3);
+        hosts.push({ hostid, host: p.host, name: p.name });
+        items[hostid] = [...items[p.templates[0].templateid]];
+        result = { hostids: [hostid] };
       }
       if (method === "item.get") result = items[p.hostids[0]] || [];
       if (method === "item.create") {
@@ -174,6 +186,18 @@ describe("Zabbix 7 transport", () => {
     expect(
       triggers.some((t) => t.description === "Offline for three polls"),
     ).toBe(true);
+    await client.provision("dhcp.switch-a.alerts", "DHCP server alerts", {
+      available: 1,
+    });
+    await client.provision("dhcp.switch-b.alerts", "DHCP server alerts", {
+      available: 1,
+    });
+    const dhcpHostNames = hosts
+      .filter((host) => host.host.startsWith("wifi.dhcp.switch-"))
+      .map((host) => host.name);
+    expect(dhcpHostNames).toHaveLength(2);
+    expect(new Set(dhcpHostNames).size).toBe(2);
+    expect(dhcpHostNames.every((name) => name.includes("["))).toBe(true);
     triggers.length = 0;
     await client.provision("router1", "Router", {"tls.remaining.days": 190});
     expect(triggers.some(t=>t.description === "Collector data is stale")).toBe(false);
@@ -226,8 +250,10 @@ describe("host Agent2 automatic onboarding", () => {
     const client = new ZabbixClient("http://local", "token", transport as any);
     const first = await client.provisionAgentHost();
     await client.provisionAgentHost();
-    expect(created).toHaveLength(5);
-    expect(created.every((i) => i.type === 7 && i.delay === "30s")).toBe(true);
+    expect(created).toHaveLength(6);
+    expect(
+      created.filter((i) => i.type === 7).every((i) => i.delay === "30s"),
+    ).toBe(true);
     const cpu = created.find((i) => i.name === "cpu.percent");
     expect(cpu.key_).toBe("system.cpu.util[,idle]");
     expect(cpu.preprocessing[0]).toMatchObject({
@@ -235,9 +261,96 @@ describe("host Agent2 automatic onboarding", () => {
       params: "return 100 - Number(value);",
     });
     expect(first.itemKeys["disk.percent"]).toBe("vfs.fs.size[/hostfs,pused]");
+    expect(first.itemKeys["memory.percent"]).toBe("host.memory.percent");
+    const rawMemory = created.find(
+      (i) => i.key_ === "vfs.file.contents[/hostfs/proc/meminfo]",
+    );
+    expect(rawMemory).toMatchObject({
+      type: 7,
+      value_type: 4,
+      key_: "vfs.file.contents[/hostfs/proc/meminfo]",
+    });
+    const memory = created.find((i) => i.key_ === "host.memory.percent");
+    expect(memory).toMatchObject({
+      type: 18,
+      value_type: 0,
+      master_itemid: rawMemory.itemid,
+      preprocessing: [
+        {
+          type: 21,
+          params: expect.stringContaining("MemAvailable"),
+        },
+      ],
+    });
+    expect(memory.preprocessing[0].params).toContain("MemAvailable:\\s+");
+    expect(memory.preprocessing[0].params).toContain("(\\d+)");
+    const parseMemoryPercent = new Function(
+      "value",
+      memory.preprocessing[0].params,
+    ) as (value: string) => number;
+    expect(
+      parseMemoryPercent(
+        "MemTotal: 100 kB\nMemAvailable: 40 kB\n",
+      ),
+    ).toBe(60);
     expect(
       triggers.some((t) => t.expression.includes("system.cpu.util[,idle]")),
     ).toBe(true);
+  });
+});
+
+describe("Agent2 memory source migration", () => {
+  it("repairs the previously unsupported host memory master item in place", async () => {
+    const items: any[] = [
+      {
+        itemid: "old-master",
+        key_: "host.meminfo.raw",
+        name: "Host memory info",
+        value_type: "4",
+      },
+      {
+        itemid: "dependent",
+        key_: "host.memory.percent",
+        name: "memory.percent",
+        value_type: "0",
+        master_itemid: "old-master",
+      },
+    ];
+    const updates: any[] = [];
+    const transport = vi.fn(async (_url: any, request: any) => {
+      const { method, params } = JSON.parse(request.body);
+      if (method === "hostgroup.get") return reply([{ groupid: "1" }]);
+      if (method === "templategroup.get") return reply([{ groupid: "2" }]);
+      if (method === "template.get") return reply([{ templateid: "3" }]);
+      if (method === "item.get") return reply(items);
+      if (method === "item.update") {
+        updates.push(params);
+        Object.assign(items.find((item) => item.itemid === params.itemid), params);
+        return reply({ itemids: [params.itemid] });
+      }
+      if (method === "item.create") {
+        const item = { ...params, itemid: `created-${items.length}` };
+        items.push(item);
+        return reply({ itemids: [item.itemid] });
+      }
+      if (method === "host.get") return reply([{ hostid: "4" }]);
+      if (method === "trigger.get") return reply([]);
+      if (method === "trigger.create") return reply({ triggerids: ["9"] });
+      return reply([]);
+    });
+    const client = new ZabbixClient("http://local", "token", transport as any);
+
+    await client.provisionAgentHost();
+
+    expect(updates).toContainEqual({
+      itemid: "old-master",
+      name: "Host memory info",
+      key_: "vfs.file.contents[/hostfs/proc/meminfo]",
+    });
+    expect(items.filter((item) => item.key_ === "host.meminfo.raw")).toEqual([]);
+    expect(
+      items.find((item) => item.key_ === "host.memory.percent")?.master_itemid,
+    ).toBe("old-master");
   });
 });
 
@@ -270,6 +383,12 @@ describe("Zabbix explicit history bounds", () => {
 });
 
 describe('operational triggers',()=>{
+ it('updates an existing memory trigger when the monitored item key changes',async()=>{
+  const updates:any[]=[];const oldExpression='min(/wifi-marketing-host/vm.memory.size[pused],5m)>80 and count(/wifi-marketing-host/vm.memory.size[pused],5m)>=10';
+  const client=new ZabbixClient('http://local','token',async(_url,request)=>{const {method,params}=JSON.parse(String(request?.body));if(method==='trigger.get')return reply([{triggerid:'77',description:'memory.percent above 80% for 5 minutes',expression:oldExpression}]);if(method==='trigger.update')updates.push(params);return reply({triggerids:['1']});});
+  await client.ensureTriggers('1','wifi-marketing-host',[{key_:'host.memory.percent',itemid:'2',name:'memory.percent',value_type:'0'},{key_:'agent.ping',itemid:'3',name:'available',value_type:'0'}],{'memory.percent':'host.memory.percent',available:'agent.ping'});
+  expect(updates).toHaveLength(1);expect(updates[0]).toMatchObject({triggerid:'77'});expect(updates[0].expression).toContain('/wifi-marketing-host/host.memory.percent');expect(updates[0].expression).not.toContain('vm.memory.size[pused]');
+ });
  it('provisions actionable DHCP, uplink, certificate and worker alerts only for observed metrics',async()=>{
   const triggers:any[]=[];const client=new ZabbixClient('http://local','token',async(_url,request)=>{const {method,params}=JSON.parse(String(request?.body));if(method==='trigger.create')triggers.push(params);return reply(method==='trigger.get'?[]:{triggerids:['1']});});
   const keys=['dhcp.free.percent','dhcp.conflicts.count','uplink.mbps','tls.remaining.days','tls.check.failed','worker.age.seconds','worker.heartbeat.missing','worker.failed.count','worker.blocked.count'];
@@ -282,4 +401,11 @@ describe('operational triggers',()=>{
   expect(triggers.some(t=>t.expression.includes('/worker.heartbeat.missing')&&t.expression.includes('=1'))).toBe(true);
   triggers.length=0;await client.ensureTriggers('2','empty',[]);expect(triggers).toEqual([]);
  });
+});
+it('requests expanded trigger expressions so unchanged triggers are not rewritten',async()=>{
+ const calls:any[]=[];const reply=(result:any)=>new Response(JSON.stringify({jsonrpc:'2.0',id:1,result}),{status:200,headers:{'content-type':'application/json'}});
+ const client=new ZabbixClient('http://local','token',async(_url,request)=>{const {method,params}=JSON.parse(String(request?.body));calls.push({method,params});return reply(method==='trigger.get'?[{triggerid:'77',description:'memory.percent above 80% for 5 minutes',expression:params.expandExpression?'min(/wifi-marketing-host/host.memory.percent,5m)>80 and count(/wifi-marketing-host/host.memory.percent,5m)>=10':'{37182}>80 and {37183}>=10',priority:'2'}]:{});});
+ await client.ensureTriggers('1','wifi-marketing-host',[{itemid:'1',key_:'host.memory.percent'}] as any,{'memory.percent':'host.memory.percent'});
+ expect(calls.find(c=>c.method==='trigger.get').params.expandExpression).toBe(true);
+ expect(calls.filter(c=>c.method==='trigger.update')).toHaveLength(0);
 });

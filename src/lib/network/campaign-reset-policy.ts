@@ -1,4 +1,4 @@
-import {readSessionPolicyConfig,sessionPolicyKey,previousWorkSessionBoundary,rollingWorkResetEnabled,nightlyWorkResetEnabled,nightlyWorkResetStartedAt,previousNightlyWorkBoundary,type CampaignSessionPolicy} from './campaign-session-policy';
+import {readSessionPolicyConfig,sessionPolicyKey,previousWorkSessionBoundary,originalWorkSessionBoundary,validStoredWorkBoundary,rollingWorkResetEnabled,nightlyWorkResetEnabled,nightlyWorkResetStartedAt,previousNightlyWorkBoundary,type CampaignSessionPolicy} from './campaign-session-policy';
 import {CampaignHotspotError,normalizeMac,validMac} from './campaign-hotspot-policy';
 export function campaignResetKey(id:string):string{if(!/^[a-zA-Z\d_-]{1,100}$/.test(id))throw new CampaignHotspotError('Chiến dịch không hợp lệ.',400);return 'campaignHotspot:reset:'+id;}
 export function deviceWorkResetKey(id:string,mac:string):string {
@@ -8,7 +8,7 @@ export function deviceWorkResetKey(id:string,mac:string):string {
 function rollingEpochBase():number {
  const started=Date.parse(process.env.UNIFI_WORK_RESET_ROLLING_STARTED_AT??'');
  if(!Number.isFinite(started)||started>Date.now())throw new CampaignHotspotError('Chưa có mốc triển khai Reset theo thiết bị.',503);
- return previousWorkSessionBoundary(started);
+ return originalWorkSessionBoundary(started);
 }
 /** A scheduled cutoff must not rotate every client's token at the base clock. */
 export async function campaignResetEpoch(db:{systemSetting?:{findUnique:(args:any)=>Promise<any>}},id:string,mac?:string):Promise<string>{
@@ -16,7 +16,7 @@ export async function campaignResetEpoch(db:{systemSetting?:{findUnique:(args:an
  let boundary=previousWorkSessionBoundary(Date.now());
  if(policy.workSessionEnabled&&rollingWorkResetEnabled()&&mac){
   boundary=rollingEpochBase();if(nightlyWorkResetEnabled()){const night=previousNightlyWorkBoundary(Date.now());if(night>=nightlyWorkResetStartedAt())boundary=Math.max(boundary,night);}const marker=await db.systemSetting.findUnique({where:{key:deviceWorkResetKey(id,mac)}});
-  if(marker){const v=marker.value;if(v?.version!==1||!Number.isFinite(v.boundary)||v.boundary>Date.now()||previousWorkSessionBoundary(v.boundary)!==v.boundary||!Number.isFinite(v.enabledAt))throw new CampaignHotspotError('Mốc Reset thiết bị không hợp lệ.',503);if(v.enabledAt===policy.workSessionEnabledAt)boundary=Math.max(boundary,v.boundary);}
+  if(marker){const v=marker.value;if(v?.version!==1||!Number.isFinite(v.boundary)||v.boundary>Date.now()||!validStoredWorkBoundary(v.boundary)||!Number.isFinite(v.enabledAt))throw new CampaignHotspotError('Mốc Reset thiết bị không hợp lệ.',503);if(v.enabledAt===policy.workSessionEnabledAt)boundary=Math.max(boundary,v.boundary);}
  }
  const workEpoch=policy.workSessionEnabled?`w-${policy.workSessionEnabledAt}-${boundary}`:'';if(!row)return workEpoch;
  if(row.value?.version!==1||typeof row.value.epoch!=='string'||!/^[a-zA-Z\d_-]{1,100}$/.test(row.value.epoch))throw new CampaignHotspotError('Dữ liệu Reset WiFi không hợp lệ.',503);return workEpoch?`${row.value.epoch}-${workEpoch}`:row.value.epoch;

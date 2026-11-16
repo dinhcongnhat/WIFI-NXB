@@ -40,7 +40,14 @@
     ".tmp/topology-rich-dev/types/**/*.ts",
     ".tmp/portal-20261031/next-browser/types/**/*.ts",
     ".tmp/login-preview-dev/types/**/*.ts",
-    ".next/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts",
+    ".tmp/builder-build/types/**/*.ts",
+    ".tmp/puck-dev/types/**/*.ts",
+    ".tmp/puck-dev/dev/types/**/*.ts",
+    ".tmp/puck-e2e-dev/types/**/*.ts",
+    ".tmp/puck-e2e-dev/dev/types/**/*.ts",
+    ".tmp/cms-consolidation-dev/types/**/*.ts",
+    ".tmp/cms-consolidation-dev/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

@@ -1,0 +1,179 @@
+{
+  "release": "wifimarketing:reset1400-final-20261111",
+  "imageId": "sha256:77cd04ee98aeddb3b0567f8ed3dd4236dc56e13b1503733b5fb4c8a06aa05725",
+  "schedule": {
+    "timezone": "Asia/Ho_Chi_Minh",
+    "afternoon": "14:00",
+    "nightly": "00:59",
+    "rollingQueueNoClosingCutoff": true
+  },
+  "baselineFlagsUnchanged": 6,
+  "migration": {
+    "at": "2026-11-11T02:41:43.247Z",
+    "selected": 129,
+    "changed": 129,
+    "consentAndExpiryPreserved": true,
+    "auditVerified": true
+  },
+  "verification": {
+    "at": "2026-11-11T02:42:51.065Z",
+    "resetTimes": [
+      "00:59",
+      "14:00"
+    ],
+    "nextBoundary": "2026-11-11T07:00:00.000Z",
+    "at13Previous": "2026-11-10T17:59:00.000Z",
+    "future13": 0,
+    "future14": 129,
+    "pulses": {
+      "blocking": 0,
+      "overdue": 0
+    },
+    "target": {
+      "state": "active",
+      "workResetAt": 1794380400000,
+      "expiresAt": 1794419940000,
+      "authorizationResetEpoch": "w-1793748943870-1794333540000"
+    },
+    "sessionWorker": {
+      "status": "needs-attention",
+      "lastRunAt": "2026-11-11T02:42:51.038Z",
+      "revoked": 0,
+      "released": 0,
+      "waiting": 5,
+      "blocked": 0,
+      "legacyBlocked": 10,
+      "failed": 0,
+      "authorizing": 0,
+      "deferred": 320,
+      "queuePending": 0,
+      "queueOldestAt": null,
+      "queueOldestAgeMs": 0,
+      "adopted": 0,
+      "adoptionPending": 0,
+      "adoptionPresentPending": 0,
+      "failureStages": {
+        "adoption": 0,
+        "policy": 0,
+        "retarget": 0,
+        "release": 0,
+        "expire": 0,
+        "native-revoke": 0,
+        "native-readback": 0,
+        "cache-cleanup": 0,
+        "reconnect": 0
+      },
+      "failureReasons": {
+        "unknown-station": 0,
+        "ap-timeout": 0,
+        "controller-timeout": 0,
+        "revoke-readback": 0,
+        "controller-refused": 0,
+        "other": 0
+      }
+    }
+  },
+  "tests": {
+    "unit": 209,
+    "typecheck": "passed",
+    "productionBuild": "passed",
+    "productionBrowserMockedAPI": 3,
+    "redBeforeFix": true
+  },
+  "targetTest": {
+    "ip": "192.168.2.51",
+    "mac": "3a:10:9b:c5:37:d7",
+    "timeline": [
+      {
+        "at": "2026-11-11T02:42:01.284Z",
+        "state": "active",
+        "expiresAt": 1794419940000,
+        "authorizedAt": 1794361831239
+      },
+      {
+        "at": "2026-11-11T02:42:03.290Z",
+        "state": "active",
+        "expiresAt": 1794419940000,
+        "authorizedAt": 1794361831239
+      },
+      {
+        "at": "2026-11-11T02:42:05.295Z",
+        "state": "pending",
+        "expiresAt": 0,
+        "authorizedAt": 1794361831239
+      },
+      {
+        "at": "2026-11-11T02:42:07.300Z",
+        "state": "pending",
+        "expiresAt": 0,
+        "authorizedAt": 1794361831239,
+        "pulseStatus": "blocking",
+        "pulseCompleted": false,
+        "pulseReleaseAt": 1794364937430
+      },
+      {
+        "at": "2026-11-11T02:42:09.303Z",
+        "state": "pending",
+        "expiresAt": 0,
+        "authorizedAt": 1794361831239,
+        "pulseStatus": "blocking",
+        "pulseCompleted": false,
+        "pulseReleaseAt": 1794364937430
+      },
+      {
+        "at": "2026-11-11T02:42:11.309Z",
+        "state": "pending",
+        "expiresAt": 0,
+        "authorizedAt": 1794361831239,
+        "pulseStatus": "blocking",
+        "pulseCompleted": false,
+        "pulseReleaseAt": 1794364937430
+      },
+      {
+        "at": "2026-11-11T02:42:13.315Z",
+        "state": "pending",
+        "expiresAt": 0,
+        "authorizedAt": 1794361831239,
+        "pulseStatus": "blocking",
+        "pulseCompleted": false,
+        "pulseReleaseAt": 1794364937430
+      },
+      {
+        "at": "2026-11-11T02:42:15.321Z",
+        "state": "pending",
+        "expiresAt": 0,
+        "authorizedAt": 1794361831239,
+        "pulseStatus": "blocking",
+        "pulseCompleted": false,
+        "pulseReleaseAt": 1794364937430
+      },
+      {
+        "at": "2026-11-11T02:42:17.327Z",
+        "state": "pending",
+        "expiresAt": 0,
+        "authorizedAt": 1794361831239,
+        "pulseStatus": "done",
+        "pulseCompleted": true,
+        "pulseReleaseAt": 1794364937430
+      }
+    ],
+    "freshApReadback": {
+      "ip": "192.168.2.51",
+      "authorized": true,
+      "apMac": "a4:f8:ff:32:b8:17"
+    },
+    "activeAfterTest": true,
+    "nextResetAt": 1794380400000,
+    "userPopupConfirmation": "pending",
+    "limits": "Only due queue job simulated; no future clock/epoch advancement or fleet-load acceptance.",
+    "capportFinal": {
+      "at": "2026-11-11T02:43:46.020Z",
+      "status": 200,
+      "captive": false
+    }
+  },
+  "notes": [
+    "Initial migration audit write required actorId; schedules were already applied. Added audit separately after readback of all 129 preserved sessions; did not repeat migration or overwrite backup.",
+    "LegacyBlocked=10 remains a distinct pre-existing warning; no session jobs failed in final snapshot."
+  ]
+}

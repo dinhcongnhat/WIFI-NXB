@@ -1,0 +1,35 @@
+{
+  "release": "wifimarketing:cms-focused-toolbar-20261112",
+  "frontendImage": "sha256:8645a9ee3e76fdad01f10b6527936ee5bcf931f284d7cfdabc990cae9cf0792e",
+  "backendImageUnchanged": "sha256:d97a6738cf7ec7ceeef772f6eb25579f8d207d1d00ebe1409725b18289745840",
+  "backendStartedAtUnchanged": "2026-11-11T16:48:30.27243616Z",
+  "templateBeforeDeployment": {
+    "updatedAt": "2026-11-12T08:29:48.139Z",
+    "revision": "4751a384-bfdb-4afc-bf98-12e6cc7bead6",
+    "hash": "200360bcfd0277d9eb34179e13fd3673cba2cdc84f9b48b528c80b7a3c76c58d"
+  },
+  "templateAfterDeployment": {
+    "updatedAt": "2026-11-12T08:29:48.139Z",
+    "revision": "4751a384-bfdb-4afc-bf98-12e6cc7bead6",
+    "hash": "200360bcfd0277d9eb34179e13fd3673cba2cdc84f9b48b528c80b7a3c76c58d"
+  },
+  "templateDeploymentUnchanged": true,
+  "puckPackageInstalled": false,
+  "unitPassed": 1800,
+  "unitSkipped": 11,
+  "finalFocusedUnitPassed": 29,
+  "cmsBrowserScenarios": 8,
+  "portalRegressionScenarios": 17,
+  "productionPreflightPassed": 8,
+  "liveMockedBrowserPassed": 8,
+  "backendReadOnlyFormattingValidation": true,
+  "migrations": false,
+  "templateWritesInitiated": false,
+  "nativeGuestGrantsReset": false,
+  "physicalPhoneAudioTest": false,
+  "toolbarViewportChecks": [
+    1024,
+    1440,
+    1920
+  ]
+}

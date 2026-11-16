@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {dhcpOperations,apOperations,workerOperations,certificateOperations} from '@/lib/monitor/operations';
+import {dhcpAlertOperations,dhcpOperations,apOperations,workerOperations,certificateOperations} from '@/lib/monitor/operations';
 
 describe('operational health evidence',()=>{
  it('alerts at below 20% DHCP availability and identifies each conflict without releasing it',()=>{
@@ -39,11 +39,11 @@ vi.mock('@/lib/monitor/logs',()=>({enqueueLog:async(value:any)=>fixture.logs.pus
 vi.mock('node:tls',async()=>{const {EventEmitter}=await import('node:events');return {connect:(options:any)=>{fixture.tlsOptions=options;const socket:any=new EventEmitter();socket.setTimeout=()=>socket;socket.destroy=()=>{};socket.getPeerCertificate=()=>({valid_to:fixture.tlsExpiry});queueMicrotask(()=>socket.emit('secureConnect'));return socket;}}});
 import {collectDhcpOperations,collectWorkerOperations,collectCertificateOperations} from '@/lib/monitor/operations-collector';
 afterEach(()=>{fixture.gates.clear();fixture.logs.length=0;fixture.values.clear();vi.unstubAllEnvs()});
-it('limits DHCP reads to two GETs per five minutes and keeps each new conflict visible',async()=>{
- const observations:any[]=[];const read=vi.fn(async(path:string)=>path==='/ip/pool'?[{name:'lan',available:90,total:100}]:[{status:'conflict',address:'192.168.3.187'}]);
+it('limits DHCP reads to four GETs per five minutes and keeps each new conflict visible',async()=>{
+ const observations:any[]=[];const read=vi.fn(async(path:string)=>path==='/ip/dhcp-server'?[{name:'dhcp-lan',disabled:'false'}]:path==='/ip/pool'?[{name:'lan',available:90,total:100}]:path==='/ip/dhcp-server/lease'?[{status:'conflict',address:'192.168.3.187'}]:[]);
  await collectDhcpOperations({rawGet:read},'router',async o=>{observations.push(o)});
  await collectDhcpOperations({rawGet:read},'router',async o=>{observations.push(o)});
- expect(read.mock.calls.map(c=>c[0])).toEqual(['/ip/pool','/ip/dhcp-server/lease']);
+ expect(read.mock.calls.map(c=>c[0])).toEqual(['/ip/dhcp-server','/ip/pool','/ip/dhcp-server/lease','/ip/dhcp-server/alert']);
  expect(observations.find(o=>o.key==='dhcp.router.conflicts')?.metrics).toEqual({'dhcp.conflicts.count':1});
  expect(fixture.logs.some(l=>l.message.includes('192.168.3.187'))).toBe(true);
 });
@@ -72,4 +72,43 @@ it('derives conservative capacity from actual RouterOS range records and unique 
  expect(result.pools[0].metrics['dhcp.free.count']).toBe(8);
  expect(result.pools[0].metrics['dhcp.free.percent']).toBeCloseTo(8/11*100);
  expect(dhcpOperations([{name:'invalid',ranges:'192.168.0.20-192.168.0.2'}],[]).pools[0].metrics).toEqual({});
+});
+it('separates legacy scope backlog from blocked current work without hiding it',()=>{
+ const metrics=workerOperations({lastRunAt:new Date().toISOString(),blocked:0,legacyBlocked:10,failed:0});
+ expect(metrics['worker.blocked.count']).toBe(0);expect(metrics['worker.legacyBlocked.count']).toBe(10);
+});
+it('parses unknown DHCP servers independently from ARP conflict leases',()=>{
+ const result=dhcpAlertOperations([{interface:'bridge',disabled:'false','unknown-server':'AA:BB:CC:DD:EE:FF,11:22:33:44:55:66'},{interface:'other',disabled:true,'unknown-server':'AA:BB:CC:DD:EE:FF'}]);
+ expect(result.metrics).toEqual({'dhcp.alert.enabled.count':1,'dhcp.unknownServers.count':2});
+ expect(result.alerts).toHaveLength(2);expect(result.alerts[0].code).toContain('dhcp-unknown-server:');
+ expect(dhcpAlertOperations([]).metrics['dhcp.alert.enabled.count']).toBe(0);
+});
+it('collects DHCP alerts independently when the alert endpoint is unavailable',async()=>{
+ const observations:any[]=[];await collectDhcpOperations({rawGet:async path=>{if(path==='/ip/dhcp-server/alert')throw Error('unsupported');return path==='/ip/dhcp-server'?[{name:'dhcp-lan'}]:path==='/ip/pool'?[{name:'lan',available:90,total:100}]:[]}},'router',async o=>{observations.push(o)});
+ expect(observations.some(o=>o.key==='dhcp.router.conflicts')).toBe(true);
+ expect(observations.some(o=>o.key==='dhcp.router.alerts')).toBe(false);
+ expect(fixture.logs.some(l=>l.metadata.code==='dhcp-alert-source-unavailable')).toBe(true);
+});
+it('marks DHCP conflict polling not applicable on bridges without a DHCP server and does not warn unless alert coverage is expected',async()=>{
+ const observations:any[]=[];const read=vi.fn(async(path:string)=>path==='/ip/dhcp-server'?[]:path==='/ip/dhcp-server/alert'?[]:[]);
+ await collectDhcpOperations({rawGet:read},'edge-bridge',async o=>{observations.push(o)});
+ expect(read.mock.calls.map(c=>c[0])).toEqual(['/ip/dhcp-server','/ip/dhcp-server/alert']);
+ expect(observations.find(o=>o.key==='dhcp.edge-bridge.conflicts')).toMatchObject({status:'not-applicable',metrics:{}});
+ expect(observations.find(o=>o.key==='dhcp.edge-bridge.alerts')?.metrics).toMatchObject({'dhcp.alert.expected':0,'dhcp.alert.enabled.count':0});
+ expect(fixture.logs.some(l=>l.metadata.code==='dhcp-alert-unconfigured')).toBe(false);
+});
+it('warns when DHCP alert coverage is explicitly expected but absent',async()=>{
+ const read=vi.fn(async(path:string)=>path==='/ip/dhcp-server'?[]:path==='/ip/dhcp-server/alert'?[]:[]);
+ await collectDhcpOperations({rawGet:read},'access-switch',async()=>{}, {alertExpected:true});
+ expect(fixture.logs.some(l=>l.metadata.code==='dhcp-alert-unconfigured')).toBe(true);
+});
+it('alerts slow accepted grants separately from recovery backlog without polling APs',async()=>{
+ vi.stubEnv('CAMPAIGN_HOTSPOT_ENABLED','true');vi.stubEnv('PORTAL_DURABLE_CONNECT_ENABLED','true');
+ fixture.values.set('portal-grant:status',JSON.stringify({lastRunAt:new Date().toISOString(),pending:2,pendingOldestAgeMs:16000,recoveryOldestAgeMs:61000,failed:0}));
+ const observations:any[]=[];await collectWorkerOperations(async o=>{observations.push(o)});
+ expect(observations.find(o=>o.key==='worker.portal-grant')?.metrics['worker.pendingOldestAgeMs']).toBe(16000);
+ expect(fixture.logs.some(l=>l.metadata.code==='portal-grant-slow')).toBe(true);expect(fixture.logs.some(l=>l.metadata.code==='portal-recovery-slow')).toBe(true);
+});
+it('does not infer DHCP Alert configuration from malformed rows',()=>{
+ expect(dhcpAlertOperations([{status:'bound'},{}]).metrics).toEqual({'dhcp.alert.enabled.count':0,'dhcp.unknownServers.count':0});
 });

@@ -1,0 +1,301 @@
+{
+  "status": "production-deployed-controlled-rollout-pending-field-acceptance",
+  "operatingTimezone": "Asia/Ho_Chi_Minh",
+  "nightlyPolicy": "00:59 full old-consent cutoff",
+  "noonPolicy": "13:00 durable rolling queue without drain cutoff",
+  "stages": {
+    "backup": "verified-private-snapshots",
+    "dhcpSwitches": "applied-readback-four-switches",
+    "dhcpAlerts": "enabled-readback-six-devices",
+    "controllerNetwork": "applied-readback-preserved-network-id",
+    "durablePortal": "deployed-enabled-one-approved-canary-mac-only",
+    "apResolver": "deployed-fdb-and-distributed-admission-enabled",
+    "watchdogMonitoring": "deployed-heartbeats-readback",
+    "productionCanary": "automated-browser-passed-physical-device-unavailable",
+    "managementIsolation": "not-deployed-awaiting-field-canary",
+    "tlsCredentialsMfa": "mfa-code-and-schema-deployed-opt-in-not-enrolled-credential-tls-migration-pending",
+    "realResetCycles": "pending",
+    "sevenDayObservation": "pending"
+  },
+  "physicalIssues": [
+    {
+      "device": "T3 - 305",
+      "issue": "100 Mbps uplink",
+      "status": "requires-physical-verification"
+    },
+    {
+      "device": "AC LR",
+      "issue": "offline",
+      "status": "requires-inventory-verification"
+    }
+  ],
+  "deviceEndToEndVerified": false,
+  "remainingAcceptance": [
+    "physical handset end-to-end canary",
+    "uplink failover DHCP on real device",
+    "two actual noon and nightly cycles",
+    "7-day observation",
+    "durable canary real grant before enabling fleet-wide",
+    "AP dynamic reservation reconciliation",
+    "conflict source attribution",
+    "DHCP Alert/syslog end-to-end ingestion",
+    "100/300/600 client lab load",
+    "management isolation/VLAN/TLS/credential cutover",
+    "persistent SSH pool integration"
+  ],
+  "lastUpdatedAt": "2026-11-09T17:22:49.627573+00:00",
+  "verification": {
+    "unitIntegration": {
+      "passed": 1437,
+      "skipped": 9,
+      "failed": 0,
+      "runtime": "Node 22.23.4 / Vitest 4.1.12",
+      "mode": "isolated environment, serial full suite"
+    },
+    "typecheck": "passed",
+    "productionBuild": "passed-exit-0",
+    "liveReadOnly": {
+      "checkedAt": "2026-11-09T17:11:48.217Z",
+      "switches": [
+        {
+          "host": "192.168.0.4",
+          "ok": true,
+          "durationMs": 827,
+          "hosts": 107,
+          "neighbors": 6,
+          "version": "7.24.5 (stable)"
+        },
+        {
+          "host": "192.168.0.6",
+          "ok": true,
+          "durationMs": 898,
+          "hosts": 117,
+          "neighbors": 31,
+          "version": "7.24.5 (stable)"
+        },
+        {
+          "host": "192.168.0.8",
+          "ok": true,
+          "durationMs": 887,
+          "hosts": 110,
+          "neighbors": 26,
+          "version": "7.24.5 (stable)"
+        },
+        {
+          "host": "192.168.0.5",
+          "ok": true,
+          "durationMs": 963,
+          "hosts": 104,
+          "neighbors": 16,
+          "version": "7.24.5 (stable)"
+        },
+        {
+          "host": "192.168.0.7",
+          "ok": true,
+          "durationMs": 984,
+          "hosts": 116,
+          "neighbors": 30,
+          "version": "7.24.5 (stable)"
+        }
+      ],
+      "aps": {
+        "total": 75,
+        "online": 74,
+        "duplicateOnlineIps": []
+      },
+      "grantAttempts": 0
+    },
+    "browserBeforeDeployment": {
+      "passed": 10,
+      "failed": 0,
+      "backend": "mocked API transport"
+    },
+    "browserOnProductionFrontend": {
+      "passed": 10,
+      "failed": 0,
+      "backend": "mocked API transport, actual deployed frontend"
+    },
+    "publicPortal": {
+      "httpStatus": 200,
+      "cacheControl": "private, no-store, no-cache, max-age=0, must-revalidate"
+    },
+    "httpDiscovery": {
+      "httpStatus": 302,
+      "target": "https://wifi.nxbctqg.net/wifi"
+    },
+    "unidentifiedCapportProbe": {
+      "httpStatus": 503,
+      "interpretation": "server probe has no verified guest identity; not a handset CAPPORT acceptance"
+    },
+    "resetPolicyAndBaselinesPreserved": true,
+    "migrationHistory": "both additive migrations marked applied after schema readback",
+    "proxyConfigurationValidation": "passed"
+  },
+  "canaryDeviceAvailable": false,
+  "deployment": {
+    "image": "wifimarketing:portal-remediation-20261110",
+    "imageDigest": "sha256:7602fdfcb1ddeb8903ef72f457679b591c3c648404f67dcaf5b88dcde1d4b05b",
+    "backendAndFrontendStartedAt": "2026-11-09T17:15:42Z",
+    "backendRestarts": 0,
+    "frontendRestarts": 0,
+    "durableConnectScope": "one approved test MAC; fleet expansion gated by handset acceptance",
+    "fdbEnabled": true,
+    "distributedApLimitsEnabled": true,
+    "persistentSshPoolingWired": false,
+    "adminMfaEnrolled": false,
+    "applicationRollback": "private per-service old-image override and pre-deploy environment snapshot available"
+  },
+  "postDeploymentHealth": {
+    "checkedAt": "2026-11-09T17:21:56.866Z",
+    "workers": {
+      "campaign-session:status": {
+        "status": "needs-attention",
+        "lastRunAt": "2026-11-09T17:21:50.836Z",
+        "revoked": 0,
+        "released": 0,
+        "waiting": 6,
+        "blocked": 0,
+        "legacyBlocked": 10,
+        "failed": 0,
+        "authorizing": 0,
+        "deferred": 264,
+        "queuePending": 0,
+        "queueOldestAt": null,
+        "queueOldestAgeMs": 0,
+        "adopted": 0,
+        "adoptionPending": 142,
+        "adoptionPresentPending": 0,
+        "failureStages": {
+          "adoption": 0,
+          "policy": 0,
+          "retarget": 0,
+          "release": 0,
+          "expire": 0,
+          "native-revoke": 0,
+          "native-readback": 0,
+          "cache-cleanup": 0,
+          "reconnect": 0
+        },
+        "failureReasons": {
+          "unknown-station": 0,
+          "ap-timeout": 0,
+          "controller-timeout": 0,
+          "revoke-readback": 0,
+          "controller-refused": 0,
+          "other": 0
+        }
+      },
+      "campaign-roaming:status": {
+        "status": "healthy",
+        "lastRunAt": "2026-11-09T17:21:48.594Z",
+        "considered": 6,
+        "audited": 6,
+        "restored": 6,
+        "pending": 0,
+        "failed": 0,
+        "recoveryAttempted": 0,
+        "discoveryWaiting": 0,
+        "discoveryNudged": 0,
+        "observerReads": 73,
+        "observerFailed": 0,
+        "observedStations": 6,
+        "durationMs": 13536
+      },
+      "campaign-prewarm:status": {
+        "status": "healthy",
+        "lastRunAt": "2026-11-09T17:21:56.449Z",
+        "apReads": 73,
+        "apFailed": 0,
+        "considered": 0,
+        "queued": 0,
+        "confirmed": 9088,
+        "pending": 0,
+        "failed": 0,
+        "remaining": 0,
+        "durationMs": 180
+      },
+      "portal-grant:status": {
+        "enabled": true,
+        "status": "healthy",
+        "lastRunAt": "2026-11-09T17:21:56.159Z",
+        "pending": 0,
+        "pendingOldestAgeMs": 0,
+        "recoveryOldestAgeMs": 0,
+        "failed": 0
+      }
+    },
+    "pulses": {
+      "blocking": 0,
+      "overdue": 0
+    },
+    "grantAttempts": 0
+  },
+  "liveReadOnlyAfterDeployment": {
+    "checkedAt": "2026-11-09T17:16:06.570Z",
+    "switches": [
+      {
+        "host": "192.168.0.4",
+        "ok": true,
+        "durationMs": 921,
+        "hosts": 107,
+        "neighbors": 6,
+        "version": "7.24.5 (stable)"
+      },
+      {
+        "host": "192.168.0.6",
+        "ok": true,
+        "durationMs": 775,
+        "hosts": 118,
+        "neighbors": 31,
+        "version": "7.24.5 (stable)"
+      },
+      {
+        "host": "192.168.0.8",
+        "ok": true,
+        "durationMs": 892,
+        "hosts": 112,
+        "neighbors": 26,
+        "version": "7.24.5 (stable)"
+      },
+      {
+        "host": "192.168.0.5",
+        "ok": true,
+        "durationMs": 916,
+        "hosts": 105,
+        "neighbors": 16,
+        "version": "7.24.5 (stable)"
+      },
+      {
+        "host": "192.168.0.7",
+        "ok": true,
+        "durationMs": 745,
+        "hosts": 117,
+        "neighbors": 30,
+        "version": "7.24.5 (stable)"
+      }
+    ],
+    "aps": {
+      "total": 75,
+      "online": 74,
+      "duplicateOnlineIps": []
+    },
+    "grantAttempts": 0
+  },
+  "openIncidents": [
+    {
+      "issue": "7 DHCP conflict leases",
+      "status": "retained, no new conflict proven, source attribution pending",
+      "owner": "network operations"
+    },
+    {
+      "issue": "10 historical scope records",
+      "status": "legacyBlocked, not auto-deleted",
+      "owner": "application operations"
+    },
+    {
+      "issue": "historical expired session associated with offline AC LR",
+      "status": "intermittent reconnect failure; 601 prior retries, no Controller station/native grant; retained for offline-device reconciliation",
+      "owner": "network and application operations"
+    }
+  ]
+}

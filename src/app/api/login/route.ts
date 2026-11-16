@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { isVideoWatched } from '@/lib/redis';
 import { hasPublishedGate, parseDevice, PortalContextError, requiresSignedPortalSession, resolvePortalAccess } from '@/lib/attendance/runtime';
 import { normalizeRedirectUrl, resolvePortalFallbackUrl } from '@/lib/redirect-url';
+import { buildLegacyHotspotLoginRedirect } from '@/lib/network/legacy-hotspot-redirect';
 
 import {GuestClientPendingError,GuestPortalChangedError} from '@/lib/network/campaign-hotspot-policy';
 import {changedPortalResponse} from '@/lib/network/portal-connection-pending';
@@ -13,117 +14,6 @@ import {assertPortalRequestSource} from '@/lib/network/portal-source';
 import {createPortalRequestTiming} from '@/lib/portal-request-timing';
 
 export const dynamic = 'force-dynamic';
-
-function normalizeHostValue(value: string | undefined): string {
-  if (!value) {
-    return '';
-  }
-
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return '';
-  }
-
-  try {
-    const parsed = new URL(
-      /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`
-    );
-    return parsed.hostname.toLowerCase();
-  } catch {
-    return trimmed
-      .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
-      .replace(/\/.*$/, '')
-      .replace(/:\d+$/, '')
-      .trim()
-      .toLowerCase();
-  }
-}
-
-function isPrivateIpv4Host(hostname: string): boolean {
-  const match = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!match) {
-    return false;
-  }
-
-  const octets = match.slice(1).map((part) => Number(part));
-  if (octets.some((octet) => Number.isNaN(octet) || octet < 0 || octet > 255)) {
-    return false;
-  }
-
-  return (
-    octets[0] === 10 ||
-    (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
-    (octets[0] === 192 && octets[1] === 168) ||
-    octets[0] === 127
-  );
-}
-
-function isIpv4Host(hostname: string): boolean {
-  return /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname);
-}
-
-function addTrustedHostVariants(target: Set<string>, rawHost: string | undefined): void {
-  const host = normalizeHostValue(rawHost);
-  if (!host) {
-    return;
-  }
-
-  target.add(host);
-
-  if (isIpv4Host(host) || host === 'localhost') {
-    return;
-  }
-
-  const baseHost = host.startsWith('www.') ? host.slice(4) : host;
-  if (baseHost) {
-    target.add(baseHost);
-  }
-
-  if (baseHost && !baseHost.startsWith('hotspot.')) {
-    target.add(`hotspot.${baseHost}`);
-  }
-}
-
-function getTrustedHotspotHosts(): Set<string> {
-  const trustedHosts = new Set<string>();
-
-  addTrustedHostVariants(trustedHosts, process.env.NEXT_PUBLIC_APP_URL);
-
-  addTrustedHostVariants(trustedHosts, process.env.MIKROTIK_HOST || process.env.MIKROTIK_IP);
-  addTrustedHostVariants(
-    trustedHosts,
-    process.env.HOTSPOT_DNS_NAME || process.env.MIKROTIK_HOTSPOT_DNS_NAME
-  );
-
-  return trustedHosts;
-}
-
-function buildHotspotLoginRedirect(
-  rawUrl: string,
-  finalRedirect: string,
-  trustedHosts: Set<string>
-): string | null {
-  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
-    return null;
-  }
-
-  try {
-    const loginUrl = new URL(rawUrl);
-    const hostname = loginUrl.hostname.toLowerCase();
-
-    const isTrustedHost =
-      trustedHosts.has(hostname) || hostname === 'localhost' || isPrivateIpv4Host(hostname);
-
-    if (!isTrustedHost) {
-      return null;
-    }
-
-    loginUrl.searchParams.set('dst', finalRedirect);
-    return loginUrl.toString();
-  } catch {
-    return null;
-  }
-}
 
 export async function POST(req: NextRequest) {
   const timing=createPortalRequestTiming('login');
@@ -162,7 +52,6 @@ export async function POST(req: NextRequest) {
     const unifiRequest = isUnifiPortalRequest(portalSessionId, unifiSite);
     if (unifiRequest && (!portalSessionId || !mac)) throw new CampaignHotspotError('Signed UniFi portal session required');
     if(unifiRequest)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
-    const requestRedirectUrl = normalizeRedirectUrl(firstString(body?.redirectUrl));
 
     if (!mac && !trial && !linkLogin) {
       return NextResponse.json(
@@ -187,7 +76,10 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: false, error: 'Video not watched' }, { status: 403 });
       }
     }
-    if (runtime.attendanceSession && hasPublishedGate(runtime.layout, 'attendance_gate', runtime.device) && !runtime.isAlreadyRegistered && !(await hasAttendanceGuestSkip(runtime.portalSessionId))) {
+    if(runtime.strictMeetingAttendanceRequired&&!runtime.isAlreadyRegistered&&!runtime.isGuest){
+      return NextResponse.json({success:false,error:'Attendance registration required'},{status:403,headers:{'Cache-Control':'no-store'}});
+    }
+    if (runtime.attendanceSession && hasPublishedGate(runtime.layout, 'attendance_gate', runtime.device) && !runtime.isAlreadyRegistered && !runtime.strictMeetingAttendanceRequired && !(await hasAttendanceGuestSkip(runtime.portalSessionId))) {
       return NextResponse.json({ success: false, error: 'Attendance registration required' }, { status: 403 });
     }
 
@@ -218,15 +110,12 @@ export async function POST(req: NextRequest) {
     // Always return users to configured portal/campaign redirect after authorization.
     // Never send them back to raw trial/link-login URLs (can be OS connectivity pages).
     const finalRedirect =
-      requestRedirectUrl ||
       normalizeRedirectUrl(campaign?.redirectUrl) ||
       resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL);
 
     if (unifiAuthorization) return NextResponse.json({ success: true, data: unifiAuthorization });
 
-    const trustedHosts = getTrustedHotspotHosts();
-
-    const trialRedirect = buildHotspotLoginRedirect(trial, finalRedirect, trustedHosts);
+    const trialRedirect = await buildLegacyHotspotLoginRedirect(trial, finalRedirect, mac);
     if (trialRedirect) {
       return NextResponse.json({
         success: true,
@@ -234,7 +123,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const linkLoginRedirect = buildHotspotLoginRedirect(linkLogin, finalRedirect, trustedHosts);
+    const linkLoginRedirect = await buildLegacyHotspotLoginRedirect(linkLogin, finalRedirect, mac);
     if (linkLoginRedirect) {
       return NextResponse.json({
         success: true,

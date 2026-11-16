@@ -22,10 +22,13 @@ README.md
 *.p12
 *.pfx
 deploy/certs
+deploy/**
+!deploy/hotspot-entry.mjs
 
 # Local backups and generated reports are not application source.
 Backup WifiMarketing
 *.sql
+!prisma/migrations/**/migration.sql
 *.backup
 *.rsc
 *.tar.gz

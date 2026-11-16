@@ -1,12 +1,12 @@
 import {beforeEach,it,expect,vi} from 'vitest';
 const m=vi.hoisted(()=>({read:vi.fn(),publish:vi.fn()}));
-vi.mock('@/lib/network/unifi-association-hints',()=>({publishAssociationHints:m.publish}));
+vi.mock('@/lib/network/unifi-association-hints',()=>({mergeAssociationHints:m.publish}));
 vi.mock('@/lib/network/ap-ssh',()=>({readManagedApRoamingStations:m.read}));
 import {observeRoamingAps,mergeRoamingObservations} from '@/lib/network/roaming-ap-observer';
 const mac='aa:bb:cc:dd:ee:ff',ap='22:33:44:55:66:88';
 const row=()=>({mac,ap_mac:ap,essid:'Open',wlanconf_id:'w1',is_wired:false,is_guest:true,apControlVerified:true});
 const request=vi.fn();const client={siteRequest:request};
-beforeEach(()=>{vi.resetAllMocks();delete process.env.UNIFI_ROAMING_OBSERVER_APS;m.read.mockResolvedValue([row()]);request.mockImplementation(async path=>({data:path==='stat/device'?[{type:'uap',state:1,mac:ap,ip:'192.168.0.17',vap_table:[]}]:[{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]}));});
+beforeEach(()=>{vi.resetAllMocks();delete process.env.UNIFI_ROAMING_OBSERVER_APS;delete process.env.UNIFI_ROAMING_OBSERVER_SLOW_APS;m.read.mockResolvedValue([row()]);request.mockImplementation(async path=>({data:path==='stat/device'?[{type:'uap',state:1,mac:ap,ip:'192.168.0.17',vap_table:[]}]:[{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]}));});
 it('makes no requests when the pilot is disabled',async()=>{expect(await observeRoamingAps(client,'c','s')).toEqual({stations:[],read:0,failed:0});expect(request).not.toHaveBeenCalled()});
 it('reads only the configured adopted AP and requires an existing SSH pin',async()=>{process.env.UNIFI_ROAMING_OBSERVER_APS=ap;expect(await observeRoamingAps(client,'c','s')).toMatchObject({read:1,failed:0,stations:[row()]});expect(m.read).toHaveBeenCalledWith(expect.objectContaining({apMac:ap,host:'192.168.0.17',requirePinned:true}))});
 it.each(['bad;host','22:33:44:55:66:01,22:33:44:55:66:02,22:33:44:55:66:03,22:33:44:55:66:04,22:33:44:55:66:05'])('refuses malformed or excessive pilot scopes without SSH',async value=>{process.env.UNIFI_ROAMING_OBSERVER_APS=value;expect((await observeRoamingAps(client,'c','s')).failed).toBe(1);expect(m.read).not.toHaveBeenCalled()});
@@ -37,5 +37,40 @@ it('publishes AP hints gathered by the existing fleet read, including clients no
  process.env.UNIFI_ROAMING_OBSERVER_APS=ap;
  const hint={mac,apMac:ap,wlanId:'w1',ssid:'Open',observedAt:Date.now(),uptime:0};
  m.read.mockImplementation(async input=>{input.collectAssociationHints([hint]);return [];});
- expect(await observeRoamingAps(client,'c','s')).toMatchObject({read:1,failed:0});expect(m.publish).toHaveBeenCalledWith('c','s',[hint]);
+ expect(await observeRoamingAps(client,'c','s')).toMatchObject({read:1,failed:0});expect(m.publish).toHaveBeenCalledWith('c','s',ap,[hint]);
+});
+
+it('publishes a pinned AP arrival before an unrelated slow AP finishes the fleet sweep',async()=>{
+ process.env.UNIFI_ROAMING_OBSERVER_APS='all';
+ const second='22:33:44:55:66:99',hint={mac,apMac:ap,wlanId:'w1',ssid:'Open',observedAt:Date.now()};
+ request.mockImplementation(async path=>({data:path==='stat/device'?[ap,second].map(mac=>({type:'uap',state:1,mac,ip:'192.168.0.17',vap_table:[{is_guest:true}]})):[{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]}));
+ process.env.UNIFI_ROAMING_OBSERVER_SLOW_APS=second;
+ let finishSlow!:()=>void;const slow=new Promise<void>(resolve=>{finishSlow=resolve;});
+ m.read.mockImplementation(async input=>{if(input.apMac===second){await slow;return [];}input.collectAssociationHints([hint]);return [];});
+ const sweep=observeRoamingAps(client,'c','s');
+ try{await vi.waitFor(()=>expect(m.publish).toHaveBeenCalledWith('c','s',ap,[hint]),{timeout:100});}
+ finally{finishSlow();await sweep;}
+});
+it('retains prior AP hints when a later radio audit fails after collecting snapshot hints',async()=>{
+ process.env.UNIFI_ROAMING_OBSERVER_APS=ap;
+ m.read.mockImplementation(async input=>{input.collectAssociationHints([{mac,apMac:ap,wlanId:'w1',ssid:'Open',observedAt:Date.now()}]);throw Error('control socket deadline');});
+ expect(await observeRoamingAps(client,'c','s')).toEqual({stations:[],read:0,failed:1});
+ expect(m.publish).not.toHaveBeenCalled();
+});
+
+it('extends only explicitly selected observer APs to ten seconds and keeps other APs at six seconds',async()=>{
+ process.env.UNIFI_ROAMING_OBSERVER_APS='all';process.env.UNIFI_ROAMING_OBSERVER_SLOW_APS=ap;
+ const other='22:33:44:55:66:99';
+ request.mockImplementation(async path=>({data:path==='stat/device'?[ap,other].map(mac=>({type:'uap',state:1,mac,ip:'192.168.0.17',vap_table:[{is_guest:true}]})):[{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]}));
+ expect(await observeRoamingAps(client,'c','s')).toMatchObject({read:2,failed:0});
+ expect(m.read).toHaveBeenCalledWith(expect.objectContaining({apMac:ap,deadlineMs:10000,requirePinned:true}));
+ expect(m.read).toHaveBeenCalledWith(expect.objectContaining({apMac:other,deadlineMs:6000,requirePinned:true}));
+});
+it.each(['all','bad;host','22-33-44-55-66-88','AA:BB:CC:DD:EE:FF',ap+',',ap+',,'+ap,[ap,ap,ap,ap,ap].join(','),ap+','+ap])('rejects malformed or excessive slow observer scope before Controller or SSH work: %s',async value=>{
+ process.env.UNIFI_ROAMING_OBSERVER_APS=ap;process.env.UNIFI_ROAMING_OBSERVER_SLOW_APS=value;
+ expect(await observeRoamingAps(client,'c','s')).toEqual({stations:[],read:0,failed:1});expect(request).not.toHaveBeenCalled();expect(m.read).not.toHaveBeenCalled();expect(m.publish).not.toHaveBeenCalled();
+});
+it('does not change an AP deadline when a different valid AP is selected as slow',async()=>{
+ process.env.UNIFI_ROAMING_OBSERVER_APS=ap;process.env.UNIFI_ROAMING_OBSERVER_SLOW_APS='74:ac:b9:69:68:98';
+ await observeRoamingAps(client,'c','s');expect(m.read).toHaveBeenCalledWith(expect.objectContaining({apMac:ap,deadlineMs:6000}));
 });

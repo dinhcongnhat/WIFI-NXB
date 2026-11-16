@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { authenticatedFetch } from '@/lib/api';
 import { useAuth } from '@/components/auth/AuthProvider';
 import {

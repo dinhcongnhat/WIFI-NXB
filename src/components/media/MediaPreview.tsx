@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 export function MediaPreview({ src, type, alt = 'Media preview', className = '' }: { src: string; type?: 'image' | 'video'; alt?: string; className?: string }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);

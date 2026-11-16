@@ -337,10 +337,9 @@ export const events = withPermission("read", async (req: NextRequest) => {
   for (const t of targets) {
     const meta: any = t.metadata || {};
     const lastSeen = t.lastSeenAt ? new Date(t.lastSeenAt).getTime() : 0;
-    const isOffline =
-      t.status === "offline" ||
-      t.status === "source-unavailable" ||
-      (lastSeen > 0 && now - lastSeen > 95000);
+    // A failed polling source and an old sample prove that monitoring is stale,
+    // not that the managed device itself is offline. Keep those states separate.
+    const isOffline = t.status === "offline";
 
     if (isOffline) {
       const clock = Math.floor((lastSeen || now - 60000) / 1000);
@@ -358,8 +357,13 @@ export const events = withPermission("read", async (req: NextRequest) => {
       }
     }
 
+    const isFreshOnlineSample =
+      t.status === "online" &&
+      lastSeen > 0 &&
+      now - lastSeen >= 0 &&
+      now - lastSeen <= 95000;
     const cpu = meta?.metrics?.["cpu.percent"];
-    if (typeof cpu === "number" && cpu > 80 && now >= windowStart && now <= windowEnd) {
+    if (isFreshOnlineSample && typeof cpu === "number" && cpu > 80 && now >= windowStart && now <= windowEnd) {
       const clock = Math.floor(now / 1000);
       syntheticProblems.push({
         eventid: `cpu_${t.id}`,
@@ -374,7 +378,7 @@ export const events = withPermission("read", async (req: NextRequest) => {
     }
 
     const mem = meta?.metrics?.["memory.percent"];
-    if (typeof mem === "number" && mem > 85 && now >= windowStart && now <= windowEnd) {
+    if (isFreshOnlineSample && typeof mem === "number" && mem > 85 && now >= windowStart && now <= windowEnd) {
       const clock = Math.floor(now / 1000);
       syntheticProblems.push({
         eventid: `mem_${t.id}`,
@@ -420,10 +424,10 @@ export const events = withPermission("read", async (req: NextRequest) => {
       problems: syntheticProblems,
       history: [...syntheticProblems, ...syntheticHistory],
       stateAsOf: "current",
-            stateNote: "Trạng thái hiện tại, không phải ảnh chụp lịch sử của khoảng thời gian đã chọn.",
+      stateNote: "Zabbix API không khả dụng; đang dùng dữ liệu cục bộ gần nhất. Lịch sử và trạng thái sự cố từ Zabbix chưa đầy đủ; dữ liệu cũ hoặc mất nguồn không được tính thành thiết bị ngoại tuyến.",
     },
-    quality: "fresh",
-    source: "direct",
+    quality: "degraded",
+    source: "local-fallback",
   });
 });
 export const acknowledge = withPermission(

@@ -1,0 +1,82 @@
+{
+  "release": "wifimarketing:reset1330-final2-20261111",
+  "timeZone": "Asia/Ho_Chi_Minh",
+  "migration": {
+    "at": "2026-11-11T05:56:15.598Z",
+    "changed": 145,
+    "from": "14:00",
+    "to": "13:30",
+    "nightly": "00:59",
+    "consentExpiryEpochAndNativeRightsPreserved": true,
+    "concurrentApUpdates": 1,
+    "noNativeGrantOrRevoke": true,
+    "noClientResetPerformed": true
+  },
+  "runtime": {
+    "at": "2026-11-11T06:01:29.412Z",
+    "resetTimes": [
+      "00:59",
+      "13:30"
+    ],
+    "nextBoundary": "2026-11-11T06:30:00.000Z",
+    "future1330": 146,
+    "future1400": 0,
+    "pulses": {
+      "blocking": 0,
+      "overdue": 0
+    },
+    "sessionWorker": {
+      "status": "needs-attention",
+      "lastRunAt": "2026-11-11T06:01:06.781Z",
+      "revoked": 0,
+      "released": 0,
+      "waiting": 6,
+      "blocked": 0,
+      "legacyBlocked": 10,
+      "failed": 0,
+      "authorizing": 0,
+      "deferred": 306,
+      "queuePending": 0,
+      "queueOldestAt": null,
+      "queueOldestAgeMs": 0,
+      "adopted": 0,
+      "adoptionPending": 0,
+      "adoptionPresentPending": 0,
+      "failureStages": {
+        "adoption": 0,
+        "policy": 0,
+        "retarget": 0,
+        "release": 0,
+        "expire": 0,
+        "native-revoke": 0,
+        "native-readback": 0,
+        "cache-cleanup": 0,
+        "reconnect": 0
+      },
+      "failureReasons": {
+        "unknown-station": 0,
+        "ap-timeout": 0,
+        "controller-timeout": 0,
+        "revoke-readback": 0,
+        "controller-refused": 0,
+        "other": 0
+      }
+    }
+  },
+  "health": {
+    "backendHttp": 200,
+    "frontendHttp": 200
+  },
+  "tests": {
+    "sessionAndZabbix": 161,
+    "capport": 24,
+    "latestMonitoringAndSchedule": 91,
+    "typecheck": "passed",
+    "build": "passed"
+  },
+  "remainingMonitoringIssues": [
+    "10 legacy scope records remain separately flagged; not new reset failures",
+    "Physical 100 Mbps AP uplink requires cabling/PoE inspection",
+    "Secure remote syslog ingestion still requires deployment"
+  ]
+}

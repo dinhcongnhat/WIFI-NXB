@@ -1,6 +1,6 @@
 services:
   backend:
-    image: ${APP_IMAGE:-wifimarketing:local}
+    image: ${BACKEND_IMAGE:-${APP_IMAGE:-wifimarketing:local}}
     build:
       context: .
       dockerfile: Dockerfile
@@ -20,7 +20,7 @@ services:
       - minio
 
   frontend:
-    image: ${APP_IMAGE:-wifimarketing:local}
+    image: ${FRONTEND_IMAGE:-${APP_IMAGE:-wifimarketing:local}}
     build:
       context: .
       dockerfile: Dockerfile
@@ -37,6 +37,34 @@ services:
     command: npm run start:frontend
     depends_on:
       - backend
+      - minio
+
+  media-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.media-worker
+    image: ${MEDIA_WORKER_IMAGE:-wifimarketing-media-worker:local}
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      MEDIA_WORK_DIRECTORY: /work
+      UV_THREADPOOL_SIZE: "2"
+      OMP_NUM_THREADS: "2"
+      MONITOR_PROCESS_ENABLED: "false"
+    cpus: 2
+    mem_limit: 2g
+    pids_limit: 128
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - mediawork:/work
+    stop_grace_period: 35s
+    depends_on:
+      - postgres
       - minio
 
   hotspot-entry:
@@ -99,3 +127,4 @@ volumes:
   pgdata:
   redisdata:
   miniodata:
+  mediawork:

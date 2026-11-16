@@ -9,10 +9,14 @@ import { AttendanceInputError } from '@/lib/attendance/session-validation';
 import { effectiveDurationSeconds, normalizedMac } from '@/lib/attendance/observations';
 import { readMeetingSettings } from '@/lib/attendance/meeting-settings';
 export const dynamic='force-dynamic';
+function publicRegistration<T extends {identityKey?: unknown}>(registration:T){
+  const {identityKey:_identityKey,...visible}=registration;
+  return visible;
+}
 async function handleGET(req:NextRequest,{params: routeParams}:{params:Promise<{id:string}>}){
   const params = await routeParams;
   const registrations=await prisma.attendanceRegistration.findMany({where:{sessionId:params.id},orderBy:{createdAt:'desc'},include:{intervals:{orderBy:{joinedAt:'desc'}},deviceHistories:{orderBy:{createdAt:'desc'}}}});
-  return NextResponse.json({success:true,data:registrations});
+  return NextResponse.json({success:true,data:registrations.map(publicRegistration)});
 }
 async function handlePATCH(req:NextRequest,{params: routeParams}:{params:Promise<{id:string}>}){
   const params = await routeParams;
@@ -54,7 +58,7 @@ async function handlePATCH(req:NextRequest,{params: routeParams}:{params:Promise
       return tx.attendanceRegistration.update({where:{id:reg.id},data});
     });
     await broadcastSessionUpdate(params.id,{type:'REGISTRATION_UPDATED',registrationId:updated.id});
-    return NextResponse.json({success:true,data:updated});
+    return NextResponse.json({success:true,data:publicRegistration(updated)});
   }catch(error){
     if(error instanceof AttendanceInputError)return NextResponse.json({success:false,error:error.message},{status:error.status});
     console.error('[attendance registration]',error);

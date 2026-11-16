@@ -1,4 +1,6 @@
-import {runCampaignHotspotTick} from '@/lib/network/campaign-hotspot-worker';
+import {Prisma} from '@prisma/client';
+import {validateCampaignRedirectPolicy,CampaignRedirectPolicyError} from '@/lib/campaign-redirect-policy';
+import {campaignSaveSync} from '@/lib/network/campaign-save-sync';
 export const dynamic = 'force-dynamic';
 import { withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
@@ -52,8 +54,9 @@ async function handlePOST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { name, ssid, templateId, startTime, endTime, active, portalEnabled, redirectUrl, wlanConfId, unifiSite } = body;
+    const { name, ssid, templateId, startTime, endTime, active, portalEnabled, redirectUrl, redirectPolicy, wlanConfId, unifiSite } = body;
     const normalizedRedirectUrl = normalizeRedirectUrl(redirectUrl);
+    const normalizedRedirectPolicy = validateCampaignRedirectPolicy(redirectPolicy);
     const hasRedirectInput =
       (typeof redirectUrl === 'string' && redirectUrl.trim().length > 0) ||
       (redirectUrl !== undefined && redirectUrl !== null && typeof redirectUrl !== 'string');
@@ -82,17 +85,20 @@ async function handlePOST(req: NextRequest) {
         endTime: new Date(endTime),
         active: active ?? true,
         portalEnabled: portalEnabled ?? false,
-        redirectUrl: normalizedRedirectUrl,
+        redirectUrl: normalizedRedirectPolicy?.targets[0].url ?? normalizedRedirectUrl,
+        ...(normalizedRedirectPolicy ? {redirectPolicy: normalizedRedirectPolicy as unknown as Prisma.InputJsonValue} : {}),
         wlanConfId: target?.wlanConfId || wlanConfId || null,
         unifiSite: target?.unifiSite || unifiSite || 'default',
       },
       include: { template: { select: { id: true, name: true } } },
     });
 
-    const sync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?await runCampaignHotspotTick():undefined;
+    const sync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?await campaignSaveSync():undefined;
     const portalSync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?(sync?.siteReady[campaign.unifiSite||'default']?'ready':'pending'):undefined;
-    return NextResponse.json({ success: true, data: campaign, portalSync }, { status: 201 });
+    const destinationSync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?(sync?.destinationReady?.[campaign.unifiSite||'default']?'ready':'pending'):undefined;
+    return NextResponse.json({ success: true, data: campaign, portalSync, destinationSync }, { status: 201 });
   } catch (error) {
+    if (error instanceof CampaignRedirectPolicyError) return NextResponse.json({success:false,error:error.message},{status:400});
     if (error instanceof CampaignHotspotError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     console.error('Campaigns POST error:', error);
     return NextResponse.json(

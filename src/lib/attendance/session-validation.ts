@@ -40,15 +40,22 @@ export function validateSessionInput(body: Record<string, unknown>, current?: Re
     nameFieldKey: requiredString(value.nameFieldKey, 'trường tên'), idFieldKey: requiredString(value.idFieldKey, 'trường định danh'),
     dialogTitle: requiredString(value.dialogTitle, 'tiêu đề'), dialogDescription: nullableString(value.dialogDescription, 'mô tả'), confirmButtonText: requiredString(value.confirmButtonText, 'nút xác nhận'), successMessage: requiredString(value.successMessage, 'thông báo thành công') };
 }
-export async function validateSessionRelations(db: Pick<PrismaClient, 'attendanceSession' | 'campaign' | 'template'> & Partial<Pick<PrismaClient,'systemSetting'>>, data: ReturnType<typeof validateSessionInput>, current?: Record<string, any>, attendanceEnabled=true) {
+export async function validateSessionRelations(db: Pick<PrismaClient, 'attendanceSession' | 'campaign' | 'template'> & Partial<Pick<PrismaClient,'systemSetting'>>, data: ReturnType<typeof validateSessionInput>, current?: Record<string, any>, attendanceEnabled=true, manageRoomWifi=false) {
+  if(manageRoomWifi && ['READY','ACTIVE'].includes(data.status) && !attendanceEnabled) throw new AttendanceInputError('Bật điểm danh trước khi lưu sẵn sàng hoặc kích hoạt WiFi phòng họp.');
   const campaign = data.campaignId ? await db.campaign.findUnique({ where: { id: data.campaignId }, include: { template: { include: { publishedRevision: true } } } }) : null;
   if (data.campaignId && !campaign) throw new AttendanceInputError('Không tìm thấy chiến dịch.');
   const direct = data.templateId ? await db.template.findUnique({ where: { id: data.templateId }, include: { publishedRevision: true } }) : null;
   if (data.templateId && !direct) throw new AttendanceInputError('Không tìm thấy mẫu trực tiếp.');
-  // Only new activation (or changing an active meeting's template) needs the publication gate.
-  if (attendanceEnabled && data.status === 'ACTIVE' && (current?.attendanceEnabled===false || current?.status !== 'ACTIVE' || current?.templateId !== data.templateId || current?.campaignId !== data.campaignId)) {
+  // READY reserves an immediately usable attendance portal, including early registration.
+  if (attendanceEnabled && ['READY','ACTIVE'].includes(data.status) && (current?.attendanceEnabled===false || current?.status !== data.status || current?.templateId !== data.templateId || current?.campaignId !== data.campaignId)) {
     const template = direct || campaign?.template;
-    if (!template?.publishedRevision || !isAttendanceTemplateReady(template.publishedRevision.layoutJson)) throw new AttendanceInputError('Hãy xuất bản mẫu có bố cục Điểm danh họp trước khi kích hoạt.');
+    if (!template?.publishedRevision || !isAttendanceTemplateReady(template.publishedRevision.layoutJson)) throw new AttendanceInputError('Hãy xuất bản mẫu có bố cục Điểm danh họp trước khi lưu sẵn sàng hoặc kích hoạt.');
+  }
+  if (manageRoomWifi && ['READY','ACTIVE'].includes(data.status)) {
+    const reserved = await db.attendanceSession.findMany({where:{...(current?.id?{id:{not:current.id}}:{}),unifiSite:data.unifiSite,ssid:data.ssid,status:{in:['READY','ACTIVE']}}});
+    for (const other of reserved) {
+      if(other.id!==current?.id && (await readMeetingSettings(db,other.id)).manageRoomWifi) throw new AttendanceInputError(`Buổi họp "${other.name}" đang giữ WiFi phòng họp. Hãy kết thúc buổi đó hoặc lưu buổi mới dưới dạng nháp.`,409);
+    }
   }
   if (attendanceEnabled && (data.status === 'READY' || data.status === 'ACTIVE')) {
     if(campaign && ((campaign.ssid && campaign.ssid!==data.ssid) || (campaign.unifiSite && campaign.unifiSite!==data.unifiSite)))throw new AttendanceInputError('SSID hoặc site của buổi họp không khớp chiến dịch. Chọn lại chiến dịch hoặc bỏ liên kết.');

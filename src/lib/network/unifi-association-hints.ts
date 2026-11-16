@@ -17,6 +17,38 @@ export async function publishAssociationHints(connectionId:string,site:string,ro
   await redis.set(key(connectionId,site),json,'EX',60);
  }catch{/* The existing roaming worker must keep operating if the hint index fails. */}
 }
+// Atomic across workers: replace only the completed AP, preserving other APs'
+// original observation times. Index TTL never extends a row's evidence age.
+const MERGE_AP_HINTS=`
+local incoming=cjson.decode(ARGV[1])
+local now=tonumber(ARGV[3])
+local rows={}
+local raw=redis.call('GET',KEYS[1])
+if raw and string.len(raw)<=1048576 then
+ local ok,old=pcall(cjson.decode,raw)
+ if ok and type(old)=='table' and old.version==1 and old.connectionId==incoming.connectionId and old.site==incoming.site and type(old.rows)=='table' and #old.rows<=8192 then
+  for _,row in ipairs(old.rows) do
+   if type(row)=='table' and row.apMac~=ARGV[2] and type(row.observedAt)=='number' and row.observedAt>=now-60000 and row.observedAt<=now+5000 then table.insert(rows,row) end
+  end
+ end
+end
+for _,row in ipairs(incoming.rows) do table.insert(rows,row) end
+if #rows>8192 then return 0 end
+incoming.rows=rows
+local encoded=cjson.encode(incoming)
+if string.len(encoded)>1048576 then return 0 end
+redis.call('SET',KEYS[1],encoded,'EX',60)
+return 1`;
+/** Publish a completed pinned AP read without waiting for the fleet sweep. */
+export async function mergeAssociationHints(connectionId:string,site:string,apMac:string,rows:AssociationHint[]):Promise<void>{
+ try{
+  const ap=normalizeMac(apMac),now=Date.now();if(!validMac(ap)||rows.length>MAX_ROWS)return;
+  const unique=new Map<string,AssociationHint>();
+  for(const value of rows){const v=hint(value,now);if(!v||v.apMac!==ap)continue;const id=[v.mac,v.wlanId,v.ssid].join('|');if(!unique.has(id)||unique.get(id)!.observedAt<v.observedAt)unique.set(id,v);}
+  const json=JSON.stringify({version:1,connectionId,site,rows:Array.from(unique.values())});if(Buffer.byteLength(json)>MAX_BYTES)return;
+  await redis.eval(MERGE_AP_HINTS,1,key(connectionId,site),json,ap,now);
+ }catch{/* Discovery remains optional; requests still require fresh AP evidence. */}
+}
 export async function readAssociationHints(connectionId:string,site:string,mac:string):Promise<AssociationHint[]>{
  try{
   const json=await redis.get(key(connectionId,site));if(typeof json!=='string'||Buffer.byteLength(json)>MAX_BYTES)return [];

@@ -27,6 +27,7 @@ export async function runUnifiExemptTick():Promise<void>{
      const targets=wlans.filter(w=>wlanName(w)===ssid&&w.is_guest===true&&ownership.wlans.some(o=>o.wlanId===w._id)&&matchCampaign(w,wlans,campaigns,site,new Date(),sites[0]));
      if(targets.length!==1)continue;const wlan=targets[0];if((station.wlanconf_id??station.wlan_id)&&(station.wlanconf_id??station.wlan_id)!==wlan._id)continue;
      const campaign=matchCampaign(wlan,wlans,campaigns,site,new Date(),sites[0])!;
+     if(campaign.id.startsWith('meeting_'))continue;
      try{
       const key=sessionKey({connectionId:connection.id,site,mac:device.mac});const saved=sessions.get(key);
       if(saved){

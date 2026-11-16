@@ -1,11 +1,14 @@
+import {hasMeetingGuestAdmission} from './meeting-guests';
 import {campaignResetEpoch} from '@/lib/network/campaign-reset-policy';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { signingSecret } from '@/lib/signing-secret';
 import { PrismaClient, type Prisma } from '@prisma/client';
 import { flowNode, GateScreenId, isTemplateDocumentV2, DeviceVariant, DEVICE_KEYS } from '@/lib/template-document';
 import {readMeetingSettings} from './meeting-settings';
 import {activateMeetingAttendanceLayout,createMeetingCampaign,hasConfiguredAttendanceTemplate,withMeetingCampaigns} from './meeting-campaign';
 import {resolvePortalFallbackUrl} from '@/lib/redirect-url';
 import { AttendanceSessionDto } from '@/types/attendance';
+import { meetingAttendanceComplete } from './meeting-access-policy';
 
 type RuntimeDb = Pick<PrismaClient, 'attendanceSession' | 'attendanceRegistration' | 'campaign' | 'template'> & Partial<Pick<PrismaClient,'systemSetting'>>;
 export interface NetworkContext { ssid?: string; apMac?: string; mac?: string; sessionId?: string; campaignId?: string; templateId?: string; unifiSite?: string; device?: DeviceVariant }
@@ -124,17 +127,20 @@ export async function resolvePortalRuntime(db: RuntimeDb, context: NetworkContex
   const meetingAttendance=!!attendanceSession && (!!campaign && 'meetingSessionId' in campaign || !isTemplateDocumentV2(publishedLayout));
   const invalidMeetingTemplate=!!attendanceSession && !!campaign && 'meetingSessionId' in campaign && !isAttendanceTemplateReady(publishedLayout);
   const layout=meetingAttendance && isAttendanceTemplateReady(publishedLayout)?activateMeetingAttendanceLayout(publishedLayout):publishedLayout;
-  const isAlreadyRegistered = attendanceSession && cleanMac(context.mac) ? !!(await db.attendanceRegistration.findFirst({ where: { sessionId: attendanceSession.id, primaryMac: cleanMac(context.mac) } })) : false;
+  const registration = attendanceSession && cleanMac(context.mac) ? await db.attendanceRegistration.findFirst({ where: { sessionId: attendanceSession.id, primaryMac: cleanMac(context.mac) } }) : null;
+  const strictMeetingAttendanceRequired=!!attendanceSession&&!!campaign&&'meetingSessionId' in campaign
+    &&(await readMeetingSettings(db,attendanceSession.id)).manageRoomWifi;
+  const isAlreadyRegistered = !!registration && !(strictMeetingAttendanceRequired&&!meetingAttendanceComplete(registration.status));
+  const isGuest=!isAlreadyRegistered&&!!attendanceSession&&await hasMeetingGuestAdmission(attendanceSession.id,cleanMac(context.mac));
   const effectiveTemplateId = template?.id || null;
   const publishedRevisionId = revision ? revision.id : null;
   const resetEpoch=context.unifiSite&&campaign?.id?await campaignResetEpoch(db,campaign.id,cleanMac(context.mac)):'';
   const portalSessionId = makePortalSessionId({ ...(resetEpoch?{resetEpoch}:{}),device, ssid: context.ssid?.trim() || '', apMac: cleanMac(context.apMac), mac: cleanMac(context.mac), unifiSite: context.unifiSite || '', attendanceSessionId: attendanceSession?.id || '', templateId: effectiveTemplateId || '', revisionId: publishedRevisionId || '', campaignId: campaign?.id || '' });
   const attendanceScopeExcluded=!!campaign && 'meetingSessionId' in campaign && !attendanceSession && !attendance.ambiguous && !meetingConflict;
-  return { attendanceSession, attendanceAmbiguous: attendance.ambiguous || meetingConflict || invalidMeetingTemplate, attendanceScopeExcluded, device, campaign, template, layout, isAlreadyRegistered, effectiveTemplateId, publishedRevisionId, portalSessionId };
+  return { attendanceSession, attendanceAmbiguous: attendance.ambiguous || meetingConflict || invalidMeetingTemplate, attendanceScopeExcluded, strictMeetingAttendanceRequired, isGuest, device, campaign, template, layout, isAlreadyRegistered, effectiveTemplateId, publishedRevisionId, portalSessionId };
 }
 interface PortalContext { resetEpoch?:string;device: DeviceVariant; ssid: string; apMac: string; mac: string; unifiSite: string; attendanceSessionId: string; templateId: string; revisionId: string; campaignId: string }
-const secret = () => process.env.JWT_SECRET || 'change-me-in-production';
-function signature(value: string): string { return createHmac('sha256', secret()).update(value).digest('base64url'); }
+function signature(value: string): string { return createHmac('sha256', signingSecret()).update(value).digest('base64url'); }
 function makePortalSessionId(context: PortalContext): string {
   const payload = Buffer.from(JSON.stringify(context)).toString('base64url');
   return `portal.${payload}.${signature(payload)}`;
@@ -143,9 +149,9 @@ export function readPortalSessionId(value: unknown): PortalContext | null {
   if (typeof value !== 'string' || value.length > 4096) return null;
   const [prefix, payload, supplied, extra] = value.split('.');
   if (prefix !== 'portal' || !payload || !supplied || extra) return null;
-  const expected = signature(payload);
-  if (expected.length !== supplied.length || !timingSafeEqual(Buffer.from(expected), Buffer.from(supplied))) return null;
   try {
+    const expected = signature(payload);
+    if (expected.length !== supplied.length || !timingSafeEqual(Buffer.from(expected), Buffer.from(supplied))) return null;
     const context = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     return ['ssid', 'apMac', 'mac', 'unifiSite', 'attendanceSessionId', 'templateId', 'revisionId', 'campaignId'].every(key => typeof context[key] === 'string') && DEVICE_KEYS.includes(context.device) && (context.resetEpoch===undefined||typeof context.resetEpoch==='string'&&/^[a-zA-Z\d_-]{1,100}$/.test(context.resetEpoch)) ? context : null;
   } catch { return null; }

@@ -1,0 +1,159 @@
+{
+  "release": "portal-redirect-performance-2026-11-10",
+  "image": "wifimarketing:redirect-policy-20261110-v2",
+  "imageId": "sha256:54b7f065b2751d2a2ea7c9672a388c1bef04825629d5acd16e161982b4b79bd8",
+  "deployed": true,
+  "features": {
+    "maxRedirectTargets": 3,
+    "modes": [
+      "single",
+      "per-device-session-rotation",
+      "Vietnam-time-schedule"
+    ],
+    "destinationEnforcement": "UniFi guest_access exact public hostnames",
+    "confirmedDestination": "stbook.vn",
+    "streamAssociationPerAp": true,
+    "slowBackgroundApBudgetMs": 10000,
+    "interactiveDeadlineChanged": false
+  },
+  "tests": {
+    "productionBuild": "passed",
+    "typecheck": "passed",
+    "isolatedSuite": {
+      "passed": 1473,
+      "skipped": 11,
+      "failed": 0
+    },
+    "isolatedRedis": {
+      "passed": 2
+    },
+    "browserImage": {
+      "passed": 12
+    },
+    "productionV2CampaignUI": {
+      "passed": 2,
+      "apisMocked": true
+    },
+    "v2ObserverRetest": {
+      "passed": 26,
+      "redisSkippedInNetworklessContainer": 2
+    }
+  },
+  "dhcp": {
+    "checkedAt": "2026-11-10T03:26:15.026Z",
+    "dhcpOptionBinding": "nxb-capport-114",
+    "temporaryRollbackPresent": false
+  },
+  "resetPolicyBaselineUnchanged": true,
+  "health": {
+    "checkedAt": "2026-11-10T03:27:57.136Z",
+    "workers": {
+      "campaign-hotspot:status": {
+        "enabled": true,
+        "status": "needs-attention",
+        "lastRunAt": "2026-11-10T03:27:52.695Z",
+        "campaigns": 2,
+        "managedSites": 1,
+        "blockedOwnership": 1,
+        "ambiguousWlans": 0,
+        "unreadySites": 0,
+        "portalDnsFailures": 0,
+        "portalSetupFailures": 0,
+        "destinationSyncFailures": 0,
+        "destinationReady": {
+          "default": true
+        },
+        "siteReady": {
+          "default": true
+        }
+      },
+      "campaign-roaming:status": {
+        "status": "healthy",
+        "lastRunAt": "2026-11-10T03:27:56.256Z",
+        "considered": 8,
+        "audited": 8,
+        "restored": 8,
+        "pending": 0,
+        "failed": 0,
+        "recoveryAttempted": 0,
+        "discoveryWaiting": 0,
+        "discoveryNudged": 0,
+        "observerReads": 73,
+        "observerFailed": 0,
+        "observedStations": 119,
+        "durationMs": 16881
+      },
+      "campaign-prewarm:status": {
+        "status": "healthy",
+        "lastRunAt": "2026-11-10T03:27:55.600Z",
+        "apReads": 73,
+        "apFailed": 0,
+        "considered": 0,
+        "queued": 0,
+        "confirmed": 9088,
+        "pending": 0,
+        "failed": 0,
+        "remaining": 0,
+        "durationMs": 312
+      },
+      "campaign-session:status": {
+        "status": "needs-attention",
+        "lastRunAt": "2026-11-10T03:27:55.433Z",
+        "revoked": 0,
+        "released": 0,
+        "waiting": 5,
+        "blocked": 0,
+        "legacyBlocked": 10,
+        "failed": 1,
+        "authorizing": 0,
+        "deferred": 298,
+        "queuePending": 0,
+        "queueOldestAt": null,
+        "queueOldestAgeMs": 0,
+        "adopted": 0,
+        "adoptionPending": 0,
+        "adoptionPresentPending": 0,
+        "failureStages": {
+          "adoption": 0,
+          "policy": 0,
+          "retarget": 0,
+          "release": 0,
+          "expire": 0,
+          "native-revoke": 0,
+          "native-readback": 0,
+          "cache-cleanup": 0,
+          "reconnect": 1
+        },
+        "failureReasons": {
+          "unknown-station": 0,
+          "ap-timeout": 0,
+          "controller-timeout": 0,
+          "revoke-readback": 0,
+          "controller-refused": 0,
+          "other": 1
+        }
+      },
+      "portal-grant:status": {
+        "enabled": true,
+        "status": "healthy",
+        "lastRunAt": "2026-11-10T03:27:56.480Z",
+        "pending": 0,
+        "pendingOldestAgeMs": 0,
+        "recoveryOldestAgeMs": 0,
+        "failed": 0
+      }
+    },
+    "pulses": {
+      "blocking": 0,
+      "overdue": 0
+    }
+  },
+  "limitations": [
+    "No fresh handset acceptance for photo IP 192.168.3.231; client absent during diagnostics",
+    "No measured live click-to-Internet P95/P99 acceptance",
+    "FQDN controller readback does not prove all AP application or complete destination website load",
+    "10 legacy scopes and 1 ownership guard remain open",
+    "Intermittent initial transport-timeout test failure not reproduced on final full run; root cause unconfirmed",
+    "Final session worker snapshot has failed=1 at reconnect; queuePending=0; not declared fully healthy"
+  ]
+}

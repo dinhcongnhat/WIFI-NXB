@@ -1,8 +1,12 @@
 'use client';
+import {TextEditingContext} from '@/components/renderer/EditableText';
+import type {FormattedText} from '@/lib/inline-text';
+import {flowNode} from '@/lib/template-document';
 import React, { useState, useRef, useEffect, useCallback, forwardRef, useImperativeHandle } from 'react';
 import DeviceFrame, { type DeviceFrameHandle } from './DeviceFrame';
 import DocumentRenderer from '@/components/renderer/DocumentRenderer';
 import { type TemplateDocumentV2, type DeviceVariant, type Viewport, type DesignNode, type DesignSection, type NodeLayout, type ScreenId, type PreviewTarget, clone, screenSurface, findNode, flattenNodes } from '@/lib/template-document';
+import type { AttendanceFormPreviewState } from '@/types';
 import { localDelta, resizeFromHandle, magneticLayout, type ResizeHandle } from '@/lib/cms/interaction';
 export interface CmsCanvasHandle { convertSection: (sectionId: string, change?: (section: DesignSection) => void) => void }
 interface CmsCanvasProps {
@@ -15,10 +19,11 @@ interface CmsCanvasProps {
   onUpdateText: (sectionId: string, nodeId: string, text: string) => void;
   onUndo: () => void; onRedo: () => void;
   onMeasuredFitZoom?: (zoom: number) => void;
+  attendancePreviewState?: AttendanceFormPreviewState;
 }
 const HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 const positions: Record<ResizeHandle, React.CSSProperties> = { nw: {left:-5,top:-5,cursor:'nwse-resize'}, n:{left:'50%',top:-5,cursor:'ns-resize'}, ne:{right:-5,top:-5,cursor:'nesw-resize'}, e:{right:-5,top:'50%',cursor:'ew-resize'}, se:{right:-5,bottom:-5,cursor:'nwse-resize'}, s:{left:'50%',bottom:-5,cursor:'ns-resize'}, sw:{left:-5,bottom:-5,cursor:'nesw-resize'}, w:{left:-5,top:'50%',cursor:'ew-resize'} };
-const CmsCanvas = forwardRef<CmsCanvasHandle, CmsCanvasProps>(function CmsCanvas({ document: doc, device, screen, previewTarget, viewport, zoom, mode, selectedNodeId, selectedNodeIds = [], selectedSectionId, onSelectNode, onSelectSection, onUpdateNodeLayout, onCommitGesture, onDeleteNode, onDuplicateNode, onUpdateText, onUndo, onRedo, onMeasuredFitZoom }, ref) {
+const CmsCanvas = forwardRef<CmsCanvasHandle, CmsCanvasProps>(function CmsCanvas({ document: doc, device, screen, previewTarget, viewport, zoom, mode, selectedNodeId, selectedNodeIds = [], selectedSectionId, onSelectNode, onSelectSection, onUpdateNodeLayout, onCommitGesture, onDeleteNode, onDuplicateNode, onUpdateText, onUndo, onRedo, onMeasuredFitZoom, attendancePreviewState = 'normal' }, ref) {
   const frame = useRef<DeviceFrameHandle>(null), container = useRef<HTMLDivElement>(null);
   const [frameWindow, setFrameWindow] = useState<Window | null>(null);
   const [transient, setTransient] = useState<TemplateDocumentV2 | null>(null);
@@ -191,15 +196,24 @@ const CmsCanvas = forwardRef<CmsCanvasHandle, CmsCanvasProps>(function CmsCanvas
     for (const win of [window, frameWindow]) if (win) { win.addEventListener('keydown', keyDown); win.addEventListener('keyup', keyUp); }
     return () => { for (const win of [window, frameWindow]) if (win) { win.removeEventListener('keydown', keyDown); win.removeEventListener('keyup', keyUp); } };
   }, [doc, device, screen, selectedNodeId, selectedNodeIds, mode, frameWindow, convertedDocument, onSelectNode, onCommitGesture, onDeleteNode, onDuplicateNode, onUndo, onRedo]);
+  const updateRichText=(id:string,field:string,value:FormattedText)=>{
+    const next=clone(doc);const v=next.variants[device];let target:DesignNode|undefined;
+    for(const section of screenSurface(v,screen).sections){const n=findNode(section.nodes,id);if(n)target=n;}
+    for(const key of ['video_gate','attendance_gate','announcement'] as const){const n=flowNode(v,key);if(n?.id===id){const core=screenSurface(v,key).sections.flatMap(s=>s.nodes).find(n=>n.element.type==='flow_content');if(core?.locked)return;target=n;}}
+    if(!target||target.locked)return;
+    const el=target.element as any;
+    if(!field.includes(':'))el[field]=value.text;
+    el.textFormatting={...el.textFormatting,[field]:value};onCommitGesture(next);
+  };
   const overlay = (node: DesignNode, section: DesignSection) => {
     if (mode !== 'edit') return null;
     const isMultiSelected = selectedNodeIds.includes(node.id);
     const selected = isMultiSelected || node.id === selectedNodeId;
-    return <div data-editor-overlay={node.id} style={{ position:'absolute', inset:0, outline:selected ? '2px solid #2563eb' : undefined, outlineOffset:0, zIndex:selected ? 30 : 20, cursor:node.locked ? 'not-allowed' : space ? 'grab' : selected ? 'move' : 'pointer', touchAction:'none' }}
+    return <div data-editor-overlay={node.id} style={{ position:'absolute', inset:0, pointerEvents:selected&&!node.locked&&['title','description','flow_content'].includes(node.element.type)?'none':undefined,outline:selected ? '2px solid #2563eb' : undefined, outlineOffset:0, zIndex:selected ? 30 : 20, cursor:node.locked ? 'not-allowed' : space ? 'grab' : selected ? 'move' : 'pointer', touchAction:'none' }}
       onClick={e => { e.stopPropagation(); onSelectNode(node.id, section.id, e.ctrlKey || e.metaKey || e.shiftKey); }} onPointerDown={e => startGesture(e, node, section)}
-      onDoubleClick={e => { if (!node.locked && (node.element.type === 'title' || node.element.type === 'description')) { e.stopPropagation(); setEditing({ nodeId: node.id, sectionId: section.id, text: node.element.content }); } }}>
-      {selected && <><span className="pointer-events-none absolute -top-6 left-0 whitespace-nowrap rounded bg-blue-600 px-1.5 py-0.5 text-[10px] text-white font-medium shadow-xs">{node.name} · {Math.round(node.layout.width)}×{Math.round(node.layout.height)}</span>{!node.locked && HANDLES.map(handle => <div key={handle} data-resize-handle={handle} aria-label={`Resize ${handle}`} style={{position:'absolute',width:10,height:10,background:'#fff',border:'2px solid #2563eb',borderRadius:2,...positions[handle]}} onPointerDown={e => startGesture(e, node, section, handle)} />)}</>}
-      {editing?.nodeId === node.id && <textarea autoFocus value={editing.text} aria-label="Sửa chữ trực tiếp" className="absolute inset-0 z-50 h-full w-full resize-none rounded border-2 border-blue-600 bg-white p-2 text-sm text-slate-900" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onChange={e => setEditing({ ...editing, text: e.target.value })} onBlur={() => { onUpdateText(editing.sectionId, editing.nodeId, editing.text); setEditing(null); }} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setEditing(null); } if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.currentTarget.blur(); }} />}
+      onDoubleClick={e=>{if(node.locked)return;e.stopPropagation();const root=e.currentTarget.parentElement;const fields=Array.from(root?.querySelectorAll<HTMLElement>('[data-rich-field]')||[]);const target=fields.find(el=>{const r=el.getBoundingClientRect();return e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;})||fields[0];target?.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,view:frameWindow||window}));}}>
+      {selected && <><span style={{pointerEvents:'auto',cursor:'move'}} onPointerDown={e=>startGesture(e,node,section)} className="absolute -top-6 left-0 whitespace-nowrap rounded bg-blue-600 px-1.5 py-0.5 text-[10px] text-white font-medium shadow-xs">{node.name} · {Math.round(node.layout.width)}×{Math.round(node.layout.height)}</span>{!node.locked && HANDLES.map(handle => <div key={handle} data-resize-handle={handle} aria-label={`Resize ${handle}`} style={{pointerEvents:'auto',position:'absolute',width:10,height:10,background:'#fff',border:'2px solid #2563eb',borderRadius:2,...positions[handle]}} onPointerDown={e => startGesture(e, node, section, handle)} />)}</>}
+
     </div>;
   };
   return <div ref={container} className={`relative flex h-full w-full overflow-auto bg-slate-100 ${space ? 'cursor-grab' : ''}`} style={{backgroundImage:'radial-gradient(circle at 1px 1px, #cbd5e1 1px, transparent 0)',backgroundSize:'20px 20px'}}
@@ -208,7 +222,7 @@ const CmsCanvas = forwardRef<CmsCanvasHandle, CmsCanvasProps>(function CmsCanvas
     onClick={() => { if (!dragging && !editing) { onSelectNode(null, null); onSelectSection(null); } }}>
     <div className="m-auto shrink-0 p-6 md:p-8" onClick={e => e.stopPropagation()}>
       <DeviceFrame ref={frame} device={device} viewport={viewport} zoom={zoom} title="Canvas thiết kế" onWindow={setFrameWindow}>
-        <DocumentRenderer document={shown} variant={device} viewport={viewport} mode={mode} screen={screen} previewTarget={previewTarget} renderNodeOverlay={overlay} onSelectNode={onSelectNode} selectedNodeId={selectedNodeId} />
+        <TextEditingContext.Provider value={mode==='edit'?updateRichText:null}><DocumentRenderer document={shown} variant={device} viewport={viewport} mode={mode} screen={screen} previewTarget={previewTarget} renderNodeOverlay={overlay} onSelectNode={onSelectNode} selectedNodeId={selectedNodeId} attendancePreviewState={attendancePreviewState} /></TextEditingContext.Provider>
         {guides && (() => { const el = sectionElement(guides.sectionId); if (!el) return null; const rect = el.getBoundingClientRect(); const section = surface.sections.find(s => s.id === guides.sectionId)!; const scale = viewport.width / section.width; return <div style={{position:'absolute',left:rect.left,top:rect.top + (frameWindow?.scrollY || 0),width:rect.width,height:rect.height,pointerEvents:'none',zIndex:50}}>{guides.x !== undefined && <div style={{position:'absolute',left:guides.x*scale,top:0,bottom:0,width:1,background:'#2563eb'}} />}{guides.y !== undefined && <div style={{position:'absolute',top:guides.y*scale,left:0,right:0,height:1,background:'#2563eb'}} />}</div>; })()}
       </DeviceFrame>
     </div>

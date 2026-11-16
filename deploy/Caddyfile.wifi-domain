@@ -21,6 +21,14 @@ https://wifi.nxbctqg.net {
 	}
 	log_append <portal_path {http.request.uri.path}
 	encode zstd gzip
+	# Portal HTML and connection responses must not retain an old bundle or epoch.
+	# Defer the override until upstream has written its response headers.
+	@portalFresh path /portal /portal/* /wifi /wifi/* /api/portal /api/connect /api/connect/* /api/captive
+	header @portalFresh {
+		>Cache-Control "private, no-store, no-cache, max-age=0, must-revalidate"
+		>Pragma "no-cache"
+		>Expires "0"
+	}
 	# Static wildcard certificate; renewal is managed by the operator.
 	tls /etc/caddy/certs/wifi.nxbctqg.net.fullchain.crt /etc/caddy/certs/wifi.nxbctqg.net.key
 

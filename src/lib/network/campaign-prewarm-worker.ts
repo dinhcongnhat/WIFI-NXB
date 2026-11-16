@@ -29,7 +29,7 @@ async function fleet(client:ReturnType<typeof hotspotClient>,connectionId:string
  await Promise.all(Array.from({length:Math.min(8,aps.length)},async()=>{while(index<aps.length){const ap=aps[index++];try{
   const username=mgmt.x_ssh_username??mgmt.ssh_username,password=mgmt.x_ssh_password??mgmt.ssh_password;
   if(typeof ap.ip!=='string'||typeof username!=='string'||typeof password!=='string')throw Error('Invalid managed AP connection');
-  const snapshot=await readManagedApSnapshot({connectionId,site,apMac:normalizeMac(ap.mac),host:ap.ip,username,password,requirePinned:true,deadlineMs:6000}) as Row;
+  const snapshot=await readManagedApSnapshot({connectionId,site,apMac:normalizeMac(ap.mac),host:ap.ip,username,password,requirePinned:true,deadlineMs:6000,priority:'background'}) as Row;
   if(!Array.isArray(snapshot.vap_table)||!Array.isArray(snapshot.guestAuthorizedMacs))throw Error('Invalid AP cache proof');
   const wlans=snapshot.vap_table.flatMap((v:Row)=>{const wlanId=mappedGuestWlan(v,ap.vap_table);return wlanId&&v.up===true&&v.state==='RUN'?[{wlanId,ssid:normalizeSsid(v.essid)}]:[];});
   result.aps.push({name:typeof ap.name==='string'?ap.name:'',apMac:normalizeMac(ap.mac),checkedAt:Date.now(),members:new Set(snapshot.guestAuthorizedMacs.map(normalizeMac)),wlans});

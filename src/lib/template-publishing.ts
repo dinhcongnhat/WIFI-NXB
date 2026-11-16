@@ -1,5 +1,7 @@
+import {validateStudioPresentation} from './puck/studio-types';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { COMPONENT_LABELS, DEVICE_KEYS, isTemplateDocumentV2, validMediaRef, validateDocument } from '@/lib/template-document';
+import {validateConnectCountdown} from './connect-countdown';
+import { COMPONENT_LABELS, DEVICES, DEVICE_KEYS, SCREEN_LABELS, isTemplateDocumentV2, validMediaRef, validateDocument, validateGateElementConfig } from '@/lib/template-document';
 import { normalizeLegacyMediaUrl } from '@/lib/minio';
 import { isTemplateConfig, normalizeTemplateConfigMedia } from '@/types';
 
@@ -34,15 +36,25 @@ function validateDraftStructure(value: Record<string, unknown>) {
   if (value.schemaVersion !== 2 || !object(value.variants) || !Array.isArray(value.brandColors)) fail();
   let count = 0;
   const media = (v: unknown) => { if (!object(v) || !Object.values(v).every(ref => validMediaRef(ref as Parameters<typeof validMediaRef>[0]))) fail(); };
-  const walk = (v: unknown, ids: Set<string>, depth = 0): void => {
+  const walk = (v: unknown, ids: Set<string>, device: keyof typeof DEVICES, depth = 0): void => {
     if (!object(v) || ++count > 2000 || depth > 10) return fail();
     if (typeof v.id !== 'string' || ids.has(v.id) || !object(v.element) || typeof v.element.type !== 'string' || !Object.hasOwn(COMPONENT_LABELS, v.element.type) || !object(v.layout)) return fail();
     if (v.element.type === 'flow_content' && !['video_gate', 'attendance_gate', 'announcement'].includes(v.element.screen as string)) return fail();
+    if(v.element.type==='connect_button'){
+      const errors=validateConnectCountdown(v.element);
+      if(errors.length)throw new PublishingError(400,errors[0],errors.map(message=>({severity:'error',message,variant:device,nodeId:v.id})));
+    }
+    if (v.element.type === 'video_gate' || v.element.type === 'attendance_gate') {
+      const gateErrors = validateGateElementConfig(v.element, SCREEN_LABELS[v.element.type], DEVICES[device].label);
+      if (gateErrors.length > 0) throw new PublishingError(400, gateErrors[0], gateErrors.map(message => ({ severity: 'error', message, variant: device, nodeId: v.id })));
+    }
+    const presentationErrors=validateStudioPresentation(v.studio);
+    if(presentationErrors.length)throw new PublishingError(400,presentationErrors[0]);
     ids.add(v.id);
     for (const key of ['x', 'y', 'width', 'height', 'rotation']) if (typeof v.layout[key] !== 'number' || !Number.isFinite(v.layout[key])) fail();
     if ((v.layout.width as number) <= 0 || (v.layout.height as number) <= 0) fail();
     media(v.media);
-    if (v.children !== undefined) { if (!Array.isArray(v.children)) return fail(); v.children.forEach(child => walk(child, ids, depth + 1)); }
+    if (v.children !== undefined) { if (!Array.isArray(v.children)) return fail(); v.children.forEach(child => walk(child, ids, device, depth + 1)); }
   };
   for (const device of DEVICE_KEYS) {
     const variant = (value.variants as Record<string, unknown>)[device];
@@ -52,9 +64,9 @@ function validateDraftStructure(value: Record<string, unknown>) {
     const ids = new Set<string>();
     for (const section of variant.sections) {
       if (!object(section) || !['flow', 'freeform'].includes(section.mode as string) || !Array.isArray(section.nodes) || ![section.width, section.height].every(n => typeof n === 'number' && Number.isFinite(n) && n > 0)) return fail();
-      section.nodes.forEach(node => walk(node, ids));
+      section.nodes.forEach(node => walk(node, ids, device));
     }
-    for (const node of Object.values(variant.flow)) if (node !== undefined && node !== null) walk(node, ids);
+    for (const node of Object.values(variant.flow)) if (node !== undefined && node !== null) walk(node, ids, device);
     if (variant.screens !== undefined) {
       if (!object(variant.screens)) return fail();
       for (const [screen, surface] of Object.entries(variant.screens)) {
@@ -62,7 +74,7 @@ function validateDraftStructure(value: Record<string, unknown>) {
         media(surface.backgroundMedia);
         for (const section of surface.sections) {
           if (!object(section) || !['flow', 'freeform'].includes(section.mode as string) || !Array.isArray(section.nodes) || ![section.width, section.height].every(n => typeof n === 'number' && Number.isFinite(n) && n > 0)) return fail();
-          section.nodes.forEach(node => walk(node, ids));
+          section.nodes.forEach(node => walk(node, ids, device));
         }
       }
     }

@@ -94,6 +94,7 @@ import { POST as createSession } from '@/app/api/attendance/sessions/route';
 import { PATCH as updateSession } from '@/app/api/attendance/sessions/[id]/route';
 import { runAttendanceMonitorTick } from '@/lib/attendance/monitor';
 import { OPEN_ENDED_MEETING_END_ISO } from '@/lib/attendance/session-validation';
+import { DEFAULT_FORM_FIELDS } from '@/lib/attendance/constants';
 import { MEETING_ROOM_APS, MEETING_ROOM_SSID } from '@/lib/attendance/meeting-settings';
 
 const req = (url: string, method = 'GET', body?: unknown) =>
@@ -125,6 +126,7 @@ describe('meeting attendance new policies (early check-in, break time, open-ende
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('PORTAL_SOURCE_BINDING_ENABLED','false');
     vi.useFakeTimers();
     mocks.settingsStore.clear();
     mocks.auth.mockReturnValue({ id: 'admin-1', username: 'admin', role: 'ADMIN' });
@@ -163,8 +165,13 @@ describe('meeting attendance new policies (early check-in, break time, open-ende
       return sessionState;
     });
 
+    mocks.db.attendanceRegistration.findMany.mockImplementation(async ({ where }: any) => {
+      if (!sessionState) return [];
+      return sessionState.registrations.filter((r: any) => !where?.sessionId || r.sessionId === where.sessionId);
+    });
     mocks.db.attendanceRegistration.findUnique.mockImplementation(async ({ where }: any) => {
       if (!sessionState) return null;
+      if (where?.id) return sessionState.registrations.find((r: any) => r.id === where.id) || null;
       const identity = where?.sessionId_identityValue?.identityValue;
       return sessionState.registrations.find((r: any) => r.identityValue === identity) || null;
     });
@@ -239,6 +246,7 @@ describe('meeting attendance new policies (early check-in, break time, open-ende
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it('allows creating an open-ended session without endTime, supports early portal check-in at 08:00 for an 08:30 meeting, pauses during a 15m break, and verifies 08:30-12:00 when ended retroactively in the evening', async () => {
@@ -259,6 +267,8 @@ describe('meeting attendance new policies (early check-in, break time, open-ende
     const createRes = await createSession(
       req('/api/attendance/sessions', 'POST', {
         name: 'Hội nghị Giao ban',
+        formSchema:[...DEFAULT_FORM_FIELDS,{id:'employee_code',type:'text',label:'Mã nhân viên',required:true}],
+        idFieldKey:'employee_code',
         location: 'Phòng họp Tầng 11',
         templateId: 'tpl-meeting',
         ssid: MEETING_ROOM_SSID,
@@ -424,6 +434,8 @@ describe('meeting attendance new policies (early check-in, break time, open-ende
     await createSession(
       req('/api/attendance/sessions', 'POST', {
         name: 'Họp Kiểm thử Biên',
+        formSchema:[...DEFAULT_FORM_FIELDS,{id:'employee_code',type:'text',label:'Mã nhân viên',required:true}],
+        idFieldKey:'employee_code',
         templateId: 'tpl-meeting',
         ssid: MEETING_ROOM_SSID,
         unifiSite: 'default',

@@ -1,9 +1,10 @@
 import {
   allNodes, clone, createDocument, createNode, createSection, DEVICE_KEYS,
-  flowNode, GATE_SCREENS, mediaRef, screenSurface, setNodeMedia, uid,
+  flowNode, GATE_SCREENS, mediaRef, screenSurface, setNodeMedia, toDocument, uid,
   type DesignNode, type DesignSurface, type TemplateDocumentV2,
 } from './template-document';
 import { presetBackground } from './preset-backgrounds';
+import { createPuckPortalPreset, PUCK_PORTAL_PRESETS } from './puck/portal-presets';
 
 export interface TemplatePreset {
   id: string;
@@ -13,42 +14,77 @@ export interface TemplatePreset {
   thumbnail: string;
 }
 
-/** 5 Mẫu trang chào WiFi chuyên biệt chuẩn thương hiệu Nhà xuất bản Chính trị quốc gia Sự thật */
+/** Mười mẫu khởi đầu: năm thiết kế NXB hiện có và năm thiết kế Puck mobile-first. */
 export const TEMPLATE_PRESETS: readonly TemplatePreset[] = [
   {
     id: 'van-hoa-doc',
     name: 'Mẫu 1',
     category: 'Văn hóa đọc',
-    description: 'Nền giấy ấm, tiêu đề biên tập và ấn phẩm lịch sử, văn hóa. Có thông báo giới thiệu không gian đọc.',
+    description: 'Phong cách Editorial cao cấp với tông giấy ngà và đỏ thẫm. Tôn vinh không gian văn hóa đọc, ấn phẩm lịch sử - văn hóa đặc sắc.',
     thumbnail: '/nxb-templates/van-hoa-doc-redesign.webp',
   },
   {
     id: 'xuat-ban-so',
     name: 'Mẫu 2',
     category: 'Xuất bản số',
-    description: 'Navy và xanh ngọc, giới thiệu sách điện tử. Tích hợp video dọc cho hệ sinh thái xuất bản số.',
+    description: 'Giao diện công nghệ cao Midnight Navy & Neon Cyan, video dọc 9:16 sống động. Nền tảng sách điện tử đa thiết bị Stbook.vn.',
     thumbnail: '/nxb-templates/xuat-ban-so-redesign.webp',
   },
   {
     id: 'hoi-nghi',
     name: 'Mẫu 3',
     category: 'Hội nghị - Tọa đàm',
-    description: 'Đỏ trầm trang trọng, nội dung sáng rõ. Tích hợp màn hình xác nhận tham dự dành cho đại biểu.',
+    description: 'Nghi lễ ngoại giao trang trọng, sắc đỏ đô hoàng gia và viền vàng kim. Tích hợp form điểm danh đại biểu trực tuyến.',
     thumbnail: '/nxb-templates/hoi-nghi-redesign.webp',
   },
   {
     id: 'trien-lam',
     name: 'Mẫu 4',
     category: 'Triển lãm - Sự kiện',
-    description: 'Không gian triển lãm sáng, ảnh tác phẩm và thông điệp ngắn. Có màn hình giới thiệu hoạt động.',
+    description: 'Không gian triển lãm nghệ thuật tối giản, nền đá sáng và sắc đỏ cờ. Tôn vinh các ấn phẩm kinh điển và di sản dân tộc.',
     thumbnail: '/nxb-templates/trien-lam-redesign.webp',
   },
   {
     id: 'ly-luan-chinh-tri',
     name: 'Mẫu 5',
     category: 'Nghiên cứu lý luận',
-    description: 'Xanh rừng và bề mặt giấy sáng, dành cho tư liệu lý luận chính trị. Kết nối trực tiếp, tập trung vào nội dung.',
+    description: 'Học thuật thanh lịch Imperial Emerald và bề mặt sáng. Dành cho viện nghiên cứu, trường chính trị và học viện.',
     thumbnail: '/nxb-templates/ly-luan-chinh-tri-redesign.webp',
+  },
+  {
+    id: 'hospitality-stay',
+    name: 'Mẫu 6 · Dấu ấn Sự thật',
+    category: 'Di sản xuất bản',
+    description: 'Đọc lại những trang lịch sử qua các ấn phẩm của Nhà xuất bản Chính trị quốc gia Sự thật.',
+    thumbnail: '/portal-presets/hospitality-stay.webp',
+  },
+  {
+    id: 'cafe-slow-morning',
+    name: 'Mẫu 7 · Tác phẩm kinh điển',
+    category: 'Ấn phẩm kinh điển',
+    description: 'Tiếp cận kho tàng tư tưởng và tri thức qua những tác phẩm kinh điển trong tủ sách lý luận chính trị.',
+    thumbnail: '/portal-presets/cafe-slow-morning.webp',
+  },
+  {
+    id: 'retail-discover',
+    name: 'Mẫu 8 · Sách số Stbook',
+    category: 'Thư viện số',
+    description: 'Khám phá sách điện tử và những chủ đề mới về chuyển đổi số, kinh tế và đời sống trên nền tảng Stbook.vn.',
+    thumbnail: '/portal-presets/retail-discover.webp',
+  },
+  {
+    id: 'education-campus',
+    name: 'Mẫu 9 · Diễn đàn tri thức',
+    category: 'Hội thảo khoa học',
+    description: 'Chào mừng quý đại biểu đến hội thảo. Kết nối để theo dõi chương trình và tìm hiểu các ấn phẩm cùng chuyên đề.',
+    thumbnail: '/portal-presets/education-campus.webp',
+  },
+  {
+    id: 'healthcare-care',
+    name: 'Mẫu 10 · Đồng hành bạn đọc',
+    category: 'Văn hóa đọc',
+    description: 'Nhà xuất bản Chính trị quốc gia Sự thật đồng hành cùng bạn đọc trong hành trình học tập và bồi đắp tri thức.',
+    thumbnail: '/portal-presets/healthcare-care.webp',
   },
 ];
 
@@ -90,28 +126,28 @@ interface PresetStyle {
 
 const STYLES: Record<string, PresetStyle> = {
   'van-hoa-doc': {
-    background: '#e8dfcc',
+    background: '#f6f1e8',
     bgImage: '/nxb-templates/van-hoa-doc-bg.jpg',
-    overlayColor: '#655c48',
-    overlayOpacity: 0.12,
-    pattern: 'dots',
-    cardBg: '#fffcf7',
-    cardOpacity: 0.95,
-    cardBorder: '#f59e0b',
+    overlayColor: '#261b12',
+    overlayOpacity: 0.16,
+    pattern: 'none',
+    cardBg: '#ffffff',
+    cardOpacity: 0.98,
+    cardBorder: 'rgba(217, 119, 6, 0.20)',
     ink: '#1c1917',
-    muted: '#44403c',
-    accent: '#991b1b',
+    muted: '#57534e',
+    accent: '#b91c1c',
     pillBg: '#fef3c7',
-    pillInk: '#991b1b',
+    pillInk: '#b45309',
     buttonInk: '#ffffff',
-    buttonGradient: { from: '#b91c1c', to: '#7f1d1d', angle: 135 },
-    headingFont: 'Playfair Display',
-    brand: 'NXB CHÍNH TRỊ QUỐC GIA SỰ THẬT',
-    label: 'NHÀ XUẤT BẢN CHÍNH TRỊ QUỐC GIA SỰ THẬT · KHÔNG GIAN VĂN HÓA ĐỌC',
+    buttonGradient: { from: '#b91c1c', to: '#991b1b', angle: 135 },
+    headingFont: "'Playfair Display', Georgia, serif",
+    brand: 'KHÔNG GIAN VĂN HÓA ĐỌC · NXB SỰ THẬT',
+    label: '✦ KHÔNG GIAN VĂN HÓA ĐỌC · NXB SỰ THẬT',
     heading: 'Lan tỏa tri thức cách mạng, bồi đắp văn hóa đọc Việt Nam.',
-    description: 'Chào mừng Quý độc giả đến Không gian Sách & Văn hóa Đọc của Nhà xuất bản Chính trị quốc gia Sự thật. Kết nối WiFi tốc độ cao để tra cứu danh mục ấn phẩm mới và đọc sách trực tuyến.',
+    description: 'Chào mừng Quý bạn đọc đến với Không gian Sách & Văn hóa Đọc Sự Thật. Kết nối WiFi tốc độ cao miễn phí để tra cứu ấn phẩm và đọc sách trực tuyến.',
     perks: '✦ Tác phẩm Lịch sử nước ta  •  Tủ sách Xã - Phường - Thị trấn  •  WiFi tốc độ cao miễn phí',
-    button: 'Kết nối WiFi & Khám phá Tủ sách Sự Thật',
+    button: 'Kết nối WiFi & Khám phá Sách mới',
     slides: [
       {
         key: 'van-hoa-doc-hero',
@@ -139,28 +175,28 @@ const STYLES: Record<string, PresetStyle> = {
     announcementMessage: 'Ưu đãi giảm 15% và tặng Bookmark kỷ niệm khi mua các ấn phẩm Lịch sử - Văn hóa tại Trung tâm Phát hành sách 24 Quang Trung và Phố Sách 19/12 Hà Nội.',
   },
   'xuat-ban-so': {
-    background: '#09152b',
+    background: '#060d1b',
     bgImage: '/nxb-templates/xuat-ban-so-bg.jpg',
-    overlayColor: '#09152b',
-    overlayOpacity: 0.18,
+    overlayColor: '#060d1b',
+    overlayOpacity: 0.22,
     pattern: 'none',
-    cardBg: '#0f172a',
-    cardOpacity: 0.88,
-    cardBorder: '#38bdf8',
+    cardBg: '#0d1b2e',
+    cardOpacity: 0.92,
+    cardBorder: 'rgba(56, 189, 248, 0.28)',
     ink: '#f8fafc',
-    muted: '#cbd5e1',
-    accent: '#38bdf8',
-    pillBg: '#991b1b',
-    pillInk: '#fde047',
-    buttonInk: '#09152b',
-    buttonGradient: { from: '#fde047', to: '#f59e0b', angle: 135 },
-    headingFont: 'Montserrat',
+    muted: '#94a3b8',
+    accent: '#06b6d4',
+    pillBg: 'rgba(6, 182, 212, 0.12)',
+    pillInk: '#38bdf8',
+    buttonInk: '#060d1b',
+    buttonGradient: { from: '#06b6d4', to: '#0284c7', angle: 135 },
+    headingFont: "'Montserrat', 'Be Vietnam Pro', sans-serif",
     brand: 'STBOOK.VN · HỆ SINH THÁI XUẤT BẢN SỐ',
-    label: 'TRUNG TÂM XUẤT BẢN & PHÁT HÀNH SÁCH ĐIỆN TỬ · STBOOK.VN',
-    heading: 'Chuyển đổi số xuất bản. Kho sách chính thống trên mọi thiết bị.',
-    description: 'Trải nghiệm hệ sinh thái sách điện tử Stbook.vn với hàng nghìn ấn phẩm chuyên khảo về kinh tế số, chuyển đổi xanh, pháp luật và quản trị quốc gia hiện đại.',
-    perks: '✦ Sách chuyên khảo Kinh tế số & Sandbox  •  Tủ sách Chi bộ điện tử  •  Đọc đa nền tảng 24/7',
-    button: 'Kết nối WiFi & Truy cập Stbook.vn',
+    label: '✦ HỆ SINH THÁI XUẤT BẢN SỐ · STBOOK.VN',
+    heading: 'Chuyển đổi số xuất bản. Đọc sách chính thống trên mọi thiết bị.',
+    description: 'Trải nghiệm nền tảng sách điện tử Stbook.vn với hàng nghìn ấn phẩm chuyên khảo về kinh tế số, đổi mới sáng tạo, pháp luật và chuyển đổi xanh.',
+    perks: '✦ Sách chuyên khảo Kinh tế số  •  Tủ sách Chi bộ điện tử  •  Đọc đa nền tảng 24/7',
+    button: 'Kết nối WiFi & Trải nghiệm Stbook.vn',
     slides: [
       {
         key: 'stbook-hero',
@@ -188,28 +224,28 @@ const STYLES: Record<string, PresetStyle> = {
     announcementMessage: 'Truy cập https://stbook.vn để đọc trực tuyến các Tủ sách Điện tử chuyên đề và nhận 30 ngày trải nghiệm miễn phí Tủ sách Chi bộ điện tử.',
   },
   'hoi-nghi': {
-    background: '#3b0707',
+    background: '#24060b',
     bgImage: '/nxb-templates/hoi-nghi-bg.jpg',
-    overlayColor: '#2a0505',
-    overlayOpacity: 0.64,
-    pattern: 'dots',
-    cardBg: '#450a0a',
-    cardOpacity: 0.90,
-    cardBorder: '#fbbf24',
-    ink: '#ffffff',
-    muted: '#fde68a',
-    accent: '#fde047',
-    pillBg: '#7f1d1d',
-    pillInk: '#fde047',
-    buttonInk: '#450a0a',
-    buttonGradient: { from: '#fde047', to: '#f59e0b', angle: 135 },
-    headingFont: 'Playfair Display',
-    brand: 'HỘI THẢO KHOA HỌC QUỐC GIA · NXB SỰ THẬT',
-    label: 'HỘI TRƯỜNG TRUNG TÂM · NHÀ XUẤT BẢN CHÍNH TRỊ QUỐC GIA SỰ THẬT',
+    overlayColor: '#1c0509',
+    overlayOpacity: 0.35,
+    pattern: 'none',
+    cardBg: '#ffffff',
+    cardOpacity: 0.98,
+    cardBorder: 'rgba(185, 28, 28, 0.15)',
+    ink: '#18181b',
+    muted: '#52525b',
+    accent: '#991b1b',
+    pillBg: '#fef2f2',
+    pillInk: '#991b1b',
+    buttonInk: '#ffffff',
+    buttonGradient: { from: '#991b1b', to: '#7f1d1d', angle: 135 },
+    headingFont: "'Playfair Display', Georgia, serif",
+    brand: 'HỘI NGHỊ KHOA HỌC QUỐC GIA · NXB SỰ THẬT',
+    label: '✦ DIỄN ĐÀN HỌC THUẬT & HỘI NGHỊ QUỐC GIA',
     heading: 'Diễn đàn học thuật uy tín. Kết nối lý luận với thực tiễn phát triển.',
-    description: 'Chào mừng Quý đại biểu, các nhà khoa học và chuyên gia tham dự Hội thảo Khoa học Quốc gia & Lễ giới thiệu sách mới. Vui lòng kết nối WiFi để điểm danh đại biểu và nhận tài liệu hội thảo số.',
-    perks: '✦ Điểm danh đại biểu trực tuyến  •  Tải kỷ yếu hội thảo PDF  •  Giới thiệu ấn phẩm lý luận mới',
-    button: 'Điểm danh Đại biểu & Kết nối WiFi',
+    description: 'Chào mừng Quý đại biểu, các nhà khoa học và chuyên gia tham dự Hội nghị. Vui lòng xác nhận thông tin đại biểu để kết nối WiFi và tải trọn bộ kỷ yếu số.',
+    perks: '✦ Điểm danh đại biểu trực tuyến  •  Tải kỷ yếu hội thảo PDF  •  WiFi tốc độ cao ưu tiên',
+    button: 'Xác nhận Đại biểu & Kết nối WiFi',
     slides: [
       {
         key: 'hoi-nghi-hero',
@@ -237,28 +273,28 @@ const STYLES: Record<string, PresetStyle> = {
     announcementMessage: 'Quý đại biểu vui lòng xác nhận thông tin điểm danh để tải trọn bộ Kỷ yếu Hội thảo Khoa học Quốc gia và danh mục sách mới phát hành.',
   },
   'trien-lam': {
-    background: '#e9decc',
+    background: '#f1efe9',
     bgImage: '/nxb-templates/trien-lam-bg.jpg',
-    overlayColor: '#807059',
-    overlayOpacity: 0.12,
-    pattern: 'dots',
-    cardBg: '#fffdf9',
-    cardOpacity: 0.96,
-    cardBorder: '#dc2626',
-    ink: '#1e293b',
+    overlayColor: '#3f3a33',
+    overlayOpacity: 0.14,
+    pattern: 'none',
+    cardBg: '#ffffff',
+    cardOpacity: 0.98,
+    cardBorder: 'rgba(0, 0, 0, 0.08)',
+    ink: '#0f172a',
     muted: '#475569',
     accent: '#b91c1c',
     pillBg: '#fee2e2',
     pillInk: '#991b1b',
     buttonInk: '#ffffff',
-    buttonGradient: { from: '#dc2626', to: '#991b1b', angle: 135 },
-    headingFont: 'Playfair Display',
-    brand: 'TRIỂN LÃM SÁCH & KỶ NIỆM TRUYỀN THỐNG NXB SỰ THẬT',
-    label: 'TRƯNG BÀY ẤN PHẨM TIÊU BIỂU · NHÀ XUẤT BẢN CHÍNH TRỊ QUỐC GIA SỰ THẬT',
-    heading: 'Tự hào truyền thống trang sách Sự Thật qua các thời kỳ lịch sử.',
-    description: 'Không gian trưng bày và giới thiệu các bộ sách kinh điển, sách giải thưởng Sách Quốc gia và ấn phẩm kỷ niệm trọng đại của đất nước. Kết nối WiFi để nhận E-Voucher ưu đãi bạn đọc.',
-    perks: '✦ Tác phẩm Điện Biên Phủ & Tổng hành dinh  •  Tinh hoa Vân Đài Loại Ngữ  •  E-Voucher ưu đãi 20%',
-    button: 'Kết nối WiFi & Nhận Ưu đãi Triển lãm',
+    buttonGradient: { from: '#dc2626', to: '#b91c1c', angle: 135 },
+    headingFont: "'Playfair Display', Georgia, serif",
+    brand: 'TRIỂN LÃM SÁCH & KỶ NIỆM TRUYỀN THỐNG',
+    label: '✦ TRƯNG BÀY ẤN PHẨM TIÊU BIỂU · NXB SỰ THẬT',
+    heading: 'Dấu ấn lịch sử trên từng trang sách Sự Thật qua các thời kỳ.',
+    description: 'Không gian trưng bày các tác phẩm kinh điển, sách Giải thưởng Sách Quốc gia và ấn phẩm kỷ niệm trọng đại của đất nước. Kết nối WiFi để nhận ưu đãi bạn đọc.',
+    perks: '✦ Tác phẩm Điện Biên Phủ  •  Bộ sách Vân Đài Loại Ngữ  •  E-Voucher ưu đãi 20%',
+    button: 'Kết nối WiFi & Xem Ấn phẩm Trưng bày',
     slides: [
       {
         key: 'trien-lam-hero',
@@ -286,27 +322,27 @@ const STYLES: Record<string, PresetStyle> = {
     announcementMessage: 'Quý độc giả kết nối WiFi nhận ngay E-Voucher ưu đãi 20% áp dụng cho toàn bộ đầu sách trưng bày tại gian hàng Nhà xuất bản Chính trị quốc gia Sự thật và trên Stbook.vn.',
   },
   'ly-luan-chinh-tri': {
-    background: '#c4d2c3',
+    background: '#08261e',
     bgImage: '/nxb-templates/ly-luan-bg.jpg',
-    overlayColor: '#314a40',
-    overlayOpacity: 0.16,
-    pattern: 'dots',
-    cardBg: '#3b0707',
-    cardOpacity: 0.90,
-    cardBorder: '#fde047',
-    ink: '#fffbeb',
-    muted: '#fde68a',
-    accent: '#fde047',
-    pillBg: '#991b1b',
-    pillInk: '#fde047',
-    buttonInk: '#450a0a',
-    buttonGradient: { from: '#fde047', to: '#f59e0b', angle: 135 },
-    headingFont: 'Merriweather',
+    overlayColor: '#041d16',
+    overlayOpacity: 0.28,
+    pattern: 'none',
+    cardBg: '#ffffff',
+    cardOpacity: 0.98,
+    cardBorder: 'rgba(5, 150, 105, 0.20)',
+    ink: '#064e3b',
+    muted: '#475569',
+    accent: '#059669',
+    pillBg: '#ecfdf5',
+    pillInk: '#059669',
+    buttonInk: '#ffffff',
+    buttonGradient: { from: '#059669', to: '#047857', angle: 135 },
+    headingFont: "'Playfair Display', Georgia, serif",
     brand: 'TỦ SÁCH LÝ LUẬN CHÍNH TRỊ & XÂY DỰNG ĐẢNG',
-    label: 'CƠ QUAN TRUNG ƯƠNG CỦA ĐẢNG · NHÀ XUẤT BẢN CHÍNH TRỊ QUỐC GIA SỰ THẬT',
-    heading: 'Chuẩn mực tư liệu lý luận. Vững vàng nền tảng tư tưởng của Đảng.',
-    description: 'Cổng kết nối và tra cứu Tủ sách Tư tưởng Hồ Chí Minh, Tủ sách Xây dựng Đảng, Nhà nước pháp quyền và Sổ tay Đảng viên dành cho cán bộ, đảng viên, giảng viên và học viên.',
-    perks: '✦ Tủ sách Tư tưởng Hồ Chí Minh  •  Tủ sách Xây dựng Đảng  •  Kết nối nhanh phục vụ nghiên cứu',
+    label: '✦ HỌC LIỆU LÝ LUẬN & NGHIÊN CỨU CHÍNH TRỊ',
+    heading: 'Chuẩn mực tư liệu lý luận. Nền tảng tri thức phục vụ nghiên cứu.',
+    description: 'Cổng kết nối WiFi và tra cứu Tủ sách Tư tưởng Hồ Chí Minh, Tủ sách Xây dựng Đảng, Nhà nước pháp quyền dành cho cán bộ, giảng viên, nghiên cứu sinh và bạn đọc.',
+    perks: '✦ Tủ sách Tư tưởng Hồ Chí Minh  •  Tủ sách Xây dựng Đảng  •  Tra cứu nhanh phục vụ học tập',
     button: 'Kết nối WiFi & Tra cứu Tủ sách Lý luận',
     slides: [
       {
@@ -332,62 +368,11 @@ const STYLES: Record<string, PresetStyle> = {
       },
     ],
     announcement: 'Cổng Học liệu số Lý luận Chính trị & Xây dựng Đảng',
-    announcementMessage: 'Cán bộ, đảng viên và bạn đọc kết nối WiFi để truy cập miễn phí danh mục Tủ sách Bảo vệ nền tảng tư tưởng của Đảng và Tủ sách Học tập theo gương Bác.',
+    announcementMessage: 'Cán bộ, giảng viên và bạn đọc kết nối WiFi để truy cập miễn phí danh mục Tủ sách Bảo vệ nền tảng tư tưởng của Đảng và Tủ sách Học tập theo gương Bác.',
   },
 };
 
-const REFINEMENTS: Record<string, Partial<PresetStyle>> = {
-  'van-hoa-doc': {
-    cardBg: '#fffdf8', cardOpacity: 1, cardBorder: '#e3dacc', ink: '#302923', muted: '#625c53',
-    accent: '#8a302b', pillBg: 'transparent', pillInk: '#8a302b', buttonInk: '#ffffff', pattern: 'none',
-    headingFont: 'Georgia, serif', label: 'Không gian văn hóa đọc',
-    heading: 'Trang sách mở. Tri thức lan tỏa.',
-    description: 'Khám phá các ấn phẩm lịch sử, văn hóa và tủ sách di sản của Nhà xuất bản Chính trị quốc gia Sự thật.',
-    perks: 'Ấn phẩm chọn lọc · Tủ sách di sản · Không gian đọc', button: 'Kết nối WiFi',
-    announcement: 'Chào mừng đến với không gian sách Sự thật',
-    announcementMessage: 'Mời bạn đọc tìm hiểu các ấn phẩm trưng bày và danh mục sách của Nhà xuất bản. Tiếp tục để truy cập WiFi tại không gian đọc.',
-  },
-  'xuat-ban-so': {
-    cardBg: '#102638', cardOpacity: 1, cardBorder: '#294759', ink: '#f3f7fa', muted: '#c2d1dc',
-    accent: '#9bd7d0', pillBg: 'transparent', pillInk: '#9bd7d0', buttonInk: '#102638', pattern: 'none',
-    overlayOpacity: 0.24, headingFont: "'Be Vietnam Pro', sans-serif", label: 'Xuất bản và học liệu số',
-    heading: 'Kết nối hôm nay. Đọc trên mọi thiết bị.',
-    description: 'Tìm hiểu sách điện tử và các chuyên đề nghiên cứu trên hệ sinh thái xuất bản số Stbook.vn.',
-    perks: 'Sách điện tử · Chuyên đề nghiên cứu · Học liệu số', button: 'Kết nối WiFi',
-    announcement: 'Khám phá thư viện xuất bản số',
-    announcementMessage: 'Danh mục sách điện tử và học liệu được giới thiệu trên Stbook.vn. Tiếp tục để truy cập WiFi và tìm hiểu nội dung phù hợp.',
-  },
-  'hoi-nghi': {
-    cardBg: '#fffdfb', cardOpacity: 1, cardBorder: '#eaded6', ink: '#352725', muted: '#6b5c58',
-    accent: '#8c302e', pillBg: 'transparent', pillInk: '#8c302e', buttonInk: '#ffffff', pattern: 'none',
-    overlayOpacity: 0.24, headingFont: "'Be Vietnam Pro', sans-serif", label: 'Hội nghị · Tọa đàm khoa học',
-    heading: 'Kết nối tri thức. Đồng hành cùng đại biểu.',
-    description: 'Chào mừng quý đại biểu đến với hội nghị. Xác nhận thông tin tham dự và kết nối WiFi để theo dõi chương trình.',
-    perks: 'Đăng ký tham dự · Điểm danh · Thông tin hội nghị', button: 'Kết nối WiFi hội nghị',
-    announcement: 'Thông tin dành cho đại biểu',
-    announcementMessage: 'Quý đại biểu vui lòng theo dõi thông tin chương trình và hướng dẫn của ban tổ chức. Tiếp tục để truy cập WiFi hội nghị.',
-  },
-  'trien-lam': {
-    cardBg: '#fffdfa', cardOpacity: 1, cardBorder: '#e6dccc', ink: '#302c28', muted: '#655f58',
-    accent: '#9b352d', pillBg: 'transparent', pillInk: '#9b352d', buttonInk: '#ffffff', pattern: 'none',
-    headingFont: 'Georgia, serif', label: 'Triển lãm · Ấn phẩm tiêu biểu',
-    heading: 'Dấu ấn trên từng trang sách.',
-    description: 'Khám phá các tác phẩm và ấn phẩm tiêu biểu tại không gian trưng bày của Nhà xuất bản Chính trị quốc gia Sự thật.',
-    perks: 'Tác phẩm kinh điển · Ấn phẩm mới · Hoạt động triển lãm', button: 'Kết nối WiFi triển lãm',
-    announcement: 'Chào mừng đến với không gian triển lãm',
-    announcementMessage: 'Mời bạn đọc tham quan các ấn phẩm trưng bày và theo dõi hoạt động tại triển lãm. Tiếp tục để truy cập WiFi.',
-  },
-  'ly-luan-chinh-tri': {
-    cardBg: '#fafcf9', cardOpacity: 1, cardBorder: '#d8e2d9', ink: '#243d34', muted: '#53675c',
-    accent: '#315f4d', pillBg: 'transparent', pillInk: '#315f4d', buttonInk: '#ffffff', pattern: 'none',
-    headingFont: 'Georgia, serif', label: 'Lý luận chính trị · Nghiên cứu',
-    heading: 'Nguồn tư liệu cho nghiên cứu và học tập.',
-    description: 'Tìm hiểu các tác phẩm lý luận chính trị, tư tưởng Hồ Chí Minh và tài liệu về xây dựng Đảng, Nhà nước.',
-    perks: 'Tư liệu chính thống · Nghiên cứu · Học tập', button: 'Kết nối WiFi',
-    announcement: 'Không gian tư liệu nghiên cứu',
-    announcementMessage: 'Mời bạn đọc tìm hiểu danh mục tác phẩm lý luận chính trị và tài liệu nghiên cứu được Nhà xuất bản giới thiệu.',
-  },
-};
+const REFINEMENTS: Record<string, Partial<PresetStyle>> = {};
 
 const asset = (name: string, isMobile = false) => `/nxb-templates/${name}${isMobile ? '-portrait' : ''}.jpg`;
 export const LOGO_URL = '/nxb-templates/logo-nxb-su-that.png';
@@ -400,14 +385,14 @@ function kickerNode(content: string, style: PresetStyle, width: number, isMobile
     fontFamily: 'Be Vietnam Pro',
     fontSize: '12px',
     fontWeight: '700',
-    letterSpacing: '0.06em',
+    letterSpacing: '0.08em',
     textTransform: 'none',
     align: 'left',
     textShadow: 'none',
     bgColor: style.pillBg,
     borderRadius: '999px',
-    paddingX: '0px',
-    paddingY: '0px',
+    paddingX: style.pillBg !== 'transparent' ? '12px' : '0px',
+    paddingY: style.pillBg !== 'transparent' ? '4px' : '0px',
   });
   node.layout.width = width;
   node.layout.height = 30;
@@ -471,7 +456,7 @@ function imageNode(style: PresetStyle, width: number, height: number, isMobile =
   if (node.element.type === 'image_slider') {
     Object.assign(node.element, {
       images: style.slides.map(s => ({
-        src: asset(s.key, isMobile),
+        src: asset(s.key, false),
         alt: s.alt,
         badge: s.badge,
         title: s.title,
@@ -492,21 +477,21 @@ function imageNode(style: PresetStyle, width: number, height: number, isMobile =
       showCaptions: false,
       captionPosition: 'bottom',
       objectFit: 'contain',
-      borderRadius: '10px',
-      shadow: 'none',
+      borderRadius: '16px',
+      shadow: 'md',
       height: `${height}px`,
       heightDesktop: '320px',
     });
   } else {
     const first = style.slides[0];
     Object.assign(node.element, {
-      src: asset(first.key, isMobile),
+      src: asset(first.key, false),
       srcDesktop: asset(first.key, false),
       alt: first.alt,
       caption: first.title,
       objectFit: 'contain',
-      borderRadius: '10px',
-      shadow: 'none',
+      borderRadius: '16px',
+      shadow: 'md',
     });
   }
   node.layout.width = width;
@@ -536,16 +521,16 @@ function surfaceStyle(surface: DesignSurface, style: PresetStyle, device: 'mobil
 }
 
 function applySectionCardStyle(section: ReturnType<typeof createSection>, style: PresetStyle, isMobile: boolean) {
-  section.padding = isMobile ? 20 : 36;
-  section.gap = isMobile ? 18 : 24;
+  section.padding = isMobile ? 22 : 36;
+  section.gap = isMobile ? 18 : 22;
   section.background = style.cardBg;
   section.bgOpacity = style.cardOpacity;
-  section.backdropBlur = 0;
-  section.borderRadius = '16px';
+  section.backdropBlur = 16;
+  section.borderRadius = '24px';
   section.borderStyle = 'solid';
   section.borderWidth = 1;
   section.borderColor = style.cardBorder;
-  section.shadow = 'sm';
+  section.shadow = 'xl';
 }
 
 function buildPreset(id: string): TemplateDocumentV2 {
@@ -573,12 +558,12 @@ function buildPreset(id: string): TemplateDocumentV2 {
       fontFamily: 'Be Vietnam Pro',
       fontSize: '16px',
       fontWeight: '700',
-      radius: '14px',
+      radius: '16px',
       buttonStyle: 'solid',
       gradient: undefined,
       buttonEffect: 'none',
       buttonIcon: 'wifi',
-      shadow: 'none',
+      shadow: 'lg',
       termsText: '',
       requireConfirm: false,
     });
@@ -629,14 +614,14 @@ function buildPreset(id: string): TemplateDocumentV2 {
       if (controller.element.type === 'video_gate') {
         Object.assign(controller.element, {
           videoUrl: isPortraitVideo ? '/nxb-templates/video-nxb-portrait.mp4' : '/nxb-templates/video-nxb-landscape.mp4',
-          poster: asset(firstSlideKey, isMobile),
+          poster: asset(firstSlideKey, false),
           aspectRatio: isPortraitVideo ? '9:16' : '16:9',
           skipAfter: 5,
           dialogTitle: id === 'xuat-ban-so' ? 'Khám phá xuất bản số' : 'Giới thiệu Nhà xuất bản',
           dialogMessage: 'Mời bạn đọc theo dõi video giới thiệu Nhà xuất bản và các ấn phẩm trước khi tiếp tục truy cập WiFi.',
           dialogTheme: isDark ? 'cinematic_dark' : 'clean_light',
-          borderRadius: '10px',
-          shadow: 'none',
+          borderRadius: '16px',
+          shadow: 'xl',
           muted: true,
           buttonBgColor: style.accent,
           buttonTextColor: style.buttonInk,
@@ -654,14 +639,14 @@ function buildPreset(id: string): TemplateDocumentV2 {
           buttonBgColor: style.accent,
           buttonTextColor: style.buttonInk,
           dialogTheme: isDark ? 'cinematic_dark' : 'clean_light',
-          borderRadius: '10px',
-          shadow: 'none',
+          borderRadius: '16px',
+          shadow: 'xl',
         });
       } else if (controller.element.type === 'announcement') {
         Object.assign(controller.element, {
           title: style.announcement,
           message: style.announcementMessage,
-          imageUrl: asset(firstSlideKey, isMobile),
+          imageUrl: asset(firstSlideKey, false),
           bgColor: style.cardBg,
           titleColor: style.ink,
           messageColor: style.muted,
@@ -669,8 +654,8 @@ function buildPreset(id: string): TemplateDocumentV2 {
           buttonTextColor: style.buttonInk,
           buttonText: 'Tiếp tục kết nối WiFi',
           dialogTheme: isDark ? 'cinematic_dark' : 'clean_light',
-          borderRadius: '10px',
-          shadow: 'none',
+          borderRadius: '16px',
+          shadow: 'xl',
         });
       }
 
@@ -700,7 +685,25 @@ const masterDocuments = new Map<string, TemplateDocumentV2>();
 /** Clone every selection and regenerate section/node IDs, including flow controllers. */
 export function createPresetDocument(id: string): TemplateDocumentV2 {
   if (!TEMPLATE_PRESETS.some(p => p.id === id)) throw new Error(`Mẫu khởi đầu không tồn tại: ${id}`);
-  if (!masterDocuments.has(id)) masterDocuments.set(id, buildPreset(id));
+  if (!masterDocuments.has(id)) {
+    const isPuckPreset = PUCK_PORTAL_PRESETS.some(preset => preset.id === id);
+    const document = isPuckPreset ? toDocument(createPuckPortalPreset(id)) : buildPreset(id);
+    if (isPuckPreset) {
+      // Keep the optional gate publishable while disabled; operators replace this
+      // local sample clip before enabling the video gate for a real campaign.
+      for (const device of DEVICE_KEYS) {
+        const variant = document.variants[device];
+        const videoGate = flowNode(variant, 'video_gate');
+        if (videoGate) setNodeMedia(videoGate, 'videoUrl', '/nxb-templates/video-nxb-landscape.mp4');
+        for (const screen of GATE_SCREENS) {
+          for (const section of screenSurface(variant, screen).sections) {
+            section.maxWidth = device === 'desktop' ? 680 : device === 'tablet' ? 640 : 390;
+          }
+        }
+      }
+    }
+    masterDocuments.set(id, document);
+  }
   const document = clone(masterDocuments.get(id)!);
   for (const device of DEVICE_KEYS) {
     const variant = document.variants[device];

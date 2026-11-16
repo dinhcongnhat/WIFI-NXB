@@ -79,15 +79,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: nowrap;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding-block: 6px;
   padding-inline: 14px;
   box-shadow: none;
   min-height: 52px;
-  height: 52px;
-  overflow-x: auto;
-  overflow-y: hidden;
+  height: auto;
+  overflow: visible;
   scrollbar-width: thin;
 }
 .cms-topbar > div { flex-shrink: 0; }

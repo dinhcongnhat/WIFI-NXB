@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { finite } from "./core";
 export interface ZabbixItem {
   itemid: string;
@@ -94,6 +95,10 @@ export class ZabbixClient {
     metrics: Record<string, number | undefined>,
   ) {
     const host = `wifi.${key.replace(/[^a-zA-Z0-9_.-]/g, "_")}`;
+    const visibleName = `${name.trim().slice(0, 104)} [${createHash("sha256")
+      .update(key)
+      .digest("hex")
+      .slice(0, 10)}]`;
     let groups = await this.call<any[]>("hostgroup.get", {
       filter: { name: ["WiFi Marketing"] },
     });
@@ -149,7 +154,7 @@ export class ZabbixClient {
     if (!hosts.length) {
       const result = await this.call("host.create", {
         host,
-        name,
+        name: visibleName,
         groups: [{ groupid: groups[0].groupid }],
         templates: [{ templateid: templates[0].templateid }],
         tags: [{ tag: "application", value: "wifi-marketing" }],
@@ -217,13 +222,15 @@ export class ZabbixClient {
       }
       const itemKeys = {
         "cpu.percent": "system.cpu.util[,idle]",
-        "memory.percent": "vm.memory.size[pused]",
+        "memory.percent": "host.memory.percent",
         "disk.percent": "vfs.fs.size[/hostfs,pused]",
         "uptime.seconds": "system.uptime",
         available: "agent.ping",
       };
-      const existing = await this.items(templates[0].templateid);
-      for (const [metric, key] of Object.entries(itemKeys))
+      const meminfoKey = "vfs.file.contents[/hostfs/proc/meminfo]";
+      let existing = await this.items(templates[0].templateid);
+      for (const [metric, key] of Object.entries(itemKeys)) {
+        if (metric === "memory.percent") continue;
         if (!existing.some((i) => i.key_ === key))
           await this.call("item.create", {
             hostid: templates[0].templateid,
@@ -251,6 +258,53 @@ export class ZabbixClient {
                 }
               : {}),
           });
+      }
+      existing = await this.items(templates[0].templateid);
+      const legacyRawMemory = existing.find(
+        (i) => i.key_ === "host.meminfo.raw",
+      );
+      if (legacyRawMemory) {
+        await this.call("item.update", {
+          itemid: legacyRawMemory.itemid,
+          name: "Host memory info",
+          key_: meminfoKey,
+        });
+        existing = await this.items(templates[0].templateid);
+      }
+      if (!existing.some((i) => i.key_ === meminfoKey))
+        await this.call("item.create", {
+          hostid: templates[0].templateid,
+          name: "Host memory info",
+          key_: meminfoKey,
+          type: 7,
+          value_type: 4,
+          delay: "30s",
+          history: "7d",
+          trends: "0",
+        });
+      existing = await this.items(templates[0].templateid);
+      const rawMemory = existing.find((i) => i.key_ === meminfoKey);
+      if (!rawMemory) throw new Error("Host memory source item unavailable");
+      if (!existing.some((i) => i.key_ === itemKeys["memory.percent"]))
+        await this.call("item.create", {
+          hostid: templates[0].templateid,
+          name: "memory.percent",
+          key_: itemKeys["memory.percent"],
+          type: 18,
+          value_type: 0,
+          master_itemid: rawMemory.itemid,
+          history: "30d",
+          trends: "365d",
+          units: "%",
+          preprocessing: [
+            {
+              type: 21,
+              params:
+                'var total = value.match(/^MemTotal:\\s+(\\d+)/m); var available = value.match(/^MemAvailable:\\s+(\\d+)/m); if (!total || !available || Number(total[1]) <= 0) throw "Linux meminfo is incomplete"; return ((Number(total[1]) - Number(available[1])) / Number(total[1])) * 100;',
+              error_handler: 0,
+            },
+          ],
+        });
       let hosts = await this.call<any[]>("host.get", {
         filter: { host: [hostname] },
       });
@@ -293,7 +347,8 @@ export class ZabbixClient {
   ) {
     const existing = await this.call<any[]>("trigger.get", {
       hostids: [hostid],
-      output: ["description"],
+      output: ["triggerid", "description", "expression", "priority"],
+      expandExpression: true,
     });
     const specs: {
       description: string;
@@ -358,9 +413,22 @@ export class ZabbixClient {
       const key=metricKeys[metric]||metric;
       if(items.some(i=>i.key_===key))specs.push({description,expression:`last(/${host}/${key})${condition}`,priority});
     }
-    for (const spec of specs)
-      if (!existing.some((t) => t.description === spec.description))
+    for (const spec of specs) {
+      const previous = existing.find(
+        (trigger) => trigger.description === spec.description,
+      );
+      if (!previous)
         await this.call("trigger.create", spec);
+      else if (
+        previous.expression !== spec.expression ||
+        Number(previous.priority) !== spec.priority
+      )
+        await this.call("trigger.update", {
+          triggerid: previous.triggerid,
+          expression: spec.expression,
+          priority: spec.priority,
+        });
+    }
   }
   async history(
     item: ZabbixItem,

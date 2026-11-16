@@ -148,7 +148,7 @@ describe('Attendance State Machine (PLAN.MD rules)', () => {
     expect(result.logEvents.some((e) => e.type === 'ALERT_TRIGGERED')).toBe(true);
   });
 
-  it('returns to PRESENT and preserves warning count when reconnecting after alert', () => {
+  it('keeps ALERT_ABSENT when a device reconnects until attendance is submitted again', () => {
     const now = new Date('2026-09-09T08:25:00Z');
 
     const stateInAlert: CurrentRegistrationState = {
@@ -175,11 +175,14 @@ describe('Attendance State Machine (PLAN.MD rules)', () => {
       true
     );
 
-    expect(result.newStatus).toBe('PRESENT');
-    expect(result.newWarningCount).toBe(1); // Preserved historical warning!
-    expect(result.absentStartedAt).toBeNull(); // Reset absent timer
-    expect(result.shouldOpenInterval?.status).toBe('PRESENT');
-    expect(result.logEvents.some((e) => e.type === 'RECOVERED')).toBe(true);
+    expect(result.newStatus).toBe('ALERT_ABSENT');
+    expect(result.newWarningCount).toBe(1);
+    expect(result.absentStartedAt).toEqual(stateInAlert.absentStartedAt);
+    expect(result.currentApMac).toBe('ap-11-a');
+    expect(result.deltaPresentSeconds).toBe(0);
+    expect(result.shouldOpenInterval).toBeUndefined();
+    expect(result.shouldCloseInterval).toBeUndefined();
+    expect(result.logEvents).toEqual([]);
   });
 
   it('transitions to UNKNOWN when Controller is unhealthy without adding to present or absent time', () => {

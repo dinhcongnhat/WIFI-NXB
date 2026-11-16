@@ -51,11 +51,13 @@ for(const width of [320,390])test(`connecting stays inside the CMS button and ab
   expect(after.x+after.width).toBeLessThanOrEqual(width);
   expect(after.y).toBeGreaterThanOrEqual(0);
   expect(after.y+after.height).toBeLessThanOrEqual(568);
-  const percentage=progress.locator('strong');
-  await expect(percentage).toHaveText(/9\d%/);
-  expect(await percentage.evaluate(el=>el.scrollHeight<=parseFloat(getComputedStyle(el).lineHeight)+1)).toBe(true);
+  // Authorization has no measurable percentage; the pending status must fit
+  // the original footprint without implying that AP confirmation is complete.
+  const status=progress.getByRole('status');
+  await expect(status).toContainText('Đang');
+  expect(await status.evaluate(el=>el.scrollHeight<=parseFloat(getComputedStyle(el).lineHeight)+1)).toBe(true);
   const track=page.getByRole('progressbar',{name:'Tiến trình kết nối WiFi'});
-  await expect(track).toHaveAttribute('aria-valuenow',/\d+/);
+  await expect(track).toHaveAttribute('aria-valuetext',/Đang/);
   const bar=(await track.boundingBox())!;
   expect(bar.x).toBeGreaterThanOrEqual(after.x);
   expect(bar.x+bar.width).toBeLessThanOrEqual(after.x+after.width);

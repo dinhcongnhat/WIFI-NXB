@@ -1,5 +1,9 @@
-import {readMeetingSettings, getActiveBreak} from './meeting-settings';
+import {hasMeetingGuestAdmission} from './meeting-guests';
+import {continuousAbsenceStart} from './absence-continuity';
+import {readRoomAttendancePresence} from './live-presence';
+import {readMeetingSettings, getActiveBreak, MEETING_ROOM_SSID} from './meeting-settings';
 import {isAttendanceGuest} from './guest-skip';
+import {shouldRevokeMeetingGuestAccess,meetingAttendanceComplete} from './meeting-access-policy';
 import { prisma } from '@/lib/prisma';
 import { redis } from '@/lib/redis';
 import { UnifiClient } from '@/lib/unifi';
@@ -23,17 +27,19 @@ export function runAttendanceMonitorTick():Promise<TickResult> {
 }
 async function monitorCycle():Promise<TickResult> {
   const candidates=await prisma.attendanceSession.findMany({where:{status:{in:['ACTIVE','READY']}}});
-  const sessions=(await Promise.all(candidates.map(async session=>({session,settings:await readMeetingSettings(prisma,session.id)})))).filter(({session,settings})=>new Date()>=session.endTime || (settings.attendanceEnabled && new Date()>=session.startTime)).map(({session})=>session);
+  const sessionConfigs=await Promise.all(candidates.map(async session=>({session,settings:await readMeetingSettings(prisma,session.id)})));
+  const initialSettings=new Map(sessionConfigs.map(({session,settings})=>[session.id,settings]));
+  const sessions=sessionConfigs.filter(({session,settings})=>new Date()>=session.endTime || (settings.attendanceEnabled && new Date()>=session.startTime)).map(({session})=>session);
   const result:TickResult={activeSessionsCount:sessions.length,processedRegistrations:0,unregisteredClientsCount:0,timestamp:new Date().toISOString()};
   if(!sessions.length)return result;
   const sites=Array.from(new Set(sessions.map(s=>s.unifiSite || 'default')));
-  const observations=new Map<string,{clients:any[];devices:any[];healthy:boolean;sampledAt:Date}>();
+  const observations=new Map<string,{clients:any[];devices:any[];healthy:boolean;sampledAt:Date;controller?:UnifiClient}>();
   await Promise.all(sites.map(async site=>{
     try {
       const config=await getUnifiConfig(); const client=new UnifiClient({...config,site});
       await client.login();
       const [clients,devices]=await Promise.all([client.getClients(true),client.getDevices()]);
-      observations.set(site,{clients,devices,healthy:true,sampledAt:new Date()});
+      observations.set(site,{clients,devices,healthy:true,sampledAt:new Date(),controller:client});
     }catch(error){
       console.warn('[attendance-monitor] Cannot observe site',site,error instanceof Error?error.message:'Controller unavailable');
       observations.set(site,{clients:[],devices:[],healthy:false,sampledAt:new Date()});
@@ -44,12 +50,17 @@ async function monitorCycle():Promise<TickResult> {
     const now=source.sampledAt;
     const devices=source.devices, online=new Set(devices.filter(onlineAccessPoint).map(d=>normalizedMac(d.mac)));
     const targets=(Array.isArray(candidate.targetApMacs)?candidate.targetApMacs as string[]:[]).map(normalizedMac);
-    const clients=observedClients(source.clients,devices), byMac=new Map(clients.map(c=>[c.mac,c]));
+    let clients=observedClients(source.clients,devices),roomPresenceHealthy:boolean|undefined;
+    if(candidate.ssid==='WIFI PHÒNG HỌP'&&targets.length>0&&targets.length<=2&&source.healthy){
+      try{const direct=await readRoomAttendancePresence({site:candidate.unifiSite||'default',ssid:candidate.ssid,targets,devices,clients:source.clients});clients=direct.clients;roomPresenceHealthy=direct.healthy;}
+      catch{roomPresenceHealthy=false;}
+    }
+    const byMac=new Map(clients.map(c=>[c.mac,c]));
     const targetAps=(targets.length?targets:devices.filter(d=>d.type==='uap' || d.type==='ap').map(d=>normalizedMac(d.mac))).map(mac=>{
       const d=devices.find(d=>normalizedMac(d.mac)===mac);
       return {mac,name:d?.name || d?.model || mac,model:d?.model,status:online.has(mac)?'online':'offline'};
     });
-    const healthy=source.healthy && online.size>0 && (!targets.length || targets.every(mac=>online.has(mac)));
+    const healthy=source.healthy && roomPresenceHealthy!==false && online.size>0 && (!targets.length || targets.every(mac=>online.has(mac)));
     try { await prisma.$transaction(async tx=>{
       await lockAttendanceSession(tx,candidate.id);
       const session=await tx.attendanceSession.findUnique({where:{id:candidate.id},include:{registrations:{include:{intervals:{orderBy:{joinedAt:'asc'}}}}}});
@@ -68,7 +79,7 @@ async function monitorCycle():Promise<TickResult> {
         if(reg.updatedAt>now)continue;
         const observed=byMac.get(normalizedMac(reg.primaryMac));
         const knownAp=normalizedMac(observed?.apMac || reg.currentApMac);
-        const apHealthy=(!observed || (!!observed.apMac && !!observed.ssid)) && source.healthy && online.size>0 && (targets.length===0 || (knownAp && targets.includes(knownAp)?online.has(knownAp):healthy));
+        const apHealthy=(roomPresenceHealthy!==false||!!observed) && (!observed || (!!observed.apMac && !!observed.ssid)) && source.healthy && online.size>0 && (targets.length===0 || (knownAp && targets.includes(knownAp)?online.has(knownAp):healthy));
         const clampedFirstSeen=reg.firstSeenAt
           ? new Date(Math.max(new Date(reg.firstSeenAt).getTime(),session.startTime.getTime()))
           : null;
@@ -81,7 +92,7 @@ async function monitorCycle():Promise<TickResult> {
           let absentStartedAt=reg.absentStartedAt;
           let currentApMac=reg.currentApMac;
           let lastSeenAt=reg.lastSeenAt;
-          if(isMatchedOnTargetAp && reg.status!=='PRESENT'){
+          if(isMatchedOnTargetAp && reg.status!=='PRESENT' && (reg.status!=='ALERT_ABSENT'||session.ssid==='WIFI PHÒNG HỌP')){
             if(open){
               const closedLeftAt=new Date(Math.max(open.joinedAt.getTime(),cutoff.getTime()));
               const closed=await tx.attendanceInterval.update({
@@ -113,7 +124,17 @@ async function monitorCycle():Promise<TickResult> {
           result.processedRegistrations++;
           continue;
         }
-        const transition=evaluateRegistrationState(reg as CurrentRegistrationState,observed,targets,session.ssid,cutoff,session.warningThresholdMinutes,apHealthy,breaks);
+        const openObservation=reg.intervals.find(i=>!i.leftAt);
+        const anchor=['TEMPORARY_ABSENT','ALERT_ABSENT','UNKNOWN'].includes(reg.status)?continuousAbsenceStart(reg.intervals,reg.absentStartedAt):reg.absentStartedAt;
+        let confirmedStatus=reg.status;
+        // Recover an existing warning in the same unbroken absence episode;
+        // observation gaps must not generate a second warning for that episode.
+        if(anchor&&reg.status!=='ALERT_ABSENT'&&(!reg.absentStartedAt||anchor<reg.absentStartedAt)){
+          const alerted=await tx.attendanceLog.findFirst({where:{registrationId:reg.id,type:'ALERT_TRIGGERED',createdAt:{gte:anchor}},select:{id:true}});
+          if(alerted)confirmedStatus='ALERT_ABSENT';
+        }
+        const stableState={...reg,status:confirmedStatus,absentStartedAt:anchor,openIntervalStatus:openObservation?.status} as CurrentRegistrationState;
+        const transition=evaluateRegistrationState(stableState,observed,targets,session.ssid,cutoff,session.warningThresholdMinutes,apHealthy,breaks);
         const intervals=[...reg.intervals];
         const open=intervals.find(i=>!i.leftAt);
         if((ended || transition.shouldCloseInterval) && open) {
@@ -140,7 +161,6 @@ async function monitorCycle():Promise<TickResult> {
       }else if(source.healthy){
         const registered=new Set(session.registrations.map(r=>normalizedMac(r.primaryMac)));
         for(const client of clients.filter(c=>!registered.has(c.mac) && (!targets.length || targets.includes(c.apMac || '')) && c.ssid===session.ssid && online.has(c.apMac || ''))){
-          if(await isAttendanceGuest(session.id,client.mac))continue;
           await tx.attendanceUnregisteredClient.upsert({where:{sessionId_mac:{sessionId:session.id,mac:client.mac}},update:{ip:client.ip,apMac:client.apMac,signal:client.rssi,lastSeenAt:now},create:{sessionId:session.id,mac:client.mac,ip:client.ip,apMac:client.apMac,signal:client.rssi,firstSeenAt:now,lastSeenAt:now}});
           result.unregisteredClientsCount++;
         }
@@ -151,6 +171,55 @@ async function monitorCycle():Promise<TickResult> {
       await writeAttendanceSync(candidate.id,{sampledAt:now.toISOString(),healthy:false,targetAps,message:'Không lưu được chu kỳ đồng bộ. Dữ liệu trước đó được giữ lại.'});
       await broadcastSessionUpdate(candidate.id,{type:'SYNC_ERROR'});
       continue;
+    }
+    const settings=initialSettings.get(candidate.id);
+    if(settings?.manageRoomWifi&&settings.attendanceEnabled&&candidate.ssid===MEETING_ROOM_SSID
+      &&candidate.wlanConfId&&targets.length>0&&now>=candidate.startTime&&now<candidate.endTime
+      &&source.healthy&&targets.every(mac=>online.has(mac))){
+      try{
+        const controller=source.controller;
+        if(!controller)throw new Error('Controller observation handle unavailable');
+        const payload=await controller.siteRequest('stat/guest');
+        const nativeRows=Array.isArray(payload)?payload:Array.isArray((payload as any)?.data)?(payload as any).data:[];
+        const authorizedStations=source.clients.filter(row=>row.isWired!==true&&row.is_wired!==true&&row.connected!==false&&row.authorized===true
+          &&String(row.ssid??row.essid??'').trim()===candidate.ssid
+          &&targets.includes(normalizedMac(row.apMac??row.ap_mac))
+          &&String(row.wlanconf_id??row.wlan_id??'')===candidate.wlanConfId);
+        const distinct=new Map<string,any[]>();
+        for(const station of authorizedStations){const mac=normalizedMac(station.mac??station.macAddress);if(!mac)continue;distinct.set(mac,[...(distinct.get(mac)||[]),station]);}
+        for(const [mac,rows] of distinct){
+          const station=rows[0],apMac=normalizedMac(station.apMac??station.ap_mac);
+          if(rows.length!==1)continue;
+          const activeGrants=nativeRows.filter((grant:any)=>normalizedMac(grant.mac)===mac&&grant.expired===false);
+          const liveMeeting=await prisma.attendanceSession.findUnique({where:{id:candidate.id},select:{status:true,endTime:true,ssid:true,wlanConfId:true,targetApMacs:true,unifiSite:true}});
+          if(!liveMeeting||!['ACTIVE','READY'].includes(liveMeeting.status)||new Date(liveMeeting.endTime)<=new Date()
+            ||liveMeeting.ssid!==candidate.ssid||liveMeeting.wlanConfId!==candidate.wlanConfId
+            ||(liveMeeting.unifiSite||'default')!==(candidate.unifiSite||'default'))continue;
+          const freshTargets=Array.isArray(liveMeeting.targetApMacs)?liveMeeting.targetApMacs.map(normalizedMac):[];
+          const freshSettings=await readMeetingSettings(prisma,candidate.id);
+          const registration=await prisma.attendanceRegistration.findFirst({where:{sessionId:candidate.id,primaryMac:mac},select:{status:true}});
+          const observation={managed:freshSettings.manageRoomWifi&&freshSettings.attendanceEnabled,sessionActive:new Date()>=candidate.startTime&&new Date()<liveMeeting.endTime,
+            controllerHealthy:source.healthy,apOnline:online.has(apMac),targetAp:freshTargets.includes(apMac),ssidMatches:String(station.ssid??station.essid??'').trim()===liveMeeting.ssid,
+            wlanMatches:String(station.wlanconf_id??station.wlan_id??'')===liveMeeting.wlanConfId,stationAuthorized:station.authorized===true,
+            activeNativeGrantCount:activeGrants.length,attendanceStatus:registration?.status};
+          if(!shouldRevokeMeetingGuestAccess(observation)||await hasMeetingGuestAdmission(candidate.id,mac))continue;
+          const enforcementKey=`attendance:enforce:${candidate.id}:${mac.replace(/:/g,'')}`;
+          let claimed=false;
+          try{claimed=await redis.set(enforcementKey,'1','EX',15,'NX')==='OK';}catch{}
+          if(!claimed)continue;
+          try{
+            if(await hasMeetingGuestAdmission(candidate.id,mac))continue;
+            const admitted=await prisma.attendanceRegistration.findFirst({where:{sessionId:candidate.id,primaryMac:mac},select:{id:true}});
+            if(admitted)continue;
+            const revoked=await controller.unauthorizeGuest(mac);
+            if(!revoked)continue;
+            const latest=await prisma.attendanceRegistration.findFirst({where:{sessionId:candidate.id,primaryMac:mac},select:{status:true}});
+            if(meetingAttendanceComplete(latest?.status))continue;
+            await controller.kickClient(mac);
+            console.info('[attendance-monitor] Revoked unregistered meeting guest access',{sessionId:candidate.id,client:mac.slice(-5),apMac});
+          }catch(error){console.warn('[attendance-monitor] Could not revoke an ineligible meeting grant',candidate.id,error instanceof Error?error.message:'Controller command failed');}
+        }
+      }catch(error){console.warn('[attendance-monitor] Meeting access enforcement skipped because live evidence was incomplete',candidate.id,error instanceof Error?error.message:'Controller unavailable');}
     }
     await writeAttendanceSync(candidate.id,{sampledAt:now.toISOString(),healthy,targetAps,message:healthy?'Đã nhận dữ liệu từ UniFi Controller.':source.healthy?'Một hoặc nhiều AP chưa xác nhận trực tuyến.':'Không kết nối được UniFi Controller; không tính thời gian này là vắng.'});
     await broadcastSessionUpdate(candidate.id,{type:'TICK_UPDATE',sessionId:candidate.id,timestamp:now.toISOString()});

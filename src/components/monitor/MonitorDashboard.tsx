@@ -92,6 +92,7 @@ function Quality({ value }: { value: string }) {
           missing: "Thiếu dữ liệu",
           unavailable: "Tạm gián đoạn",
           "source-unavailable": "Nguồn gián đoạn",
+          degraded: "Dữ liệu dự phòng",
           loading: "Đang tải",
           unknown: "Chưa rõ",
         } as Record<string, string>
@@ -1490,6 +1491,11 @@ export default function MonitorDashboard() {
           {events?.error && (
             <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
               {events.error}. {events.data ? "Cảnh báo đã lưu có thể đã cũ." : "Chưa có dữ liệu cảnh báo để hiển thị."}
+            </p>
+          )}
+          {eventState.degraded && (
+            <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              {events?.data?.stateNote || eventState.label}
             </p>
           )}
 

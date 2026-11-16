@@ -38,3 +38,10 @@ describe('Portal transport identity',()=>{
   const readLeases=vi.fn();expect(await assertPortalRequestSource(request(),mac,{env:{},readLeases})).toBeNull();expect(readLeases).not.toHaveBeenCalled();
  });
 });
+
+import {assertPortalLeaseSource} from '../src/lib/network/portal-source';
+it('classifies DHCP conflicts and foreign-server leases without permitting authorization',async()=>{
+ const env={PORTAL_SOURCE_BINDING_ENABLED:'true',PORTAL_SOURCE_PRESERVED:'true',CAPPORT_DHCP_SERVER:'dhcp-lan'};
+ await expect(assertPortalLeaseSource('192.168.2.51','aa:bb:cc:dd:ee:ff',{env,readLeases:async()=>[{address:'192.168.2.51',status:'conflict'}]})).rejects.toMatchObject({diagnosticCode:'DHCP_IP_CONFLICT'});
+ await expect(assertPortalLeaseSource('192.168.2.51','aa:bb:cc:dd:ee:ff',{env,readLeases:async()=>[{address:'192.168.2.51','mac-address':'aa:bb:cc:dd:ee:ff',status:'bound',server:'other'}]})).rejects.toMatchObject({diagnosticCode:'DHCP_SERVER_MISMATCH'});
+});

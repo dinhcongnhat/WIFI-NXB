@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { signToken } from '@/lib/auth';
+import {verifyAdminMfa} from '@/lib/admin-mfa';
 import {redis} from '@/lib/redis';
 import {adminLoginSource,consumeAdminLoginAttempt} from '@/lib/auth-rate-limit';
 
 export async function POST(req: NextRequest) {
   try {
-    const { username, password } = await req.json();
+    const { username, password, code } = await req.json();
 
     if (typeof username!=='string'||!username.trim()||username.length>128||typeof password!=='string'||!password||password.length>1024) {
       return NextResponse.json(
@@ -38,12 +39,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const token = signToken({ id: admin.id, username: admin.username, role: admin.role });
+    let mfaGeneration:string|undefined=admin.mfaGeneration??undefined;
+    if(admin.mfaEnabled){
+      if(code===undefined)return NextResponse.json({success:true,data:{mfaRequired:true}},{headers:{'Cache-Control':'no-store'}});
+      const verified=await verifyAdminMfa(admin.id,code,admin.mfaGeneration??undefined);
+      if(!verified)return NextResponse.json({success:false,error:'Invalid verification code'},{status:401,headers:{'Cache-Control':'no-store'}});
+      mfaGeneration=verified;
+    }
+    const token = signToken({ id: admin.id, username: admin.username, role: admin.role,...(mfaGeneration?{mfaGeneration}:{}) });
 
     const response = NextResponse.json({
       success: true,
       data: { token, username: admin.username, role: admin.role },
-    });
+    },{headers:{'Cache-Control':'no-store'}});
 
     response.cookies.set('token', token, {
       httpOnly: true,

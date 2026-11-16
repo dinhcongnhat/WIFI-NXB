@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
+import ConnectCountdownControls from '@/components/cms/ConnectCountdownControls';
 import type {
   TemplateConfig,
   TemplateElement,
@@ -921,6 +922,7 @@ function ConnectButtonEditor({ element, onUpdate }: { element: ConnectButtonElem
     <ColorField label="Màu nền nút" value={element.bgColor} onChange={(v) => onUpdate(element.id, { bgColor: v })} />
     <div><label className="block text-xs font-medium text-slate-600 mb-1">Bo góc nút</label><input type="text" value={element.radius} onChange={(e) => onUpdate(element.id, { radius: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder="50px" /></div>
     <CheckboxField label="Hiện ô nhập số điện thoại" checked={element.showPhone} onChange={(v) => onUpdate(element.id, { showPhone: v })} />
+    <ConnectCountdownControls element={element} onChange={update=>onUpdate(element.id,update)}/>
     {element.showPhone && <div><label className="block text-xs font-medium text-slate-600 mb-1">Placeholder SĐT</label><input type="text" value={element.phonePlaceholder} onChange={(e) => onUpdate(element.id, { phonePlaceholder: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" /></div>}
     <div><label className="block text-xs font-medium text-slate-600 mb-1">Điều khoản sử dụng</label><input type="text" value={element.termsText} onChange={(e) => onUpdate(element.id, { termsText: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder="Bằng việc kết nối..." /></div>
   </div>);

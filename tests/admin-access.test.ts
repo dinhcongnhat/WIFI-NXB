@@ -84,3 +84,14 @@ describe('read-only network responses',()=>{
   expect((await response.json()).data).toEqual({ssid:'Office',wpaPsk:'[REDACTED]',nested:{password:'[REDACTED]'}});
  });
 });
+
+it('rejects password-only or previous-generation sessions after MFA enrollment',async()=>{
+ mocks.identity.mockReturnValue({id:'staff'});mocks.findAdmin.mockResolvedValue({id:'staff',username:'staff',role:'ADMIN',disabled:false,mfaEnabled:true,mfaGeneration:'current'});
+ const route=withPermission('read',async()=>NextResponse.json({success:true}));expect((await route(new NextRequest('http://localhost/api/settings'))).status).toBe(401);
+ mocks.identity.mockReturnValue({id:'staff',mfaGeneration:'old'});expect((await route(new NextRequest('http://localhost/api/settings'))).status).toBe(401);
+ mocks.identity.mockReturnValue({id:'staff',mfaGeneration:'current'});expect((await route(new NextRequest('http://localhost/api/settings'))).status).toBe(200);
+});
+it('does not revive pre-enrollment sessions after MFA is disabled',async()=>{
+ mocks.identity.mockReturnValue({id:'staff',mfaGeneration:'old'});mocks.findAdmin.mockResolvedValue({id:'staff',username:'staff',role:'ADMIN',disabled:false,mfaEnabled:false,mfaGeneration:'disabled-generation'});
+ expect((await withPermission('read',async()=>NextResponse.json({success:true}))(new NextRequest('http://localhost/api/settings'))).status).toBe(401);
+});

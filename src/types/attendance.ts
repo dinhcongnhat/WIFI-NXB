@@ -74,7 +74,13 @@ export interface MeetingBreakDto {
   durationMinutes: number;
 }
 
+export interface MeetingWifiStatusDto {
+  status:'preparing'|'applying'|'active'|'restoring'|'blocked'|'idle';
+  message?:string;lastRunAt?:string;updatedAt?:string;
+}
+
 export interface AttendanceSessionDto {
+  wifiStatus?:MeetingWifiStatusDto;
   attendanceEnabled?: boolean;
   manageRoomWifi?: boolean;
   breaks?: MeetingBreakDto[];

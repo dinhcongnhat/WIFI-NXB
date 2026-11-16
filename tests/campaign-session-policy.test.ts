@@ -1,5 +1,8 @@
-import {expect,it,vi} from 'vitest';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {nextWorkSessionBoundary,previousWorkSessionBoundary,readSessionPolicyConfig} from '@/lib/network/campaign-session-policy';
+// Historical 13:00 rollout fences remain supported via explicit configuration.
+beforeEach(()=>vi.stubEnv('UNIFI_WORK_RESET_AFTERNOON_UTC_MINUTE','360'));
+afterEach(()=>vi.unstubAllEnvs());
 it.each([
  ['2026-11-02T17:58:59.999Z','2026-11-02T17:59:00Z','2026-11-02T06:00:00Z'],
  ['2026-11-02T17:59:00Z','2026-11-03T06:00:00Z','2026-11-02T17:59:00Z'],

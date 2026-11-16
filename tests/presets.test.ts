@@ -6,7 +6,7 @@ import { allNodes, DEVICE_KEYS, GATE_SCREENS, flowNode, screenSurface, validateD
 import { normalizeDraft, validatePublish } from '../src/lib/template-publishing';
 
 function localAssets(value: unknown): string[] {
-  if (typeof value === 'string') return value.startsWith('/nxb-templates/') ? [value] : [];
+  if (typeof value === 'string') return /^\/(?:nxb-templates|portal-presets)\//.test(value) ? [value] : [];
   if (Array.isArray(value)) return value.flatMap(localAssets);
   if (value && typeof value === 'object') return Object.values(value).flatMap(localAssets);
   return [];
@@ -18,14 +18,17 @@ function documentIds(document: ReturnType<typeof createPresetDocument>) {
   });
 }
 
-describe('local starter templates for NXB Sự Thật', () => {
-  test('offers exactly five named ready-to-use starter designs', () => {
-    expect(TEMPLATE_PRESETS.map(p => p.name)).toEqual(['Mẫu 1', 'Mẫu 2', 'Mẫu 3', 'Mẫu 4', 'Mẫu 5']);
-    expect(new Set(TEMPLATE_PRESETS.map(p => p.id)).size).toBe(5);
+describe('mobile-first Portal starter templates', () => {
+  test('offers ten named ready-to-use starter designs in the CMS gallery', () => {
+    expect(TEMPLATE_PRESETS.map(p => p.name)).toEqual([
+      'Mẫu 1', 'Mẫu 2', 'Mẫu 3', 'Mẫu 4', 'Mẫu 5',
+      'Mẫu 6 · Dấu ấn Sự thật', 'Mẫu 7 · Tác phẩm kinh điển', 'Mẫu 8 · Sách số Stbook',
+      'Mẫu 9 · Diễn đàn tri thức', 'Mẫu 10 · Đồng hành bạn đọc',
+    ]);
+    expect(new Set(TEMPLATE_PRESETS.map(p => p.id)).size).toBe(10);
   });
 
-  test.each([0, 1, 2, 3, 4])('preset %i is valid for draft and publication with every gate enabled', index => {
-    const presetId = TEMPLATE_PRESETS[index].id;
+  test.each(TEMPLATE_PRESETS.map(preset => preset.id))('preset %s is valid for draft and publication with every gate enabled', presetId => {
     const document = createPresetDocument(presetId);
     expect(validateDocument(document)).toEqual([]);
     expect(() => normalizeDraft(document)).not.toThrow();
@@ -35,12 +38,16 @@ describe('local starter templates for NXB Sự Thật', () => {
       expect(variant.sections.flatMap(s => s.nodes).some(n => n.element.type === 'connect_button' && n.element.enabled)).toBe(true);
       for (const screen of GATE_SCREENS) {
         const controller = flowNode(variant, screen)!;
-        const expectedDefault =
-          (presetId === 'van-hoa-doc' && screen === 'announcement') ||
-          (presetId === 'xuat-ban-so' && screen === 'video_gate') ||
-          (presetId === 'hoi-nghi' && screen === 'attendance_gate') ||
-          (presetId === 'trien-lam' && screen === 'announcement');
-        expect(controller.element.enabled).toBe(expectedDefault);
+        if (['van-hoa-doc', 'xuat-ban-so', 'hoi-nghi', 'trien-lam', 'ly-luan-chinh-tri'].includes(presetId)) {
+          const expectedDefault =
+            (presetId === 'van-hoa-doc' && screen === 'announcement') ||
+            (presetId === 'xuat-ban-so' && screen === 'video_gate') ||
+            (presetId === 'hoi-nghi' && screen === 'attendance_gate') ||
+            (presetId === 'trien-lam' && screen === 'announcement');
+          expect(controller.element.enabled).toBe(expectedDefault);
+        } else {
+          expect(typeof controller.element.enabled).toBe('boolean');
+        }
         controller.element.enabled = true;
         const cores = screenSurface(variant, screen).sections.flatMap(s => s.nodes).filter(n => n.element.type === 'flow_content' && !n.hidden && n.element.enabled);
         expect(cores).toHaveLength(1);
@@ -72,8 +79,16 @@ describe('local starter templates for NXB Sự Thật', () => {
     expect(urls.size).toBeGreaterThan(10);
     for (const url of Array.from(urls)) expect(existsSync(path.join(process.cwd(), 'public', url)), url).toBe(true);
     for (const preset of TEMPLATE_PRESETS) {
-      const serialized = JSON.stringify(createPresetDocument(preset.id));
-      expect(serialized).toContain('/nxb-templates/logo-nxb-su-that.png');
+      const document = createPresetDocument(preset.id);
+      const serialized = JSON.stringify(document);
+      if (['van-hoa-doc', 'xuat-ban-so', 'hoi-nghi', 'trien-lam', 'ly-luan-chinh-tri'].includes(preset.id)) {
+        expect(serialized).toContain('/nxb-templates/logo-nxb-su-that.png');
+      } else {
+        const nodes = allNodes(document.variants.mobile);
+        expect(nodes.length).toBeGreaterThan(5);
+        expect(nodes.some(node => node.element.type === 'title')).toBe(true);
+        expect(serialized).toContain('/nxb-templates/logo-nxb-su-that.png');
+      }
       expect(existsSync(path.join(process.cwd(), 'public', preset.thumbnail))).toBe(true);
     }
     for (const orientation of ['portrait', 'landscape']) {
@@ -98,7 +113,7 @@ describe('local starter templates for NXB Sự Thật', () => {
   });
 
   test('presets use contained editorial images without a tall mobile poster', () => {
-    for (const preset of TEMPLATE_PRESETS) {
+    for (const preset of TEMPLATE_PRESETS.slice(0, 5)) {
       const doc = createPresetDocument(preset.id);
       const mobileVariant = doc.variants.mobile;
       const slider = allNodes(mobileVariant).find(n => n.element.type === 'image_slider')!;

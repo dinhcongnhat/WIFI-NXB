@@ -1,3 +1,4 @@
+import {readPinnedMikrotikSnapshot} from '@/lib/network/mikrotik-ssh-readonly';
 import {apOperations} from './operations';
 import {collectDhcpOperations,collectWorkerOperations,collectCertificateOperations} from './operations-collector';
 import { prisma } from "@/lib/prisma";
@@ -115,7 +116,14 @@ export async function saveObservation(
   } catch {}
 
   try {
-    if (process.env.ZABBIX_API_URL && process.env.ZABBIX_API_TOKEN) {
+    const hasNumericMetrics = Object.values(metrics).some(
+      (value) => finite(value) !== undefined,
+    );
+    if (
+      hasNumericMetrics &&
+      process.env.ZABBIX_API_URL &&
+      process.env.ZABBIX_API_TOKEN
+    ) {
       assertLease();
       const { hostid, items } = await zabbix.provision(
         identity.key,
@@ -186,6 +194,20 @@ async function collectConnection(
     ),
     at = Date.now();
   if (provider === "MIKROTIK") {
+    if(c.config.sshOnly===true){
+      const snapshot=await readPinnedMikrotikSnapshot(c,['/system/resource','/system/identity','/interface','/interface/bridge','/interface/bridge/port'],10000,'background');
+      const resources=snapshot['/system/resource']??[];if(resources.length!==1)throw Error('Switch resource evidence unavailable');
+      const resource=resources[0],interfaces=snapshot['/interface']??[];
+      const metric=(value:unknown)=>value!==undefined&&value!==null&&value!==''?finite(Number(value)):undefined;
+      const metrics:Record<string,number|undefined>={available:1,'cpu.percent':metric(resource['cpu-load']),'memory.percent':percentUsed(metric(resource['free-memory']),metric(resource['total-memory'])),'memory.total.bytes':metric(resource['total-memory']),'uptime.seconds':parseUptime(String(resource.uptime||''))};
+      for(const iface of interfaces){const id=String(iface['.id']||iface.name||'').replace(/[^a-zA-Z0-9_.-]/g,'_');if(!id)continue;const prefix=`interface.${id}`;
+       metrics[`${prefix}.rx.bytes_sec`]=await rate(`${c.id}:${id}:rx`,metric(iface['rx-byte']),at);
+       metrics[`${prefix}.tx.bytes_sec`]=await rate(`${c.id}:${id}:tx`,metric(iface['tx-byte']),at);
+       if(iface.running===true||iface.running==='true')metrics[`${prefix}.running`]=1;else if(iface.running===false||iface.running==='false')metrics[`${prefix}.running`]=0;
+      }
+      await saveObservation({key:`mikrotik.${id}`,name:String(snapshot['/system/identity']?.[0]?.name||c.name),kind:'switch',connectionId:id,deviceId:id,metrics,metadata:{provider,deviceRole:c.config.deviceRole,transport:'pinned-ssh',model:resource['board-name'],version:resource.version,interfaces:interfaces.map(row=>({id:row['.id'],name:row.name,running:row.running,type:row.type})),dhcpSnooping:(snapshot['/interface/bridge']??[]).map(row=>({name:row.name,enabled:row['dhcp-snooping']===true||row['dhcp-snooping']==='true'})),trustedPorts:(snapshot['/interface/bridge/port']??[]).filter(row=>row.trusted===true||row.trusted==='true').map(row=>String(row.interface))}},assertLease);
+      return;
+    }
     const client = new MikrotikClient({
       host: c.baseUrl,
       username: c.username || "",
@@ -198,7 +220,9 @@ async function collectConnection(
       client.getInterfaces(),
     ]);
     if (!resource) throw new Error("Router resource endpoint unavailable");
-    await collectDhcpOperations(client,id,observation=>saveObservation(observation,assertLease));
+    await collectDhcpOperations(client,id,observation=>saveObservation(observation,assertLease),{
+      alertExpected:c.config.dhcpAlertExpected===true||['core-switch','access-switch'].includes(String(c.config.deviceRole||'')),
+    });
     const metrics: Record<string, number | undefined> = {
       available: 1,
       "cpu.percent": finite(resource.cpuLoad),

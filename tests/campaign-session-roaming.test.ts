@@ -1,6 +1,6 @@
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
-const m=vi.hoisted(()=>({rows:new Map<string,any>(),set:vi.fn(),eval:vi.fn(),save:vi.fn()}));
-vi.mock('@/lib/prisma',()=>({prisma:{systemSetting:{findUnique:async({where}:any)=>m.rows.get(where.key)||null,upsert:m.save}}}));
+const m=vi.hoisted(()=>({rows:new Map<string,any>(),set:vi.fn(),eval:vi.fn(),save:vi.fn(),attendanceSession:{findUnique:vi.fn()},attendanceRegistration:{findFirst:vi.fn()}}));
+vi.mock('@/lib/prisma',()=>({prisma:{systemSetting:{findUnique:async({where}:any)=>m.rows.get(where.key)||null,upsert:m.save},attendanceSession:m.attendanceSession,attendanceRegistration:m.attendanceRegistration}}));
 vi.mock('@/lib/redis',()=>({redis:{set:m.set,eval:m.eval}}));
 import {resumeTimedGuest} from '@/lib/network/campaign-session-roaming';
 import {sessionKey} from '@/lib/network/campaign-sessions';
@@ -10,10 +10,22 @@ const now=Date.parse('2026-11-04T04:00:00Z');
 const scope={campaignId:'campaign',connectionId:'conn',site:'default',wlanId:'wlan',ssid:'Office',mac:'aa:bb:cc:dd:ee:ff',apMac:'22:33:44:55:66:88'};
 const original={...scope,apMac:'22:33:44:55:66:77',version:1 as const,state:'active' as const,authorizedAt:now-30*60000,expiresAt:now+25*60000};
 let live:any,client:any,read:any;
-beforeEach(()=>{vi.resetAllMocks();vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(now);m.rows.clear();m.set.mockResolvedValue('OK');m.eval.mockResolvedValue(1);m.rows.set(sessionKey(scope),{value:structuredClone(original)});m.save.mockImplementation(async({where,create,update}:any)=>{const row={key:where.key,value:structuredClone(m.rows.has(where.key)?update.value:create.value)};m.rows.set(where.key,row);return row;});live={mac:scope.mac,ap_mac:scope.apMac,essid:scope.ssid,wlanconf_id:scope.wlanId,is_wired:false,authorized:false};client={authorizeGuest:vi.fn(async()=>{live.authorized=true;return true;}),unauthorizeGuest:vi.fn(async()=>true),kickClient:vi.fn(),siteRequest:vi.fn(async()=>({data:[]}))};read=vi.fn(async()=>({...live}));});
+beforeEach(()=>{vi.stubEnv('UNIFI_WORK_RESET_AFTERNOON_UTC_MINUTE','360');vi.resetAllMocks();vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(now);m.rows.clear();m.set.mockResolvedValue('OK');m.eval.mockResolvedValue(1);m.rows.set(sessionKey(scope),{value:structuredClone(original)});m.save.mockImplementation(async({where,create,update}:any)=>{const row={key:where.key,value:structuredClone(m.rows.has(where.key)?update.value:create.value)};m.rows.set(where.key,row);return row;});live={mac:scope.mac,ap_mac:scope.apMac,essid:scope.ssid,wlanconf_id:scope.wlanId,is_wired:false,authorized:false};client={authorizeGuest:vi.fn(async()=>{live.authorized=true;return true;}),unauthorizeGuest:vi.fn(async()=>true),kickClient:vi.fn(async()=>true),siteRequest:vi.fn(async()=>({data:[]}))};read=vi.fn(async()=>({...live}));});
 afterEach(()=>vi.useRealTimers());
 const resume=()=>resumeTimedGuest(scope,client,new Date(now+86400000),read);
 it('restores the same authenticated MAC on another AP without renewing its original expiry',async()=>{expect(await resume()).toBe('authorized');expect(client.authorizeGuest).toHaveBeenCalledWith(scope.mac,24,scope.apMac);const s=m.rows.get(sessionKey(scope)).value;expect(s.authorizedAt).toBe(original.authorizedAt);expect(s.expiresAt).toBe(original.expiresAt);expect(s.apMac).toBe(scope.apMac);expect(s.state).toBe('active');expect(client.kickClient).not.toHaveBeenCalled();});
+it('revokes a stale managed-meeting grant when the device has not completed attendance',async()=>{
+ const meetingId='6eff6959-5ad8-49b7-b214-bdf8edfae438';
+ const meetingScope={...scope,campaignId:`meeting_${meetingId}`,ssid:'WIFI PHÒNG HỌP'};
+ m.rows.set(sessionKey(meetingScope),{value:{...original,...meetingScope}});
+ m.rows.set(`attendance:meeting:${meetingId}`,{value:{version:1,attendanceEnabled:true,manageRoomWifi:true}});
+ Object.assign(live,{essid:meetingScope.ssid,wlanconf_id:meetingScope.wlanId});
+ m.attendanceRegistration.findFirst.mockResolvedValue(null);
+
+ expect(await resumeTimedGuest(meetingScope,client,new Date(now+86400000),read)).toBe('ineligible');
+ expect(client.unauthorizeGuest).toHaveBeenCalledWith(scope.mac);
+ expect(client.authorizeGuest).not.toHaveBeenCalled();
+});
 it('updates the last AP without a new grant when fresh AP evidence is already authorized',async()=>{live.authorized=true;expect(await resume()).toBe('authorized');expect(client.authorizeGuest).not.toHaveBeenCalled();expect(m.rows.get(sessionKey(scope)).value.apMac).toBe(scope.apMac);expect(read).toHaveBeenCalledWith(true);});
 it.each([{state:'revoked'},{state:'pending'},{state:'waiting'},{state:'released'},{resetRequired:true},{expiresAt:now},{accessMode:'exempt'},{campaignId:'other'},{wlanId:'other'},{ssid:'Other'},{connectionId:'other'},{site:'other'}])('does not silently authorize ineligible ledgers: %j',async patch=>{m.rows.set(sessionKey(scope),{value:{...original,...patch}});expect(await resume()).toBe('ineligible');expect(client.authorizeGuest).not.toHaveBeenCalled();});
 it('does not grant access without any stored successful session',async()=>{m.rows.clear();expect(await resume()).toBe('ineligible');expect(client.authorizeGuest).not.toHaveBeenCalled();});

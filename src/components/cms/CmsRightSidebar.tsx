@@ -1,6 +1,10 @@
 'use client';
 
+import MediaCropEditor from '@/components/media/MediaCropEditor';
 import React, { useState, useEffect, useId } from 'react';
+import BrandColorControl from './ColorControl';
+import RichTextField from './RichTextField';
+import ConnectCountdownControls from './ConnectCountdownControls';
 import {
   AlignLeft,
   AlignCenter,
@@ -65,7 +69,26 @@ import {
   STUDIO_FONT_FAMILIES,
   STUDIO_GRADIENT_PRESETS,
   STUDIO_BRAND_PALETTES,
+  GATE_FONT_FAMILIES,
+  VIDEO_ASPECT_RATIO_OPTIONS,
+  VIDEO_OBJECT_FIT_OPTIONS,
+  VIDEO_OBJECT_POSITION_OPTIONS,
+  getGateTextGroups,
+  getGateTextGroupMeta,
+  defaultGateTextStyle,
+  resetGateTextGroup,
+  resetGateThemeOverrides,
+  describeVideoDimensions,
+  parsePxNumber,
+  type AnyGateTextGroup,
+  type EditableGateScreen,
 } from '@/lib/template-document';
+import type {
+  AttendanceFormPreviewState,
+  AttendanceGateElement,
+  GateTextStyle,
+  VideoGateElement,
+} from '@/types';
 import { contrastRatio } from '@/lib/cms/interaction';
 import { MediaUploadField, MediaLibrary } from '@/components/media';
 import toast from 'react-hot-toast';
@@ -170,86 +193,6 @@ function SliderInput({
 }
 
 /* ──────────────────────── Brand Color Swatch Picker ──────────────────────── */
-function BrandColorControl({
-  label,
-  value,
-  brandColors = [],
-  onChange,
-  onAddBrandColor,
-  allowTransparent = false,
-}: {
-  label: string;
-  value: string;
-  brandColors?: string[];
-  onChange: (color: string) => void;
-  onAddBrandColor?: (color: string) => void;
-  allowTransparent?: boolean;
-}) {
-  const safeHex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value || '') ? value : '#2563eb';
-  const swatches = Array.from(
-    new Set([...brandColors, '#ffffff', '#0f172a', '#2563eb', '#10b981', '#f59e0b', '#e11d48'])
-  ).slice(0, 9);
-
-  return (
-    <div className="space-y-1.5">
-      <label className="text-[11px] font-medium text-slate-600 block">{label}</label>
-      <div className="flex items-center gap-1.5">
-        <input
-          type="color"
-          value={safeHex}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-8 h-8 rounded-lg border border-slate-300 cursor-pointer bg-transparent shrink-0"
-        />
-        <input
-          type="text"
-          value={value || ''}
-          placeholder={allowTransparent ? 'transparent / #hex' : '#ffffff'}
-          onChange={(e) => onChange(e.target.value)}
-          className="flex-1 min-w-0 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-800 outline-none focus:border-blue-500"
-        />
-        {allowTransparent && (
-          <button
-            type="button"
-            onClick={() => onChange('transparent')}
-            className={`px-2 py-1.5 rounded-lg text-[10px] font-medium border transition-colors ${!value || value === 'transparent'
-                ? 'bg-blue-50 text-blue-700 border-blue-200'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-              }`}
-            title="Trong suốt"
-          >
-            Trong suốt
-          </button>
-        )}
-      </div>
-      <div className="flex items-center gap-1 flex-wrap pt-0.5">
-        {swatches.map((sw) => (
-          <button
-            key={sw}
-            type="button"
-            onClick={() => onChange(sw)}
-            style={{ backgroundColor: sw }}
-            className={`w-5 h-5 rounded-md border transition-transform hover:scale-110 ${value?.toLowerCase() === sw.toLowerCase()
-                ? 'ring-2 ring-blue-500 border-white'
-                : 'border-slate-300'
-              }`}
-            title={`Chọn màu ${sw}`}
-          />
-        ))}
-        {onAddBrandColor && /^#([0-9a-f]{6})$/i.test(value || '') && !brandColors.includes(value) && (
-          <button
-            type="button"
-            onClick={() => onAddBrandColor(value)}
-            className="px-1.5 h-5 rounded-md border border-dashed border-slate-300 text-[10px] text-slate-500 hover:text-blue-600 hover:border-blue-400"
-            title="Lưu màu này vào Bảng màu thương hiệu"
-          >
-            + Lưu màu
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 /* ──────────────────────── Studio Typography Inspector ──────────────────────── */
 function TypographyInspectorGroup({
   el,
@@ -585,6 +528,221 @@ function TypographyInspectorGroup({
   );
 }
 
+/* ──────────────────────── Gate Typography Control (Shared) ──────────────────────── */
+function GateTypographyControl({
+  screenType,
+  el,
+  brandColors,
+  onUpdate,
+  onAddBrandColor,
+}: {
+  screenType: EditableGateScreen;
+  el: VideoGateElement | AttendanceGateElement;
+  brandColors: string[];
+  onUpdate: (updater: (target: any) => void) => void;
+  onAddBrandColor?: (color: string) => void;
+}) {
+  const groups = getGateTextGroups(screenType).filter(group=>group.key!=='audioButton');
+  const [activeGroup, setActiveGroup] = useState<AnyGateTextGroup>('title');
+  useEffect(() => {
+    if (!groups.some((g) => g.key === activeGroup)) {
+      setActiveGroup('title');
+    }
+  }, [screenType, groups, activeGroup]);
+
+  const meta = getGateTextGroupMeta(screenType, activeGroup) || groups[0];
+  const defaults = defaultGateTextStyle(screenType, activeGroup, el);
+  const currentGroupStyle: GateTextStyle = ((el.typography as any)?.[activeGroup] || {}) as GateTextStyle;
+
+  const fontSizeNum = parsePxNumber(currentGroupStyle.fontSize, parsePxNumber(defaults.fontSize, 16));
+  const weightStr = String(currentGroupStyle.fontWeight || defaults.fontWeight || '400');
+  const isItalic = (currentGroupStyle.fontStyle || defaults.fontStyle) === 'italic';
+  const isUnderline = (currentGroupStyle.textDecoration || defaults.textDecoration) === 'underline';
+  const currentAlign = currentGroupStyle.align || defaults.align || 'left';
+  const lineHeightNum =
+    typeof currentGroupStyle.lineHeight === 'number'
+      ? currentGroupStyle.lineHeight
+      : parseFloat(String(currentGroupStyle.lineHeight || defaults.lineHeight || 1.4)) || 1.4;
+  const letterSpacingNum =
+    typeof currentGroupStyle.letterSpacing === 'number'
+      ? currentGroupStyle.letterSpacing
+      : parseFloat(String(currentGroupStyle.letterSpacing || defaults.letterSpacing || 0)) || 0;
+
+  const setGroupProp = <K extends keyof GateTextStyle>(key: K, value: GateTextStyle[K]) => {
+    onUpdate((target) => {
+      if (!target.typography) target.typography = {};
+      if (!target.typography[activeGroup]) target.typography[activeGroup] = {};
+      target.typography[activeGroup][key] = value;
+      // Sync top-level buttonTextColor when primaryButton color changes
+      if (activeGroup === 'primaryButton' && key === 'color' && typeof value === 'string') {
+        target.buttonTextColor = value;
+      }
+    });
+  };
+
+  return (
+    <div className="space-y-3" data-gate-typography-control={screenType}>
+      {/* Group Selector + Reset */}
+      <div className="flex items-end gap-2">
+        <div className="flex-1 min-w-0">
+          <label className="text-[11px] font-medium text-slate-600 block mb-1">Nhóm chữ đang chỉnh</label>
+          <select
+            data-gate-typography-group-select="true"
+            value={activeGroup}
+            onChange={(e) => setActiveGroup(e.target.value as AnyGateTextGroup)}
+            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-900 outline-none focus:border-blue-500"
+          >
+            {groups.map((g) => (
+              <option key={g.key} value={g.key}>
+                {g.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button
+          type="button"
+          data-gate-typography-reset={activeGroup}
+          onClick={() =>
+            onUpdate((target) => {
+              resetGateTextGroup(target, activeGroup);
+            })
+          }
+          className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-600 shrink-0 transition-colors"
+          title="Khôi phục mặc định cho nhóm chữ này"
+        >
+          Khôi phục mặc định
+        </button>
+      </div>
+
+      {/* Font Family (5 internal/system fonts) */}
+      <div>
+        <label className="text-[11px] font-medium text-slate-600 block mb-1">Phông chữ (Nội bộ & Hệ thống)</label>
+        <select
+          data-gate-typography-font="true"
+          value={currentGroupStyle.fontFamily || ''}
+          onChange={(e) => setGroupProp('fontFamily', e.target.value || undefined)}
+          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 outline-none focus:border-blue-500"
+        >
+          {GATE_FONT_FAMILIES.map((f) => (
+            <option key={f.label} value={f.value}>
+              {f.label} — {f.sample}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Font Size (12–72px, min 16px for fieldInput) */}
+      <div>
+        <SliderInput
+          label={`Cỡ chữ (${meta.minFontSize}–${meta.maxFontSize}px)`}
+          value={fontSizeNum}
+          min={meta.minFontSize}
+          max={meta.maxFontSize}
+          step={1}
+          unit="px"
+          onChange={(v) => setGroupProp('fontSize', `${Math.max(meta.minFontSize, Math.min(meta.maxFontSize, v))}px`)}
+        />
+        {activeGroup === 'fieldInput' && (
+          <p className="text-[10px] text-slate-500">Tối thiểu 16px để trình duyệt điện thoại không tự phóng to khi bấm vào ô nhập.</p>
+        )}
+      </div>
+
+      {/* Color */}
+      <BrandColorControl
+        label={`Màu chữ (${meta.label})`}
+        value={currentGroupStyle.color || defaults.color || '#ffffff'}
+        brandColors={brandColors}
+        onChange={(c) => setGroupProp('color', c)}
+        onAddBrandColor={onAddBrandColor}
+      />
+
+      {/* Weight, Style, Underline, Align */}
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <label className="text-[11px] font-medium text-slate-600 block mb-1">Độ đậm (Weight)</label>
+          <select
+            data-gate-typography-weight="true"
+            value={weightStr}
+            onChange={(e) => setGroupProp('fontWeight', e.target.value as any)}
+            className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 outline-none focus:border-blue-500"
+          >
+            <option value="400">400 - Thường</option>
+            <option value="500">500 - Vừa</option>
+            <option value="600">600 - Bán đậm</option>
+            <option value="700">700 - Đậm</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="text-[11px] font-medium text-slate-600 block mb-1">Kiểu & Căn chỉnh</label>
+          <div className="flex gap-1">
+            <button
+              type="button"
+              data-gate-typography-italic="true"
+              onClick={() => setGroupProp('fontStyle', isItalic ? 'normal' : 'italic')}
+              className={`px-2 py-1.5 rounded-lg text-xs italic font-serif border transition-colors ${
+                isItalic ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+              title="In nghiêng"
+            >
+              I
+            </button>
+            <button
+              type="button"
+              data-gate-typography-underline="true"
+              onClick={() => setGroupProp('textDecoration', isUnderline ? 'none' : 'underline')}
+              className={`px-2 py-1.5 rounded-lg text-xs underline border transition-colors ${
+                isUnderline ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+              title="Gạch chân"
+            >
+              U
+            </button>
+            {(['left', 'center', 'right'] as const).map((alignKey) => (
+              <button
+                key={alignKey}
+                type="button"
+                data-gate-typography-align={alignKey}
+                onClick={() => setGroupProp('align', alignKey)}
+                className={`flex-1 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                  currentAlign === alignKey
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+                title={alignKey === 'left' ? 'Căn trái' : alignKey === 'center' ? 'Căn giữa' : 'Căn phải'}
+              >
+                {alignKey === 'left' ? 'Trái' : alignKey === 'center' ? 'Giữa' : 'Phải'}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Line Height & Letter Spacing */}
+      <div className="grid grid-cols-2 gap-2">
+        <SliderInput
+          label="Giãn dòng"
+          value={lineHeightNum}
+          min={0.9}
+          max={2.4}
+          step={0.05}
+          unit="x"
+          onChange={(v) => setGroupProp('lineHeight', Number(v.toFixed(2)))}
+        />
+        <SliderInput
+          label="Giãn chữ"
+          value={letterSpacingNum}
+          min={-2}
+          max={10}
+          step={0.5}
+          unit="px"
+          onChange={(v) => setGroupProp('letterSpacing', `${v}px`)}
+        />
+      </div>
+    </div>
+  );
+}
+
 /* ──────────────────────── Main Sidebar Props ──────────────────────── */
 export interface CmsRightSidebarProps {
   document: TemplateDocumentV2;
@@ -607,6 +765,8 @@ export interface CmsRightSidebarProps {
   onRenameNode: (sectionId: string, nodeId: string, newName: string) => void;
   onUpdateDocument: (updater: (doc: TemplateDocumentV2) => void) => void;
   onConvertToFreeform?: (sectionId: string, change?: (section: DesignSection) => void) => void;
+  attendancePreviewState?: AttendanceFormPreviewState;
+  onChangeAttendancePreviewState?: (state: AttendanceFormPreviewState) => void;
 }
 
 type TabType = 'components' | 'layers' | 'media' | 'inspector';
@@ -632,12 +792,23 @@ export default function CmsRightSidebar({
   onRenameNode,
   onUpdateDocument,
   onConvertToFreeform,
+  attendancePreviewState = 'normal',
+  onChangeAttendancePreviewState,
 }: CmsRightSidebarProps) {
+  const [propertyTab,setPropertyTab]=useState<'content'|'design'|'settings'>('content');
+  useEffect(()=>setPropertyTab('content'),[selectedNodeId,screen]);
   const [activeTab, setActiveTab] = useState<TabType>('inspector');
   const [isCollapsed, setIsCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < 1100);
   const [componentSearch, setComponentSearch] = useState('');
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [internalAttendancePreviewState, setInternalAttendancePreviewState] = useState<AttendanceFormPreviewState>(attendancePreviewState);
+  const effectiveAttendancePreviewState = onChangeAttendancePreviewState ? attendancePreviewState : internalAttendancePreviewState;
+  const handleAttendancePreviewStateChange = (next: AttendanceFormPreviewState) => {
+    setInternalAttendancePreviewState(next);
+    onChangeAttendancePreviewState?.(next);
+  };
+  const [videoMetaProbe, setVideoMetaProbe] = useState<{ url: string; width: number; height: number } | null>(null);
 
   const activeVariant = screenSurface(doc.variants[device], screen);
 
@@ -1264,7 +1435,9 @@ export default function CmsRightSidebar({
           {/* CASE 1: NODE PROPERTIES                                                   */}
           {/* ========================================================================= */}
           {selectedNode && activeSection ? (
-            <div className="space-y-4">
+            <div className="cms-property-panel space-y-4" data-property-tab={['video_gate','attendance_gate','announcement'].includes(selectedNode.element.type)?propertyTab:'design'}>
+              {['video_gate','attendance_gate','announcement'].includes(selectedNode.element.type)&&<div role="tablist" aria-label="Nhóm thuộc tính" className="sticky top-0 z-30 grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">{([['content','Nội dung'],['design','Thiết kế'],['settings','Thiết lập']] as const).map(([key,label])=><button type="button" role="tab" aria-selected={propertyTab===key} key={key} onClick={()=>setPropertyTab(key)} className={`rounded-lg px-2 py-2 text-xs font-semibold transition ${propertyTab===key?'bg-white text-blue-700 shadow-sm':'text-slate-500 hover:text-slate-900'}`}>{label}</button>)}</div>}
+              <style>{`.cms-property-panel[data-property-tab="content"] [data-gate-inspector-section="typography"],.cms-property-panel[data-property-tab="content"] [data-gate-inspector-section="appearance"],.cms-property-panel[data-property-tab="content"] [data-gate-inspector-section="behavior"],.cms-property-panel:not([data-property-tab="design"]) .cms-layout-group{display:none}.cms-property-panel[data-property-tab="design"] [data-gate-inspector-section="content"],.cms-property-panel[data-property-tab="design"] [data-gate-inspector-section="media-form"],.cms-property-panel[data-property-tab="design"] [data-gate-inspector-section="behavior"],.cms-property-panel[data-property-tab="settings"] [data-gate-inspector-section]:not([data-gate-inspector-section="behavior"]){display:none}.cms-rich-field [role="textbox"]{display:inline-block;min-width:3em;min-height:1.5em}.cms-property-panel summary{list-style:none}.cms-property-panel summary:after{content:'⌄';float:right;color:#94a3b8}`}</style>
               {/* Header: Node Name + Delete / Duplicate */}
               <div className="flex items-center justify-between pb-3 border-b border-slate-200">
                 <div>
@@ -1405,17 +1578,7 @@ export default function CmsRightSidebar({
                 <div className="space-y-3.5">
                   <div>
                     <label className={labelCls}>Nội dung tiêu đề</label>
-                    <textarea
-                      rows={2}
-                      value={(selectedNode.element as any).content || (selectedNode.element as any).text || ''}
-                      onChange={(e) =>
-                        updateNodeElement((el) => {
-                          el.content = e.target.value;
-                          el.text = e.target.value;
-                        })
-                      }
-                      className={inputCls}
-                    />
+                    <RichTextField element={selectedNode.element} field="content" label="Nội dung tiêu đề" onUpdate={updateNodeElement}/>
                   </div>
                   <TypographyInspectorGroup
                     el={selectedNode.element as any}
@@ -1437,12 +1600,7 @@ export default function CmsRightSidebar({
                 <div className="space-y-3.5">
                   <div>
                     <label className={labelCls}>Nội dung đoạn văn</label>
-                    <textarea
-                      rows={3}
-                      value={(selectedNode.element as any).content || ''}
-                      onChange={(e) => updateNodeElement((el) => (el.content = e.target.value))}
-                      className={inputCls}
-                    />
+                    <RichTextField element={selectedNode.element} field="content" label="Nội dung đoạn văn" onUpdate={updateNodeElement}/>
                   </div>
                   <TypographyInspectorGroup
                     el={selectedNode.element as any}
@@ -1460,6 +1618,11 @@ export default function CmsRightSidebar({
               )}
 
               {/* IMAGE ELEMENT */}
+              {['image', 'video'].includes(selectedNode.element.type) && <div className="mb-3"><MediaCropEditor
+                src={String((selectedNode.element as any).src || mediaUrl(selectedNode.media.src) || '')}
+                frameWidth={selectedNode.layout.width} video={selectedNode.element.type === 'video'} value={selectedNode.element as any}
+                aspect={String((selectedNode.element as any).aspectRatio || `${selectedNode.layout.width}/${selectedNode.layout.height}`)}
+                onApply={crop => updateNodeElement(el => Object.assign(el, crop))} /></div>}
               {selectedNode.element.type === 'image' && (() => {
                 const iel = selectedNode.element as any;
                 const currentSrc = iel.src || mediaUrl(selectedNode.media.src) || '';
@@ -2081,9 +2244,15 @@ export default function CmsRightSidebar({
 
               {/* ATTENDANCE GATE ELEMENT */}
               {selectedNode.element.type === 'attendance_gate' && (() => {
-                const agel = selectedNode.element as any;
+                const agel = selectedNode.element as AttendanceGateElement;
+                const app = agel.appearance || {};
+                const addBrandColor = (color: string) =>
+                  onUpdateDocument((d) => {
+                    if (!d.brandColors.includes(color)) d.brandColors.push(color);
+                  });
+
                 return (
-                  <div className="space-y-4">
+                  <div className="space-y-3.5" data-gate-inspector="attendance_gate">
                     <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-xs space-y-1">
                       <div className="font-semibold text-blue-900 flex items-center gap-1.5">
                         <UserCheck className="w-3.5 h-3.5 text-blue-600" />
@@ -2094,139 +2263,383 @@ export default function CmsRightSidebar({
                       </p>
                     </div>
 
-                    <div>
-                      <label className={labelCls}>Tiêu đề hộp thoại</label>
-                      <input
-                        type="text"
-                        value={agel.dialogTitle || 'Điểm danh cuộc họp'}
-                        placeholder="Điểm danh cuộc họp"
-                        onChange={(e) => updateNodeElement((el) => (el.dialogTitle = e.target.value))}
-                        className={inputCls}
-                      />
-                    </div>
-
-                    <div>
-                      <label className={labelCls}>Lời dẫn / Thông điệp</label>
-                      <textarea
-                        rows={2}
-                        value={agel.dialogMessage || ''}
-                        placeholder="Vui lòng nhập Họ tên và Phòng ban để hoàn tất điểm danh và kết nối WiFi."
-                        onChange={(e) => updateNodeElement((el) => (el.dialogMessage = e.target.value))}
-                        className={inputCls}
-                      />
-                    </div>
-
-                    {/* Fixed 2 fields notice */}
-                    <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2">
-                      <p className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
-                        2 Trường thông tin bắt buộc
-                      </p>
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between p-2 rounded-lg bg-white border border-slate-200 text-xs">
-                          <span className="font-semibold text-slate-800">1. Họ và tên</span>
-                          <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
-                            Bắt buộc
-                          </span>
+                    {/* Nội dung */}
+                    <details open data-gate-inspector-section="content" className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
+                      <summary className="cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        Nội dung
+                      </summary>
+                      <div className="pt-2 space-y-3 border-t border-slate-100">
+                        <div>
+                          <label className={labelCls}>Tiêu đề hộp thoại</label>
+                          <RichTextField element={agel} field="dialogTitle" onUpdate={updateNodeElement}/>
                         </div>
-                        <div className="flex items-center justify-between p-2 rounded-lg bg-white border border-slate-200 text-xs">
-                          <span className="font-semibold text-slate-800">2. Phòng ban / Đơn vị</span>
-                          <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
-                            Bắt buộc
-                          </span>
+
+                        <div>
+                          <label className={labelCls}>Lời dẫn / Mô tả</label>
+                          <RichTextField element={agel} field="dialogMessage" onUpdate={updateNodeElement}/>
+                        </div>
+
+                        <div>
+                          <label className={labelCls}>Chữ trên nút xác nhận</label>
+                          <RichTextField element={agel} field="buttonText" onUpdate={updateNodeElement}/>
+                        </div>
+
+                        <div>
+                          <label className={labelCls}>Thông báo khi điểm danh thành công</label>
+                          <RichTextField element={agel} field="successMessage" onUpdate={updateNodeElement}/>
                         </div>
                       </div>
-                    </div>
+                    </details>
 
-                    <div>
-                      <label className={labelCls}>Chữ trên nút xác nhận</label>
-                      <input
-                        type="text"
-                        value={agel.buttonText || 'Xác nhận điểm danh & Kết nối'}
-                        placeholder="Xác nhận điểm danh & Kết nối"
-                        onChange={(e) => updateNodeElement((el) => (el.buttonText = e.target.value))}
-                        className={inputCls}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className={labelCls}>Kích cỡ Hộp thoại</label>
-                        <select
-                          value={agel.dialogSize || 'normal'}
-                          onChange={(e) => updateNodeElement((el) => (el.dialogSize = e.target.value))}
-                          className={inputCls}
-                        >
-                          <option value="normal">Chuẩn (560px)</option>
-                          <option value="large">Rộng (740px)</option>
-                          <option value="xlarge">Siêu rộng (900px)</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className={labelCls}>Chủ đề & Phong cách</label>
-                        <select
-                          value={agel.dialogTheme || 'luxury_gold'}
-                          onChange={(e) => updateNodeElement((el) => (el.dialogTheme = e.target.value))}
-                          className={inputCls}
-                        >
-                          <option value="luxury_gold"> Hoàng gia Mạ vàng</option>
-                          <option value="cinematic_dark"> Tối sang trọng (Dark)</option>
-                          <option value="glass_neon"> Kính mờ Neon</option>
-                          <option value="clean_light"> Trắng ngọc trai</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className={labelCls}>Độ mờ hậu cảnh (Blur)</label>
-                        <select
-                          value={agel.overlayBlur || 'blur(10px)'}
-                          onChange={(e) => updateNodeElement((el) => (el.overlayBlur = e.target.value))}
-                          className={inputCls}
-                        >
-                          <option value="blur(4px)">Mờ nhẹ (4px)</option>
-                          <option value="blur(8px)">Mờ vừa (8px)</option>
-                          <option value="blur(14px)">Mờ đậm (14px)</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className={labelCls}>Bo góc (px)</label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={50}
-                          value={parseInt(agel.borderRadius || '24', 10) || 24}
-                          onChange={(e) => updateNodeElement((el) => (el.borderRadius = `${e.target.value}px`))}
-                          className={inputCls}
+                    {/* Kiểu chữ */}
+                    <details open data-gate-inspector-section="typography" className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
+                      <summary className="cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        Kiểu chữ
+                      </summary>
+                      <div className="pt-2 border-t border-slate-100">
+                        <GateTypographyControl
+                          screenType="attendance_gate"
+                          el={agel}
+                          brandColors={doc.brandColors || []}
+                          onUpdate={updateNodeElement}
+                          onAddBrandColor={addBrandColor}
                         />
                       </div>
-                    </div>
+                    </details>
 
-                    <div>
-                      <label className={labelCls}>Đổ bóng hộp thoại (Shadow)</label>
-                      <select
-                        value={agel.shadow || 'glow'}
-                        onChange={(e) => updateNodeElement((el) => (el.shadow = e.target.value))}
-                        className={inputCls}
-                      >
-                        <option value="none">Không có</option>
-                        <option value="soft">Đổ bóng nhẹ (Soft)</option>
-                        <option value="medium">Đổ bóng vừa (Medium)</option>
-                        <option value="strong">Đổ bóng sâu 3D (Strong)</option>
-                        <option value="glow">Hào quang sáng (Glow)</option>
-                      </select>
-                    </div>
+                    {/* Biểu mẫu */}
+                    <details open data-gate-inspector-section="media-form" className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
+                      <summary className="cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        Biểu mẫu điểm danh
+                      </summary>
+                      <div className="pt-2 space-y-3 border-t border-slate-100">
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-2.5 space-y-1.5">
+                          <p className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                            2 Trường thông tin bắt buộc
+                          </p>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <div className="flex items-center justify-between p-1.5 rounded-lg bg-white border border-slate-200 text-[11px]">
+                              <span className="font-semibold text-slate-800">1. Họ tên</span>
+                              <span className="px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[9px] font-bold">
+                                Bắt buộc
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between p-1.5 rounded-lg bg-white border border-slate-200 text-[11px]">
+                              <span className="font-semibold text-slate-800">2. Phòng ban</span>
+                              <span className="px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[9px] font-bold">
+                                Bắt buộc
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className={labelCls}>Nhãn trường Họ và tên</label>
+                            <RichTextField element={agel} field="nameLabel" onUpdate={updateNodeElement}/>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Placeholder Họ và tên</label>
+                            <RichTextField element={agel} field="namePlaceholder" onUpdate={updateNodeElement}/>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className={labelCls}>Nhãn trường Phòng ban</label>
+                            <RichTextField element={agel} field="departmentLabel" onUpdate={updateNodeElement}/>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Placeholder Phòng ban</label>
+                            <RichTextField element={agel} field="departmentPlaceholder" onUpdate={updateNodeElement}/>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className={labelCls}>Xem trước trạng thái biểu mẫu (Trong CMS)</label>
+                          <select
+                            data-gate-attendance-preview-state="true"
+                            value={effectiveAttendancePreviewState}
+                            onChange={(e) => handleAttendancePreviewStateChange(e.target.value as AttendanceFormPreviewState)}
+                            className={inputCls}
+                          >
+                            <option value="normal">Trạng thái bình thường</option>
+                            <option value="missing_required">Thiếu thông tin bắt buộc</option>
+                            <option value="submitting">Đang gửi thông tin</option>
+                            <option value="error">Lỗi gửi biểu mẫu</option>
+                            <option value="early_checkin">Chưa tới giờ điểm danh</option>
+                          </select>
+                        </div>
+                      </div>
+                    </details>
+
+                    {/* 4. Khung và màu sắc */}
+                    <details data-gate-inspector-section="appearance" className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
+                      <summary className="cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        4. Khung và màu sắc
+                      </summary>
+                      <div className="pt-2 space-y-3 border-t border-slate-100">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className={labelCls}>Kích cỡ Hộp thoại</label>
+                            <select
+                              value={agel.dialogSize || 'normal'}
+                              onChange={(e) => updateNodeElement((el) => (el.dialogSize = e.target.value))}
+                              className={inputCls}
+                            >
+                              <option value="normal">Chuẩn (560px)</option>
+                              <option value="large">Rộng (740px)</option>
+                              <option value="xlarge">Siêu rộng (900px)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Chủ đề & Phong cách</label>
+                            <select
+                              value={agel.dialogTheme || 'luxury_gold'}
+                              onChange={(e) => updateNodeElement((el) => (el.dialogTheme = e.target.value))}
+                              className={inputCls}
+                            >
+                              <option value="luxury_gold">Hoàng gia Mạ vàng</option>
+                              <option value="cinematic_dark">Tối sang trọng (Dark)</option>
+                              <option value="glass_neon">Kính mờ Neon</option>
+                              <option value="clean_light">Trắng ngọc trai</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <BrandColorControl
+                          label="Màu nền hộp thoại (Card Background)"
+                          value={app.cardBgColor || ''}
+                          brandColors={doc.brandColors || []}
+                          onChange={(c) =>
+                            updateNodeElement((el) => {
+                              if (!el.appearance) el.appearance = {};
+                              el.appearance.cardBgColor = c;
+                            })
+                          }
+                          onAddBrandColor={addBrandColor}
+                          allowTransparent
+                        />
+
+                        <BrandColorControl
+                          label="Màu viền hộp thoại (Card Border)"
+                          value={app.cardBorderColor || ''}
+                          brandColors={doc.brandColors || []}
+                          onChange={(c) =>
+                            updateNodeElement((el) => {
+                              if (!el.appearance) el.appearance = {};
+                              el.appearance.cardBorderColor = c;
+                            })
+                          }
+                          onAddBrandColor={addBrandColor}
+                          allowTransparent
+                        />
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <SliderInput
+                            label="Độ dày viền (px)"
+                            value={app.cardBorderWidth ?? 1}
+                            min={0}
+                            max={8}
+                            step={1}
+                            unit="px"
+                            onChange={(v) =>
+                              updateNodeElement((el) => {
+                                if (!el.appearance) el.appearance = {};
+                                el.appearance.cardBorderWidth = v;
+                              })
+                            }
+                          />
+                          <SliderInput
+                            label="Bo góc khung (px)"
+                            value={parsePxNumber(agel.borderRadius, 24)}
+                            min={0}
+                            max={48}
+                            step={2}
+                            unit="px"
+                            onChange={(v) => updateNodeElement((el) => (el.borderRadius = `${v}px`))}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className={labelCls}>Đổ bóng hộp thoại</label>
+                            <select
+                              value={agel.shadow || 'glow'}
+                              onChange={(e) => updateNodeElement((el) => (el.shadow = e.target.value))}
+                              className={inputCls}
+                            >
+                              <option value="none">Không có</option>
+                              <option value="sm">Nhẹ (SM)</option>
+                              <option value="md">Vừa (MD)</option>
+                              <option value="lg">Đậm (LG)</option>
+                              <option value="xl">Nổi 3D (XL)</option>
+                              <option value="soft">Mềm mại (Soft)</option>
+                              <option value="medium">Trung bình (Medium)</option>
+                              <option value="strong">Sâu (Strong)</option>
+                              <option value="glow">Hào quang sáng (Glow)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Độ mờ nền kính (Blur)</label>
+                            <select
+                              value={agel.overlayBlur || 'blur(10px)'}
+                              onChange={(e) => updateNodeElement((el) => (el.overlayBlur = e.target.value))}
+                              className={inputCls}
+                            >
+                              <option value="none">Không làm mờ</option>
+                              <option value="blur(4px)">Mờ nhẹ (4px)</option>
+                              <option value="blur(8px)">Mờ vừa (8px)</option>
+                              <option value="blur(14px)">Mờ đậm (14px)</option>
+                              <option value="blur(22px)">Rất đậm (22px)</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <SliderInput
+                            label="Đệm trong khung (Padding)"
+                            value={parsePxNumber(app.cardPadding, device === 'desktop' ? 28 : 20)}
+                            min={12}
+                            max={48}
+                            step={2}
+                            unit="px"
+                            onChange={(v) =>
+                              updateNodeElement((el) => {
+                                if (!el.appearance) el.appearance = {};
+                                el.appearance.cardPadding = `${v}px`;
+                              })
+                            }
+                          />
+                          <SliderInput
+                            label="Khoảng cách khối (Gap)"
+                            value={parsePxNumber(app.contentGap, 14)}
+                            min={8}
+                            max={36}
+                            step={2}
+                            unit="px"
+                            onChange={(v) =>
+                              updateNodeElement((el) => {
+                                if (!el.appearance) el.appearance = {};
+                                el.appearance.contentGap = `${v}px`;
+                              })
+                            }
+                          />
+                        </div>
+
+                        <BrandColorControl
+                          label="Màu nền nút chính"
+                          value={agel.buttonBgColor || '#2563eb'}
+                          brandColors={doc.brandColors || []}
+                          onChange={(c) => updateNodeElement((el) => (el.buttonBgColor = c))}
+                          onAddBrandColor={addBrandColor}
+                        />
+
+                        <BrandColorControl
+                          label="Màu chữ nút chính"
+                          value={agel.buttonTextColor || '#ffffff'}
+                          brandColors={doc.brandColors || []}
+                          onChange={(c) =>
+                            updateNodeElement((el) => {
+                              el.buttonTextColor = c;
+                              if (!el.typography) el.typography = {};
+                              if (!el.typography.primaryButton) el.typography.primaryButton = {};
+                              el.typography.primaryButton.color = c;
+                            })
+                          }
+                          onAddBrandColor={addBrandColor}
+                        />
+
+                        {/* Input box styling */}
+                        <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                          <p className="text-[11px] font-semibold text-slate-700">Màu sắc ô nhập liệu</p>
+                          <BrandColorControl
+                            label="Màu nền ô nhập"
+                            value={app.inputBgColor || ''}
+                            brandColors={doc.brandColors || []}
+                            onChange={(c) =>
+                              updateNodeElement((el) => {
+                                if (!el.appearance) el.appearance = {};
+                                el.appearance.inputBgColor = c;
+                              })
+                            }
+                            onAddBrandColor={addBrandColor}
+                            allowTransparent
+                          />
+                          <BrandColorControl
+                            label="Màu viền ô nhập"
+                            value={app.inputBorderColor || ''}
+                            brandColors={doc.brandColors || []}
+                            onChange={(c) =>
+                              updateNodeElement((el) => {
+                                if (!el.appearance) el.appearance = {};
+                                el.appearance.inputBorderColor = c;
+                              })
+                            }
+                            onAddBrandColor={addBrandColor}
+                          />
+                          <BrandColorControl
+                            label="Màu viền khi chọn (Focus)"
+                            value={app.inputFocusColor || '#3b82f6'}
+                            brandColors={doc.brandColors || []}
+                            onChange={(c) =>
+                              updateNodeElement((el) => {
+                                if (!el.appearance) el.appearance = {};
+                                el.appearance.inputFocusColor = c;
+                              })
+                            }
+                            onAddBrandColor={addBrandColor}
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          data-gate-reset-theme-overrides="true"
+                          onClick={() => updateNodeElement((el) => resetGateThemeOverrides(el))}
+                          className="w-full py-1.5 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 transition-colors"
+                        >
+                          Khôi phục giao diện theo theme
+                        </button>
+                      </div>
+                    </details>
+
+                    {/* Hành vi */}
+                    <details open data-gate-inspector-section="behavior" className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
+                      <summary className="cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        Hành vi
+                      </summary>
+                      <div className="pt-2 space-y-2 border-t border-slate-100">
+                        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer py-1">
+                          <input
+                            type="checkbox"
+                            data-gate-enabled-toggle="true"
+                            checked={agel.enabled ?? false}
+                            onChange={(e) => updateNodeElement((el) => (el.enabled = e.target.checked))}
+                            className="rounded text-blue-600 focus:ring-blue-500 w-4 h-4"
+                          />
+                          <span>Kích hoạt bước Điểm danh họp trong luồng WiFi</span>
+                        </label>
+                      </div>
+                    </details>
                   </div>
                 );
               })()}
 
               {/* VIDEO GATE MARKETING ELEMENT */}
               {selectedNode.element.type === 'video_gate' && (() => {
-                const vgel = selectedNode.element as any;
+                const vgel = selectedNode.element as VideoGateElement;
+                const app = vgel.appearance || {};
                 const currentVideoUrl = vgel.videoUrl || mediaUrl(selectedNode.media.videoUrl) || '';
                 const currentPoster = vgel.poster || mediaUrl(selectedNode.media.poster) || '';
+                const probedForCurrent = videoMetaProbe && videoMetaProbe.url === currentVideoUrl ? videoMetaProbe : null;
+                const dimensionDescription = describeVideoDimensions(probedForCurrent?.width, probedForCurrent?.height);
+                const addBrandColor = (color: string) =>
+                  onUpdateDocument((d) => {
+                    if (!d.brandColors.includes(color)) d.brandColors.push(color);
+                  });
+
                 return (
-                  <div className="space-y-4">
+                  <div className="space-y-3.5" data-gate-inspector="video_gate">
                     <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-xs space-y-1">
                       <div className="font-semibold text-blue-900 flex items-center gap-1.5">
                         <Film className="w-3.5 h-3.5 text-blue-600" />
@@ -2237,214 +2650,458 @@ export default function CmsRightSidebar({
                       </p>
                     </div>
 
-                    <div>
-                      <label className={labelCls}>Tải Video Gate bắt buộc</label>
-                      <MediaUploadField
-                        value={currentVideoUrl}
-                        onChange={(url: string) => {
-                          onUpdateDocument((d) => {
-                            const n = propertyNode(d);
-                            if (n) {
-                              setNodeMedia(n, 'videoUrl', url);
-                              (n.element as any).videoUrl = url;
-                            }
-                          });
-                        }}
-                        accept="video/*"
-                        label="Tải video quảng cáo hoặc chọn từ MinIO"
-                      />
-                    </div>
-
-                    <div>
-                      <label className={labelCls}>Hoặc nhập trực tiếp URL Video</label>
-                      <input
-                        type="text"
-                        placeholder="https://... hoặc /api/media/..."
-                        value={currentVideoUrl}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          onUpdateDocument((d) => {
-                            const n = propertyNode(d);
-                            if (n) {
-                              setNodeMedia(n, 'videoUrl', val);
-                              (n.element as any).videoUrl = val;
-                            }
-                          });
-                        }}
-                        className={inputCls}
-                      />
-                    </div>
-
-                    <div>
-                      <label className={labelCls}>Ảnh bìa Video Gate (Poster Thumbnail)</label>
-                      <MediaUploadField
-                        value={currentPoster}
-                        onChange={(url: string) => {
-                          onUpdateDocument((d) => {
-                            const n = propertyNode(d);
-                            if (n) {
-                              setNodeMedia(n, 'poster', url);
-                              (n.element as any).poster = url;
-                            }
-                          });
-                        }}
-                        accept="image/*"
-                        label="Chọn ảnh bìa video gate"
-                      />
-                    </div>
-
-                    <div>
-                      <label className={labelCls}>Hoặc nhập trực tiếp URL ảnh bìa (Poster)</label>
-                      <input
-                        type="text"
-                        placeholder="https://... hoặc /api/media/..."
-                        value={currentPoster}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          onUpdateDocument((d) => {
-                            const n = propertyNode(d);
-                            if (n) {
-                              setNodeMedia(n, 'poster', val);
-                              (n.element as any).poster = val;
-                            }
-                          });
-                        }}
-                        className={inputCls}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className={labelCls}>Kích cỡ Hộp thoại</label>
-                        <select
-                          value={vgel.dialogSize || 'large'}
-                          onChange={(e) => updateNodeElement((el) => (el.dialogSize = e.target.value))}
-                          className={inputCls}
-                        >
-                          <option value="normal">Chuẩn (560px)</option>
-                          <option value="large">Rộng - Rạp mini (740px)</option>
-                          <option value="xlarge">Siêu rộng (900px)</option>
-                          <option value="cinematic">Điện ảnh IMAX (1060px)</option>
-                          <option value="fullscreen">Toàn màn hình</option>
-                        </select>
+                    {/* Nội dung */}
+                    <details open data-gate-inspector-section="content" className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
+                      <summary className="cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        Nội dung
+                      </summary>
+                      <div className="pt-2 space-y-3 border-t border-slate-100">
+                        <div>
+                          <label className={labelCls}>Tiêu đề hộp thoại</label>
+                          <RichTextField element={vgel} field="dialogTitle" onUpdate={updateNodeElement}/>
+                        </div>
+                        <div>
+                          <label className={labelCls}>Nội dung thông báo / Mô tả</label>
+                          <RichTextField element={vgel} field="dialogMessage" onUpdate={updateNodeElement}/>
+                        </div>
+                        <div>
+                          <label className={labelCls}>Chữ trên nút hoàn tất</label>
+                          <RichTextField element={vgel} field="buttonText" onUpdate={updateNodeElement}/>
+                        </div>
                       </div>
-                      <div>
-                        <label className={labelCls}>Chủ đề & Trang trí</label>
-                        <select
-                          value={vgel.dialogTheme || 'luxury_gold'}
-                          onChange={(e) => updateNodeElement((el) => (el.dialogTheme = e.target.value))}
-                          className={inputCls}
-                        >
-                          <option value="luxury_gold"> Hoàng gia Mạ vàng</option>
-                          <option value="cinematic_dark"> Rạp phim IMAX</option>
-                          <option value="glass_neon"> Kính mờ Neon</option>
-                          <option value="clean_light"> Trắng ngọc trai</option>
-                        </select>
-                      </div>
-                    </div>
+                    </details>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className={labelCls}>Độ mờ hậu cảnh (Blur)</label>
-                        <select
-                          value={vgel.overlayBlur || 'blur(10px)'}
-                          onChange={(e) => updateNodeElement((el) => (el.overlayBlur = e.target.value))}
-                          className={inputCls}
-                        >
-                          <option value="blur(4px)">Mờ nhẹ (4px)</option>
-                          <option value="blur(8px)">Mờ vừa (8px)</option>
-                          <option value="blur(14px)">Mờ đậm (14px)</option>
-                          <option value="blur(22px)">Rất đậm (22px)</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className={labelCls}>Bo góc (px)</label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={50}
-                          value={parseInt(vgel.borderRadius || '24', 10) || 24}
-                          onChange={(e) => updateNodeElement((el) => (el.borderRadius = `${e.target.value}px`))}
-                          className={inputCls}
+                    {/* Kiểu chữ */}
+                    <details open data-gate-inspector-section="typography" className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
+                      <summary className="cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        Kiểu chữ
+                      </summary>
+                      <div className="pt-2 border-t border-slate-100">
+                        <GateTypographyControl
+                          screenType="video_gate"
+                          el={vgel}
+                          brandColors={doc.brandColors || []}
+                          onUpdate={updateNodeElement}
+                          onAddBrandColor={addBrandColor}
                         />
                       </div>
-                    </div>
+                    </details>
 
-                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
-                      <SliderInput
-                        label="Thời gian xem bắt buộc trước khi cho kết nối (giây)"
-                        value={vgel.skipAfter ?? 5}
-                        min={1}
-                        max={60}
-                        step={1}
-                        onChange={(v) => updateNodeElement((el) => (el.skipAfter = v))}
-                      />
-                      <p className="text-[10px] text-slate-500">Khách phải đợi xem hết thời gian này mới được bấm kết nối.</p>
-                    </div>
-
-                    <div className="space-y-3">
-                      <div>
-                        <label className={labelCls}>Tiêu đề hộp thoại (Dialog Title)</label>
-                        <input
-                          type="text"
-                          value={vgel.dialogTitle || ''}
-                          placeholder="Xem video để kết nối WiFi"
-                          onChange={(e) => updateNodeElement((el) => (el.dialogTitle = e.target.value))}
-                          className={inputCls}
-                        />
-                      </div>
-                      <div>
-                        <label className={labelCls}>Nội dung thông báo (Dialog Message)</label>
-                        <textarea
-                          rows={2}
-                          value={vgel.dialogMessage || ''}
-                          placeholder="Vui lòng xem video quảng cáo trước khi tiếp tục."
-                          onChange={(e) => updateNodeElement((el) => (el.dialogMessage = e.target.value))}
-                          className={inputCls}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className={labelCls}>Tỉ lệ khung hình</label>
-                        <select
-                          value={vgel.aspectRatio || '16:9'}
-                          onChange={(e) => updateNodeElement((el) => (el.aspectRatio = e.target.value))}
-                          className={inputCls}
-                        >
-                          <option value="16:9">16:9 (Ngang)</option>
-                          <option value="9:16">9:16 (Dọc)</option>
-                          <option value="4:3">4:3 (Khung ảnh)</option>
-                        </select>
-                      </div>
-                      <div className="flex flex-col justify-end">
-                        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer py-1.5">
-                          <input
-                            type="checkbox"
-                            checked={vgel.muted ?? true}
-                            onChange={(e) => updateNodeElement((el) => (el.muted = e.target.checked))}
-                            className="rounded text-blue-600 focus:ring-blue-500 w-4 h-4"
+                    {/* Video & Khung hiển thị */}
+                    <details open data-gate-inspector-section="media-form" className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
+                      <summary className="cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        Video & Khung hiển thị
+                      </summary>
+                      <div className="pt-2 space-y-3 border-t border-slate-100">
+                        {/* Hidden metadata probe that never writes to document history */}
+                        {currentVideoUrl && (
+                          <video
+                            key={currentVideoUrl}
+                            data-cms-video-metadata-probe="true"
+                            src={currentVideoUrl}
+                            preload="metadata"
+                            muted
+                            playsInline
+                            style={{ display: 'none' }}
+                            onLoadedMetadata={(e) => {
+                              const target = e.currentTarget;
+                              if (target.videoWidth > 0 && target.videoHeight > 0) {
+                                setVideoMetaProbe({
+                                  url: currentVideoUrl,
+                                  width: target.videoWidth,
+                                  height: target.videoHeight,
+                                });
+                              }
+                            }}
+                            onError={() => {
+                              setVideoMetaProbe((prev) => (prev?.url === currentVideoUrl ? null : prev));
+                            }}
                           />
-                          <span>Tắt tiếng mặc định</span>
-                        </label>
-                      </div>
-                    </div>
+                        )}
 
-                    <div>
-                      <label className={labelCls}>Đổ bóng hộp thoại (Shadow)</label>
-                      <select
-                        value={vgel.shadow || 'glow'}
-                        onChange={(e) => updateNodeElement((el) => (el.shadow = e.target.value))}
-                        className={inputCls}
-                      >
-                        <option value="none">Không có</option>
-                        <option value="soft">Đổ bóng nhẹ (Soft)</option>
-                        <option value="medium">Đổ bóng vừa (Medium)</option>
-                        <option value="strong">Đổ bóng sâu 3D (Strong)</option>
-                        <option value="glow">Hào quang sáng (Glow)</option>
-                      </select>
-                    </div>
+                        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                          <span className="font-medium text-slate-600">Kích thước video gốc:</span>
+                          <span data-gate-video-dimension-badge="true" className="font-semibold text-slate-900">
+                            {dimensionDescription.label}
+                          </span>
+                        </div>
+
+                        <div>
+                          <label className={labelCls}>Tải Video Gate bắt buộc</label>
+                          <MediaUploadField
+                            value={currentVideoUrl}
+                            onChange={(url: string) => {
+                              if (!url) setVideoMetaProbe(null);
+                              onUpdateDocument((d) => {
+                                const n = propertyNode(d);
+                                if (n) {
+                                  setNodeMedia(n, 'videoUrl', url);
+                                  (n.element as any).videoUrl = url;
+                                }
+                              });
+                            }}
+                            accept="video/*"
+                            label="Tải video quảng cáo hoặc chọn từ MinIO"
+                          />
+                        </div>
+
+                        <div>
+                          <label className={labelCls}>Hoặc nhập trực tiếp URL Video</label>
+                          <input
+                            type="text"
+                            placeholder="https://... hoặc /api/media/..."
+                            value={currentVideoUrl}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (!val) setVideoMetaProbe(null);
+                              onUpdateDocument((d) => {
+                                const n = propertyNode(d);
+                                if (n) {
+                                  setNodeMedia(n, 'videoUrl', val);
+                                  (n.element as any).videoUrl = val;
+                                }
+                              });
+                            }}
+                            className={inputCls}
+                          />
+                        </div>
+
+                        <div>
+                          <label className={labelCls}>Ảnh bìa Video Gate (Poster Thumbnail)</label>
+                          <MediaUploadField
+                            value={currentPoster}
+                            onChange={(url: string) => {
+                              onUpdateDocument((d) => {
+                                const n = propertyNode(d);
+                                if (n) {
+                                  setNodeMedia(n, 'poster', url);
+                                  (n.element as any).poster = url;
+                                }
+                              });
+                            }}
+                            accept="image/*"
+                            label="Chọn ảnh bìa video gate"
+                          />
+                        </div>
+
+                        <div>
+                          <label className={labelCls}>Hoặc nhập trực tiếp URL ảnh bìa (Poster)</label>
+                          <input
+                            type="text"
+                            placeholder="https://... hoặc /api/media/..."
+                            value={currentPoster}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              onUpdateDocument((d) => {
+                                const n = propertyNode(d);
+                                if (n) {
+                                  setNodeMedia(n, 'poster', val);
+                                  (n.element as any).poster = val;
+                                }
+                              });
+                            }}
+                            className={inputCls}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className={labelCls}>Tỉ lệ khung hình</label>
+                            <select
+                              data-gate-video-aspect-ratio="true"
+                              value={vgel.aspectRatio || 'auto'}
+                              onChange={(e) => updateNodeElement((el) => (el.aspectRatio = e.target.value))}
+                              className={inputCls}
+                            >
+                              {VIDEO_ASPECT_RATIO_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Chế độ hiển thị</label>
+                            <select
+                              data-gate-video-object-fit="true"
+                              value={vgel.objectFit || 'contain'}
+                              onChange={(e) => updateNodeElement((el) => (el.objectFit = e.target.value))}
+                              className={inputCls}
+                            >
+                              {VIDEO_OBJECT_FIT_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        {(vgel.objectFit || 'contain') === 'cover' && (
+                          <div>
+                            <label className={labelCls}>Tâm cắt khung hình (Khi chọn Cover)</label>
+                            <select
+                              data-gate-video-object-position="true"
+                              value={vgel.objectPosition || 'center center'}
+                              onChange={(e) => updateNodeElement((el) => (el.objectPosition = e.target.value))}
+                              className={inputCls}
+                            >
+                              {VIDEO_OBJECT_POSITION_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className={labelCls}>
+                              {device === 'desktop' ? 'Độ rộng khung PC' : 'Độ rộng khung Mobile/Tablet'}
+                            </label>
+                            <input
+                              type="text"
+                              value={
+                                device === 'desktop'
+                                  ? vgel.frameWidthDesktop || vgel.frameWidth || '100%'
+                                  : vgel.frameWidth || '100%'
+                              }
+                              placeholder="100% hoặc 720px"
+                              onChange={(e) =>
+                                updateNodeElement((el) => {
+                                  if (device === 'desktop') el.frameWidthDesktop = e.target.value;
+                                  else el.frameWidth = e.target.value;
+                                })
+                              }
+                              className={inputCls}
+                            />
+                          </div>
+                          <SliderInput
+                            label="Chiều cao tối đa (px)"
+                            value={parsePxNumber(vgel.maxVideoHeight, device === 'desktop' ? 540 : 420)}
+                            min={120}
+                            max={900}
+                            step={10}
+                            unit="px"
+                            onChange={(v) => updateNodeElement((el) => (el.maxVideoHeight = `${v}px`))}
+                          />
+                        </div>
+                      </div>
+                    </details>
+
+                    {/* 4. Khung và màu sắc */}
+                    <details data-gate-inspector-section="appearance" className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
+                      <summary className="cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        4. Khung và màu sắc
+                      </summary>
+                      <div className="pt-2 space-y-3 border-t border-slate-100">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className={labelCls}>Kích cỡ Hộp thoại</label>
+                            <select
+                              value={vgel.dialogSize || 'large'}
+                              onChange={(e) => updateNodeElement((el) => (el.dialogSize = e.target.value))}
+                              className={inputCls}
+                            >
+                              <option value="normal">Chuẩn (560px)</option>
+                              <option value="large">Rộng - Rạp mini (740px)</option>
+                              <option value="xlarge">Siêu rộng (900px)</option>
+                              <option value="cinematic">Điện ảnh IMAX (1060px)</option>
+                              <option value="fullscreen">Toàn màn hình</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Chủ đề & Trang trí</label>
+                            <select
+                              value={vgel.dialogTheme || 'luxury_gold'}
+                              onChange={(e) => updateNodeElement((el) => (el.dialogTheme = e.target.value))}
+                              className={inputCls}
+                            >
+                              <option value="luxury_gold">Hoàng gia Mạ vàng</option>
+                              <option value="cinematic_dark">Rạp phim IMAX</option>
+                              <option value="glass_neon">Kính mờ Neon</option>
+                              <option value="clean_light">Trắng ngọc trai</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <BrandColorControl
+                          label="Màu nền hộp thoại (Card Background)"
+                          value={app.cardBgColor || ''}
+                          brandColors={doc.brandColors || []}
+                          onChange={(c) =>
+                            updateNodeElement((el) => {
+                              if (!el.appearance) el.appearance = {};
+                              el.appearance.cardBgColor = c;
+                            })
+                          }
+                          onAddBrandColor={addBrandColor}
+                          allowTransparent
+                        />
+
+                        <BrandColorControl
+                          label="Màu viền hộp thoại (Card Border)"
+                          value={app.cardBorderColor || ''}
+                          brandColors={doc.brandColors || []}
+                          onChange={(c) =>
+                            updateNodeElement((el) => {
+                              if (!el.appearance) el.appearance = {};
+                              el.appearance.cardBorderColor = c;
+                            })
+                          }
+                          onAddBrandColor={addBrandColor}
+                          allowTransparent
+                        />
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <SliderInput
+                            label="Độ dày viền (px)"
+                            value={app.cardBorderWidth ?? 1}
+                            min={0}
+                            max={8}
+                            step={1}
+                            unit="px"
+                            onChange={(v) =>
+                              updateNodeElement((el) => {
+                                if (!el.appearance) el.appearance = {};
+                                el.appearance.cardBorderWidth = v;
+                              })
+                            }
+                          />
+                          <SliderInput
+                            label="Bo góc khung (px)"
+                            value={parsePxNumber(vgel.borderRadius, 24)}
+                            min={0}
+                            max={48}
+                            step={2}
+                            unit="px"
+                            onChange={(v) => updateNodeElement((el) => (el.borderRadius = `${v}px`))}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className={labelCls}>Đổ bóng hộp thoại</label>
+                            <select
+                              value={vgel.shadow || 'glow'}
+                              onChange={(e) => updateNodeElement((el) => (el.shadow = e.target.value))}
+                              className={inputCls}
+                            >
+                              <option value="none">Không có</option>
+                              <option value="sm">Nhẹ (SM)</option>
+                              <option value="md">Vừa (MD)</option>
+                              <option value="lg">Đậm (LG)</option>
+                              <option value="xl">Nổi 3D (XL)</option>
+                              <option value="soft">Mềm mại (Soft)</option>
+                              <option value="medium">Trung bình (Medium)</option>
+                              <option value="strong">Sâu (Strong)</option>
+                              <option value="glow">Hào quang sáng (Glow)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Độ mờ nền kính (Blur)</label>
+                            <select
+                              value={vgel.overlayBlur || 'blur(10px)'}
+                              onChange={(e) => updateNodeElement((el) => (el.overlayBlur = e.target.value))}
+                              className={inputCls}
+                            >
+                              <option value="none">Không làm mờ</option>
+                              <option value="blur(4px)">Mờ nhẹ (4px)</option>
+                              <option value="blur(8px)">Mờ vừa (8px)</option>
+                              <option value="blur(14px)">Mờ đậm (14px)</option>
+                              <option value="blur(22px)">Rất đậm (22px)</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <SliderInput
+                            label="Đệm trong khung (Padding)"
+                            value={parsePxNumber(app.cardPadding, device === 'desktop' ? 28 : 20)}
+                            min={12}
+                            max={48}
+                            step={2}
+                            unit="px"
+                            onChange={(v) =>
+                              updateNodeElement((el) => {
+                                if (!el.appearance) el.appearance = {};
+                                el.appearance.cardPadding = `${v}px`;
+                              })
+                            }
+                          />
+                          <SliderInput
+                            label="Khoảng cách khối (Gap)"
+                            value={parsePxNumber(app.contentGap, 14)}
+                            min={8}
+                            max={36}
+                            step={2}
+                            unit="px"
+                            onChange={(v) =>
+                              updateNodeElement((el) => {
+                                if (!el.appearance) el.appearance = {};
+                                el.appearance.contentGap = `${v}px`;
+                              })
+                            }
+                          />
+                        </div>
+
+                        <BrandColorControl
+                          label="Màu nền nút hoàn tất"
+                          value={vgel.buttonBgColor || '#2563eb'}
+                          brandColors={doc.brandColors || []}
+                          onChange={(c) => updateNodeElement((el) => (el.buttonBgColor = c))}
+                          onAddBrandColor={addBrandColor}
+                        />
+
+                        <BrandColorControl
+                          label="Màu chữ nút hoàn tất"
+                          value={vgel.buttonTextColor || '#ffffff'}
+                          brandColors={doc.brandColors || []}
+                          onChange={(c) =>
+                            updateNodeElement((el) => {
+                              el.buttonTextColor = c;
+                              if (!el.typography) el.typography = {};
+                              if (!el.typography.primaryButton) el.typography.primaryButton = {};
+                              el.typography.primaryButton.color = c;
+                            })
+                          }
+                          onAddBrandColor={addBrandColor}
+                        />
+
+                        <button
+                          type="button"
+                          data-gate-reset-theme-overrides="true"
+                          onClick={() => updateNodeElement((el) => resetGateThemeOverrides(el))}
+                          className="w-full py-1.5 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 transition-colors"
+                        >
+                          Khôi phục giao diện theo theme
+                        </button>
+                      </div>
+                    </details>
+
+                    {/* Hành vi */}
+                    <details open data-gate-inspector-section="behavior" className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
+                      <summary className="cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        Hành vi
+                      </summary>
+                      <div className="pt-2 space-y-3 border-t border-slate-100">
+                        <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 space-y-1.5">
+                          <SliderInput
+                            label="Thời gian xem bắt buộc (giây)"
+                            value={vgel.skipAfter ?? 5}
+                            min={0}
+                            max={60}
+                            step={1}
+                            unit="s"
+                            onChange={(v) => updateNodeElement((el) => (el.skipAfter = v))}
+                          />
+                          <p className="text-[10px] text-slate-500">Khách phải đợi hết thời gian này mới được bấm kết nối.</p>
+                        </div>
+
+                        <p className="text-xs leading-relaxed text-slate-500">Video ưu tiên phát có âm thanh. Nếu điện thoại chặn tự phát, người xem chạm trực tiếp lên video để bắt đầu.</p>
+                      </div>
+                    </details>
                   </div>
                 );
               })()}
@@ -2735,236 +3392,30 @@ export default function CmsRightSidebar({
               })()}
 
               {/* ANNOUNCEMENT POPUP ELEMENT */}
-              {selectedNode.element.type === 'announcement' && (() => {
-                const ael = selectedNode.element as any;
-                const currentImg = ael.imageUrl || mediaUrl(selectedNode.media.imageUrl) || '';
-                return (
-                  <div className="space-y-4">
-                    <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs space-y-1">
-                      <div className="font-semibold text-amber-900 flex items-center gap-1.5">
-                        <Megaphone className="w-3.5 h-3.5 text-amber-600" />
-                        <span>Thông báo Popup / Khuyến mãi</span>
-                      </div>
-                      <p className="text-[11px] text-amber-700 leading-relaxed">
-                        Hiển thị pop-up thông báo tin tức hoặc chương trình ưu đãi khi vào WiFi.
-                      </p>
-                    </div>
-
-                    <div className="space-y-2">
-                      <div>
-                        <label className={labelCls}>Tiêu đề thông báo</label>
-                        <input
-                          type="text"
-                          value={ael.title || ''}
-                          placeholder="Chào mừng bạn"
-                          onChange={(e) => updateNodeElement((el) => (el.title = e.target.value))}
-                          className={inputCls}
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className={labelCls}>Màu tiêu đề</label>
-                          <input
-                            type="color"
-                            value={ael.titleColor || '#1e293b'}
-                            onChange={(e) => updateNodeElement((el) => (el.titleColor = e.target.value))}
-                            className="w-8 h-8 rounded border border-slate-300 cursor-pointer bg-transparent"
-                          />
-                        </div>
-                        <div className="flex items-center gap-3 pt-4">
-                          <label className="flex items-center gap-1 text-xs text-slate-700 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={ael.titleBold ?? true}
-                              onChange={(e) => updateNodeElement((el) => (el.titleBold = e.target.checked))}
-                              className="rounded text-blue-600 focus:ring-blue-500"
-                            />
-                            <span className="font-bold">Đậm</span>
-                          </label>
-                          <label className="flex items-center gap-1 text-xs text-slate-700 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={ael.titleItalic ?? false}
-                              onChange={(e) => updateNodeElement((el) => (el.titleItalic = e.target.checked))}
-                              className="rounded text-blue-600 focus:ring-blue-500"
-                            />
-                            <span className="italic">Nghiêng</span>
-                          </label>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <div>
-                        <label className={labelCls}>Nội dung thông điệp</label>
-                        <textarea
-                          rows={3}
-                          value={ael.message || ''}
-                          placeholder="Khám phá các chương trình hấp dẫn..."
-                          onChange={(e) => updateNodeElement((el) => (el.message = e.target.value))}
-                          className={inputCls}
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className={labelCls}>Màu nội dung</label>
-                          <input
-                            type="color"
-                            value={ael.messageColor || '#475569'}
-                            onChange={(e) => updateNodeElement((el) => (el.messageColor = e.target.value))}
-                            className="w-8 h-8 rounded border border-slate-300 cursor-pointer bg-transparent"
-                          />
-                        </div>
-                        <div>
-                          <label className={labelCls}>Màu nền Popup</label>
-                          <input
-                            type="color"
-                            value={ael.bgColor || '#ffffff'}
-                            onChange={(e) => updateNodeElement((el) => (el.bgColor = e.target.value))}
-                            className="w-8 h-8 rounded border border-slate-300 cursor-pointer bg-transparent"
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className={labelCls}>Ảnh minh họa Popup (Tùy chọn)</label>
-                      <MediaUploadField
-                        value={currentImg}
-                        onChange={(url: string) => {
-                          onUpdateDocument((d) => {
-                            const n = propertyNode(d);
-                            if (n) {
-                              setNodeMedia(n, 'imageUrl', url);
-                              (n.element as any).imageUrl = url;
-                            }
-                          });
-                        }}
-                        accept="image/*"
-                        label="Tải ảnh banner popup"
-                      />
-                    </div>
-
-                    <div>
-                      <label className={labelCls}>Hoặc nhập trực tiếp link URL ảnh Popup</label>
-                      <input
-                        type="text"
-                        placeholder="https://... hoặc /api/media/..."
-                        value={currentImg}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          onUpdateDocument((d) => {
-                            const n = propertyNode(d);
-                            if (n) {
-                              setNodeMedia(n, 'imageUrl', val);
-                              (n.element as any).imageUrl = val;
-                            }
-                          });
-                        }}
-                        className={inputCls}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className={labelCls}>Kích cỡ Hộp thoại</label>
-                        <select
-                          value={ael.dialogSize || 'large'}
-                          onChange={(e) => updateNodeElement((el) => (el.dialogSize = e.target.value))}
-                          className={inputCls}
-                        >
-                          <option value="normal">Chuẩn (560px)</option>
-                          <option value="large">Rộng (740px)</option>
-                          <option value="xlarge">Siêu rộng (900px)</option>
-                          <option value="cinematic">Rạp phim (1060px)</option>
-                          <option value="fullscreen">Toàn màn hình</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className={labelCls}>Chủ đề & Trang trí</label>
-                        <select
-                          value={ael.dialogTheme || 'luxury_gold'}
-                          onChange={(e) => updateNodeElement((el) => (el.dialogTheme = e.target.value))}
-                          className={inputCls}
-                        >
-                          <option value="luxury_gold"> Hoàng gia Mạ vàng</option>
-                          <option value="cinematic_dark"> Rạp phim IMAX</option>
-                          <option value="glass_neon"> Kính mờ Neon</option>
-                          <option value="clean_light"> Trắng ngọc trai</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className={labelCls}>Độ mờ hậu cảnh (Blur)</label>
-                        <select
-                          value={ael.overlayBlur || 'blur(10px)'}
-                          onChange={(e) => updateNodeElement((el) => (el.overlayBlur = e.target.value))}
-                          className={inputCls}
-                        >
-                          <option value="blur(4px)">Mờ nhẹ (4px)</option>
-                          <option value="blur(8px)">Mờ vừa (8px)</option>
-                          <option value="blur(14px)">Mờ đậm (14px)</option>
-                          <option value="blur(22px)">Rất đậm (22px)</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className={labelCls}>Bo góc (px)</label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={50}
-                          value={parseInt(ael.borderRadius || '24', 10) || 24}
-                          onChange={(e) => updateNodeElement((el) => (el.borderRadius = `${e.target.value}px`))}
-                          className={inputCls}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-3">
-                      <h5 className="text-[11px] font-semibold text-slate-700">Nút đóng / tiếp tục</h5>
-                      <div>
-                        <label className={labelCls}>Nhãn nút</label>
-                        <input
-                          type="text"
-                          value={ael.buttonText || 'Tiếp tục'}
-                          onChange={(e) => updateNodeElement((el) => (el.buttonText = e.target.value))}
-                          className={inputCls}
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className={labelCls}>Màu nút</label>
-                          <input
-                            type="color"
-                            value={ael.buttonBgColor || '#3b82f6'}
-                            onChange={(e) => updateNodeElement((el) => (el.buttonBgColor = e.target.value))}
-                            className="w-8 h-8 rounded border border-slate-300 cursor-pointer bg-transparent"
-                          />
-                        </div>
-                        <div>
-                          <label className={labelCls}>Màu chữ nút</label>
-                          <input
-                            type="color"
-                            value={ael.buttonTextColor || '#ffffff'}
-                            onChange={(e) => updateNodeElement((el) => (el.buttonTextColor = e.target.value))}
-                            className="w-8 h-8 rounded border border-slate-300 cursor-pointer bg-transparent"
-                          />
-                        </div>
-                      </div>
-                      <SliderInput
-                        label="Thời gian tự đóng (giây, 0 = không tự đóng)"
-                        value={ael.skipAfter ?? 0}
-                        min={0}
-                        max={30}
-                        step={1}
-                        onChange={(v) => updateNodeElement((el) => (el.skipAfter = v))}
-                      />
-                    </div>
-                  </div>
-                );
-              })()}
+              {selectedNode.element.type==='announcement'&&(()=>{const el=selectedNode.element as any;return <div className="space-y-3" data-gate-inspector="announcement">
+                <details open data-gate-inspector-section="content" className="space-y-3 rounded-xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-xs font-semibold text-slate-800">Nội dung thông báo</summary>
+                  {([['title','Tiêu đề thông báo'],['message','Nội dung thông điệp'],['buttonText','Nhãn nút tiếp tục']] as const).map(([field,label])=><div key={field}><label className={labelCls}>{label}</label><RichTextField element={el} field={field} label={label} onUpdate={updateNodeElement}/></div>)}
+                </details>
+                <details open data-gate-inspector-section="media-form" className="space-y-3 rounded-xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-xs font-semibold text-slate-800">Ảnh và video minh họa</summary>
+                  <MediaUploadField value={el.imageUrl||mediaUrl(selectedNode.media.imageUrl)||''} accept="image/*" label="Ảnh thông báo" onChange={url=>onUpdateDocument(d=>{const n=propertyNode(d);if(n){setNodeMedia(n,'imageUrl',url);(n.element as any).imageUrl=url;}})}/>
+                  <MediaUploadField value={el.videoUrl||mediaUrl(selectedNode.media.videoUrl)||''} accept="video/*" label="Video thông báo" onChange={url=>onUpdateDocument(d=>{const n=propertyNode(d);if(n){setNodeMedia(n,'videoUrl',url);(n.element as any).videoUrl=url;}})}/>
+                </details>
+                <details open data-gate-inspector-section="typography" className="space-y-3 rounded-xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-xs font-semibold text-slate-800">Kiểu chữ và màu sắc</summary>
+                  <p className="text-[11px] leading-relaxed text-slate-500">Bôi đen đoạn chữ trong Nội dung hoặc trên canvas để định dạng riêng.</p>
+                  {([['titleColor','Màu tiêu đề','#1e293b'],['messageColor','Màu nội dung','#475569'],['buttonTextColor','Màu chữ nút','#ffffff'],['buttonBgColor','Màu nền nút','#b91c1c'],['bgColor','Màu nền hộp thoại','#ffffff']] as const).map(([field,label,fallback])=><BrandColorControl key={field} label={label} value={el[field]||fallback} brandColors={doc.brandColors} onChange={value=>updateNodeElement(e=>e[field]=value)}/>)}
+                  <SliderInput label="Cỡ tiêu đề" value={parseFloat(el.titleFontSize)||23} min={12} max={72} onChange={v=>updateNodeElement(e=>e.titleFontSize=v+'px')}/>
+                  <SliderInput label="Cỡ nội dung" value={parseFloat(el.messageFontSize)||15} min={12} max={40} onChange={v=>updateNodeElement(e=>e.messageFontSize=v+'px')}/>
+                  <label className="flex gap-2 text-xs text-slate-600"><input type="checkbox" checked={el.titleBold??true} onChange={e=>updateNodeElement(v=>v.titleBold=e.target.checked)}/>Tiêu đề đậm</label>
+                  <label className="flex gap-2 text-xs text-slate-600"><input type="checkbox" checked={el.titleItalic??false} onChange={e=>updateNodeElement(v=>v.titleItalic=e.target.checked)}/>Tiêu đề nghiêng</label>
+                </details>
+                <details data-gate-inspector-section="appearance" className="space-y-3 rounded-xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-xs font-semibold text-slate-800">Khung và hiệu ứng</summary>
+                  <label className={labelCls}>Kích cỡ hộp thoại</label><select className={inputCls} value={el.dialogSize||'large'} onChange={e=>updateNodeElement(v=>v.dialogSize=e.target.value)}>{[['normal','Chuẩn'],['large','Rộng'],['xlarge','Siêu rộng'],['cinematic','Rạp phim'],['fullscreen','Toàn màn hình']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>
+                  <label className={labelCls}>Chủ đề</label><select className={inputCls} value={el.dialogTheme||'luxury_gold'} onChange={e=>updateNodeElement(v=>v.dialogTheme=e.target.value)}>{[['luxury_gold','Mạ vàng'],['cinematic_dark','Tối'],['glass_neon','Kính mờ'],['clean_light','Sáng']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>
+                  <label className={labelCls}>Độ mờ hậu cảnh</label><select className={inputCls} value={el.overlayBlur||'blur(10px)'} onChange={e=>updateNodeElement(v=>v.overlayBlur=e.target.value)}>{[0,4,8,10,14,22].map(v=><option key={v} value={'blur('+v+'px)'}>{v}px</option>)}</select>
+                  <SliderInput label="Bo góc" value={parseFloat(el.borderRadius)||24} min={0} max={50} onChange={v=>updateNodeElement(e=>e.borderRadius=v+'px')}/>
+                </details>
+                <details open data-gate-inspector-section="behavior" className="space-y-3 rounded-xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-xs font-semibold text-slate-800">Hành vi</summary><SliderInput label="Thời gian tự đóng (giây, 0 = không tự đóng)" value={el.skipAfter??0} min={0} max={30} onChange={v=>updateNodeElement(e=>e.skipAfter=v)}/></details>
+              </div>;})()}
 
               {/* CONNECT BUTTON */}
               {selectedNode.element.type === 'connect_button' && (() => {
@@ -2974,6 +3425,7 @@ export default function CmsRightSidebar({
                 const gradTo = typeof cbel.gradient === 'object' ? cbel.gradient?.to : '#1d4ed8';
                 return (
                   <div className="space-y-4">
+                    <ConnectCountdownControls element={cbel} onChange={update=>updateNodeElement(el=>Object.assign(el,update))}/>
                     <div>
                       <label className={labelCls}>Nhãn nút (Text)</label>
                       <input
@@ -3759,7 +4211,7 @@ export default function CmsRightSidebar({
             /* ========================================================================= */
             <div className="space-y-5">
               {/* BRAND PALETTE & SWATCHES */}
-              <div className="cms-brand-palette bg-slate-50/90 p-3 rounded-xl border border-slate-200 space-y-2.5">
+              <details className="cms-brand-palette bg-white p-3 rounded-xl border border-slate-200 space-y-2.5"><summary className="cursor-pointer text-xs font-semibold text-slate-700">Màu thương hiệu</summary>
                 <div className="flex items-center justify-between">
                   <h4 className={headingCls}>Bảng màu thương hiệu</h4>
                   <select
@@ -3810,7 +4262,7 @@ export default function CmsRightSidebar({
                 <p className="text-[10px] text-slate-500">
                   Nhấn vào ô màu để chỉnh sửa. Bảng màu này sẽ xuất hiện trong mọi bộ chọn màu của Portal.
                 </p>
-              </div>
+              </details>
 
               <div>
                 <h4 className={`${headingCls} mb-3`}>Nền thiết bị ({device === 'desktop' ? 'PC' : device === 'tablet' ? 'Tablet' : 'Mobile'})</h4>

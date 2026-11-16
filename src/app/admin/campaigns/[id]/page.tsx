@@ -1,5 +1,6 @@
 'use client';
 
+import {CampaignRedirectEditor,type RedirectPolicyDraft} from '@/components/campaigns/CampaignRedirectEditor';
 import { localDateTimeToIso, isoToLocalDateTime } from '@/lib/attendance/constants';
 import { useEffect, useState, FormEvent, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -35,6 +36,7 @@ interface Campaign {
   active: boolean;
   portalEnabled: boolean;
   redirectUrl?: string;
+  redirectPolicy?: RedirectPolicyDraft|null;
 }
 
 export default function EditCampaignPage() {
@@ -58,6 +60,7 @@ export default function EditCampaignPage() {
   const [active, setActive] = useState(true);
   const [portalEnabled, setPortalEnabled] = useState(false);
   const [redirectUrl, setRedirectUrl] = useState('');
+  const [redirectPolicy, setRedirectPolicy] = useState<RedirectPolicyDraft|null>(null);
 
   const fetchUnifiData = useCallback(async (site?: string) => {
     try {
@@ -80,25 +83,6 @@ export default function EditCampaignPage() {
     const found = unifiSsids.find((w) => w._id === wlanId);
     if (found) {
       setSsid(found.name || found.ssid);
-    }
-  };
-
-  const normalizeRedirectField = async () => {
-    const raw = redirectUrl.trim();
-    if (!raw || !token) return;
-
-    try {
-      const res = await api.post<{ data?: { redirectUrl?: string } }>(
-        '/api/campaigns/normalize-redirect',
-        { redirectUrl: raw },
-        token
-      );
-      const normalized = res.data?.redirectUrl || '';
-      if (normalized && normalized !== redirectUrl) {
-        setRedirectUrl(normalized);
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'URL chuyển hướng không hợp lệ');
     }
   };
 
@@ -127,6 +111,7 @@ export default function EditCampaignPage() {
         setActive(c.active);
         setPortalEnabled(c.portalEnabled);
         setRedirectUrl(c.redirectUrl || '');
+        setRedirectPolicy(c.redirectPolicy || null);
         setTemplates(tRes.data);
       })
       .catch(() => toast.error('Không thể tải chiến dịch'))
@@ -138,7 +123,7 @@ export default function EditCampaignPage() {
     if (!canOperate) return;
     setSaving(true);
     try {
-      const saved=await api.put<{portalSync?:'ready'|'pending'}>(
+      const saved=await api.put<{portalSync?:'ready'|'pending';destinationSync?:'ready'|'pending'}>(
         `/api/campaigns/${id}`,
         {
           name,
@@ -150,15 +135,17 @@ export default function EditCampaignPage() {
           endTime: localDateTimeToIso(endTime),
           active,
           portalEnabled,
-          redirectUrl,
+          redirectUrl: redirectPolicy?.targets[0]?.url || redirectUrl,
+          redirectPolicy,
         },
         token!
       );
       if(saved.portalSync==='pending')toast.error('Đã lưu chiến dịch nhưng portal chưa sẵn sàng. Vui lòng kiểm tra đồng bộ UniFi.');
+      else if(saved.destinationSync==='pending')toast('Đã lưu; tên miền trang đích đang chờ đồng bộ.', {icon:'⏳'});
       else toast.success('Cập nhật chiến dịch thành công');
       router.push('/admin/campaigns');
-    } catch {
-      toast.error('Cập nhật thất bại');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Cập nhật thất bại');
     } finally {
       setSaving(false);
     }
@@ -357,18 +344,7 @@ export default function EditCampaignPage() {
           </div>
         </div>
 
-        <div>
-          <label className="block text-sm font-medium text-slate-700 mb-2">URL chuyển hướng sau khi kết nối</label>
-          <input
-            type="text"
-            value={redirectUrl}
-            onChange={(e) => setRedirectUrl(e.target.value)}
-            onBlur={() => void normalizeRedirectField()}
-            className="w-full px-4 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            placeholder="https://example.com (để trống nếu không cần)"
-          />
-          <p className="text-xs text-slate-400 mt-1">Hệ thống sẽ tự chuẩn hóa link khi bạn dán vào (ví dụ www.domain.com thành https://www.domain.com/)</p>
-        </div>
+        <CampaignRedirectEditor value={redirectPolicy} onChange={setRedirectPolicy} fallbackUrl={redirectUrl} onFallbackChange={setRedirectUrl}/>
 
         <div className="flex gap-3 pt-2">
           <button

@@ -16,11 +16,12 @@ function getRedis(): Redis {
 
 export const redis = getRedis();
 
+/** Versioned namespace rejects legacy markers minted before server wait verification. */
 export async function setVideoWatched(sessionId: string, ttl = 3600): Promise<void> {
-  await redis.set(`video:${sessionId}`, '1', 'EX', ttl);
+  await redis.set(`video:verified-v2:${sessionId}`, '1', 'EX', ttl);
 }
 
 export async function isVideoWatched(sessionId: string): Promise<boolean> {
-  const val = await redis.get(`video:${sessionId}`);
+  const val = await redis.get(`video:verified-v2:${sessionId}`);
   return val === '1';
 }

@@ -1,4 +1,6 @@
-import {runCampaignHotspotTick} from '@/lib/network/campaign-hotspot-worker';
+import {Prisma} from '@prisma/client';
+import {validateCampaignRedirectPolicy,CampaignRedirectPolicyError} from '@/lib/campaign-redirect-policy';
+import {campaignSaveSync} from '@/lib/network/campaign-save-sync';
 export const dynamic = 'force-dynamic';
 import { withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
@@ -55,8 +57,9 @@ async function handlePUT(
 
   try {
     const body = await req.json();
-    const { name, ssid, templateId, startTime, endTime, active, portalEnabled, redirectUrl, wlanConfId, unifiSite } = body;
+    const { name, ssid, templateId, startTime, endTime, active, portalEnabled, redirectUrl, redirectPolicy, wlanConfId, unifiSite } = body;
     const normalizedRedirectUrl = normalizeRedirectUrl(redirectUrl);
+    const normalizedRedirectPolicy = validateCampaignRedirectPolicy(redirectPolicy);
     const hasRedirectInput =
       redirectUrl !== undefined &&
       ((typeof redirectUrl === 'string' && redirectUrl.trim().length > 0) ||
@@ -70,6 +73,7 @@ async function handlePUT(
     }
 
     const data: Record<string, unknown> = {};
+    if (redirectPolicy !== undefined) data.redirectPolicy = normalizedRedirectPolicy ?? Prisma.DbNull;
     if (name !== undefined) data.name = name;
     if (ssid !== undefined) data.ssid = ssid;
     if (templateId !== undefined) data.templateId = templateId;
@@ -82,6 +86,13 @@ async function handlePUT(
         typeof redirectUrl === 'string' && redirectUrl.trim().length > 0
           ? normalizedRedirectUrl
           : null;
+    }
+
+    if (normalizedRedirectPolicy) data.redirectUrl = normalizedRedirectPolicy.targets[0].url;
+    else if (redirectPolicy === undefined && redirectUrl !== undefined) {
+      const existing = await prisma.campaign.findUnique({where:{id:params.id}});
+      const existingPolicy = validateCampaignRedirectPolicy((existing as {redirectPolicy?:unknown}|null)?.redirectPolicy);
+      if (existingPolicy) data.redirectUrl = existingPolicy.targets[0].url;
     }
 
     if (wlanConfId !== undefined) data.wlanConfId = wlanConfId || null;
@@ -98,10 +109,12 @@ async function handlePUT(
       include: { template: { select: { id: true, name: true } } },
     });
 
-    const sync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?await runCampaignHotspotTick():undefined;
+    const sync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?await campaignSaveSync():undefined;
     const portalSync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?(sync?.siteReady[campaign.unifiSite||'default']?'ready':'pending'):undefined;
-    return NextResponse.json({ success: true, data: campaign, portalSync });
+    const destinationSync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?(sync?.destinationReady?.[campaign.unifiSite||'default']?'ready':'pending'):undefined;
+    return NextResponse.json({ success: true, data: campaign, portalSync, destinationSync });
   } catch (error) {
+    if (error instanceof CampaignRedirectPolicyError) return NextResponse.json({success:false,error:error.message},{status:400});
     if (error instanceof CampaignHotspotError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     console.error('Campaign PUT error:', error);
     return NextResponse.json(

@@ -1,3 +1,9 @@
+import {readPortalSessionId} from '@/lib/attendance/runtime';
+import {acceptPortalGrant,portalDurableConnectEnabled} from '@/lib/network/portal-grant-attempts';
+import {publishedCountdownAllowed} from '@/lib/portal-countdown-policy';
+import {portalGrantResponse} from '@/lib/network/portal-grant-response';
+import {resolveConnection} from '@/lib/network/connections';
+import {readSessionPolicyConfig,sessionPolicyKey} from '@/lib/network/campaign-session-policy';
 import {isMeetingCampaignId} from '@/lib/attendance/meeting-campaign';
 import {hasAttendanceGuestSkip} from '@/lib/attendance/guest-skip';
 import { NextRequest, NextResponse } from 'next/server';
@@ -5,6 +11,7 @@ import { prisma } from '@/lib/prisma';
 import { isVideoWatched } from '@/lib/redis';
 import { cleanMac, hasPublishedGate, parseDevice, PortalContextError, requiresSignedPortalSession, resolvePortalAccess } from '@/lib/attendance/runtime';
 import { normalizeRedirectUrl, resolvePortalFallbackUrl } from '@/lib/redirect-url';
+import { buildLegacyHotspotLoginRedirect } from '@/lib/network/legacy-hotspot-redirect';
 
 import { authorizeUnifiPortal, CampaignHotspotError, isUnifiPortalRequest } from '@/lib/network/campaign-hotspot';
 import {GuestClientPendingError,GuestAuthorizationPendingError,GuestPortalChangedError} from '@/lib/network/campaign-hotspot-policy';
@@ -12,6 +19,8 @@ import {changedPortalResponse,portalConnectionFailure,portalConnectionPending,re
 import { wifiConnectionSuccess } from '@/lib/network/portal-success';
 import {assertPortalRequestSource} from '@/lib/network/portal-source';
 import {createPortalRequestTiming} from '@/lib/portal-request-timing';
+import {GET as grantStatus} from './status/route';
+import {wakePortalGrantWorker} from '@/lib/network/portal-grant-worker';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,6 +55,7 @@ export async function GET(req: NextRequest) {
   let auditMac:string|undefined;
   try {
     const { searchParams } = new URL(req.url);
+    if(searchParams.has('attemptId'))return grantStatus(req);
 
     const pickFirst = (...keys: string[]) => {
       for (const key of keys) {
@@ -62,12 +72,11 @@ export async function GET(req: NextRequest) {
     const trial = pickFirst('trial', 'link-trial', 'linktrial');
     const linkLogin = pickFirst('link-login', 'link-login-only', 'linklogin', 'linkLogin');
     const campaignId = pickFirst('campaignId', 'campaign-id');
-    const redirectUrlParam = pickFirst('redirectUrl');
-    const portalSessionId = pickFirst('portalSessionId', 'sessionId');
+    const portalSessionId = pickFirst('portalSessionId', 'sessionId')||req.headers.get('x-portal-session')||'';
     const unifiSite = pickFirst('unifiSite', 'site');
     const unifiRequest = isUnifiPortalRequest(portalSessionId, unifiSite);
     if (unifiRequest && (!portalSessionId || !mac)) throw new CampaignHotspotError('Signed UniFi portal session required');
-    if(unifiRequest)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
+    const requestSourceIp=unifiRequest?await timing.measure('source',()=>assertPortalRequestSource(req,mac)):null;
 
     if (!mac && !trial && !linkLogin) {
       // No way to authorize — redirect to portal with error
@@ -89,10 +98,28 @@ export async function GET(req: NextRequest) {
         return portalConnectionFailure(req,403,'Bạn cần hoàn tất bước xem video trước khi kết nối. Hãy mở lại trang WiFi.');
       }
     }
-    if (runtime.attendanceSession && hasPublishedGate(runtime.layout, 'attendance_gate', runtime.device) && !runtime.isAlreadyRegistered && !(await hasAttendanceGuestSkip(runtime.portalSessionId))) {
+    if (runtime.attendanceSession && !runtime.isAlreadyRegistered && !runtime.isGuest && (runtime.strictMeetingAttendanceRequired || hasPublishedGate(runtime.layout, 'attendance_gate', runtime.device) && !(await hasAttendanceGuestSkip(runtime.portalSessionId)))) {
       return portalConnectionFailure(req,403,'Bạn cần hoàn tất điểm danh trước khi kết nối. Hãy mở lại trang WiFi.');
     }
 
+    const countdownRequest=pickFirst('countdown')==='true';
+    if(countdownRequest&&(!unifiRequest||!publishedCountdownAllowed(runtime.layout,runtime.device,pickFirst('countdownElementId'))))return portalConnectionFailure(req,403,'Chế độ đếm ngược chưa được bật cho nút này trong mẫu đã xuất bản.');
+    if(unifiRequest&&(portalDurableConnectEnabled(mac)||countdownRequest&&req.method==='POST'&&process.env.PORTAL_DURABLE_CONNECT_ENABLED==='true')){
+      const sourceIp=requestSourceIp;
+      const signed=readPortalSessionId(portalSessionId);
+      if(!signed||!campaign)throw new CampaignHotspotError('Invalid signed consent',403);
+      const connection=await resolveConnection('UNIFI');
+      const policy=readSessionPolicyConfig((await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(campaign.id)}}))?.value);
+      const row=await acceptPortalGrant(prisma,{token:portalSessionId,context:signed,connectionId:connection.id,wlanId:campaign.wlanConfId||'',sourceIp,expiresAt:new Date(Math.min(new Date(campaign.endTime).getTime(),Date.now()+policy.sessionMinutes*60000))});
+      wakePortalGrantWorker();
+      // Small DB-only audit writes do not block on AP/Controller I/O. Stable
+      // attempt ID prevents logs multiplying when a response is lost or retried.
+      await Promise.allSettled([
+        prisma.wifiUser.upsert({where:{mac},update:{ip:sourceIp||ip||undefined,phone:phone||undefined},create:{mac,ip:sourceIp||ip,phone}}),
+        ...(!isMeetingCampaignId(campaign.id)?[prisma.log.upsert({where:{id:row.id},update:{},create:{id:row.id,mac,campaignId:campaign.id,phone,metadata:{ip:sourceIp||ip,ssid,method:'durable-portal',attemptId:row.id}}})]:[]),
+      ]);
+      return portalGrantResponse(req,row);
+    }
     if(unifiRequest)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
     const unifiAuthorization = unifiRequest ? await timing.measure('authorization',()=>authorizeUnifiPortal(portalSessionId)) : null;
 
@@ -127,7 +154,6 @@ export async function GET(req: NextRequest) {
 
     // Build the final destination URL after hotspot authorization
     const finalRedirect =
-      normalizeRedirectUrl(redirectUrlParam) ||
       normalizeRedirectUrl(campaign?.redirectUrl) ||
       'https://www.nxbctqg.org.vn/';
 
@@ -144,37 +170,11 @@ export async function GET(req: NextRequest) {
     //   $(link-login) = login URL with dst parameter
     // ──────────────────────────────────────────────────────────────────
 
-    // Helper: check if a string is a valid HTTP(S) URL
-    const isValidUrl = (s: string) => /^https?:\/\//i.test(s);
-
-    // Pick the best hotspot login URL, filtering out non-URL values like "yes"/"no"
+    // Public callbacks may only select an explicitly configured router origin.
     const linkLoginOnly = pickFirst('link-login-only', 'linkLoginOnly');
-    const candidates = [trial, linkLoginOnly, linkLogin].filter(u => u && isValidUrl(u));
-    const hotspotLoginUrl = candidates[0] || '';
-
-    if (hotspotLoginUrl) {
-      try {
-        const loginUrl = new URL(hotspotLoginUrl);
-        loginUrl.searchParams.set('dst', finalRedirect);
-        if (mac) {
-          loginUrl.searchParams.set('username', `T-${mac.trim().toUpperCase()}`);
-        }
-
-        console.log(`[connect] ✅ Redirecting MAC=${mac} IP=${ip} → trial login ${loginUrl.toString()}`);
-
-        return NextResponse.redirect(loginUrl.toString(), 302);
-      } catch {
-        // URL parsing failed, try raw concatenation
-        const separator = hotspotLoginUrl.includes('?') ? '&' : '?';
-        let redirectTarget = `${hotspotLoginUrl}${separator}dst=${encodeURIComponent(finalRedirect)}`;
-        if (mac) {
-          redirectTarget += `&username=T-${encodeURIComponent(mac.trim().toUpperCase())}`;
-        }
-
-        console.log(`[connect] ✅ Redirecting MAC=${mac} IP=${ip} → trial login (raw) → ${redirectTarget}`);
-
-        return NextResponse.redirect(redirectTarget, 302);
-      }
+    for (const candidate of [trial, linkLoginOnly, linkLogin]) {
+      const redirect = await buildLegacyHotspotLoginRedirect(candidate, finalRedirect, mac);
+      if (redirect) return NextResponse.redirect(redirect, 302);
     }
 
     // ──────────────────────────────────────────────────────────────────
@@ -192,4 +192,18 @@ export async function GET(req: NextRequest) {
     console.error('Connect redirect error:', error);
     return portalConnectionFailure(req,503);
   } finally {timing.finish();}
+}
+
+/** JSON/form POST is consent admission; durable status reads never run authorization. */
+export async function POST(req:NextRequest){
+ try{
+  const length=Number(req.headers.get('content-length')||0);if(length>16384)return portalConnectionFailure(req,413);
+  const text=await req.text();if(text.length>16384)return portalConnectionFailure(req,413);
+  const contentType=req.headers.get('content-type')?.split(';')[0].trim();
+  if(text&&!['application/json','application/x-www-form-urlencoded'].includes(contentType||''))return portalConnectionFailure(req,415);
+  const body=text?(req.headers.get('content-type')?.includes('application/json')?JSON.parse(text):Object.fromEntries(new URLSearchParams(text))):{};
+  if(!body||typeof body!=='object'||Array.isArray(body))return portalConnectionFailure(req,400);
+  const url=new URL(req.url);for(const [key,value] of Object.entries(body)){if(typeof value==='string')url.searchParams.set(key,value);else return portalConnectionFailure(req,400);}
+  return GET(new NextRequest(url,{method:'POST',headers:req.headers}));
+ }catch{return portalConnectionFailure(req,400);}
 }

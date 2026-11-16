@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDocument } from '../src/lib/template-document';
-import { nextFlowScreen, completeFlowGate, gateAction, MOCK_ATTENDANCE_SESSION } from '../src/components/renderer/flow-runtime';
+import { startGateVideo, nextFlowScreen, completeFlowGate, gateAction, MOCK_ATTENDANCE_SESSION } from '../src/components/renderer/flow-runtime';
 
 describe('flow progression and mutation isolation', () => {
   it('shows attendance for an in-window READY meeting', () => {
@@ -58,4 +58,15 @@ describe('flow progression and mutation isolation', () => {
   it('keeps a failed API action from advancing the gate', async () => {
     await expect(gateAction({screen:'video_gate',mode:'live',params:{},portalSessionId:'stable',request:async()=>({ok:false,json:async()=>({error:'Denied'})}) as Response})).rejects.toThrow('Denied');
   });
+  it('preserves the duplicate-attendee phone challenge for the attendance form', async () => {
+    await expect(gateAction({screen:'attendance_gate',mode:'live',params:{mac:'aa'},portalSessionId:'stable',session:MOCK_ATTENDANCE_SESSION,answers:{fullname:'Same Name'},request:async()=>({ok:false,json:async()=>({success:false,error:'Nhập số điện thoại để phân biệt.',code:'DUPLICATE_ATTENDEE_PHONE_REQUIRED',requiredField:'__duplicate_attendee_phone'})}) as Response})).rejects.toMatchObject({code:'DUPLICATE_ATTENDEE_PHONE_REQUIRED',requiredField:'__duplicate_attendee_phone'});
+  });
 });
+
+it('starts a server advertisement deadline without requesting a native connection',async()=>{
+ const request=vi.fn(async()=>({ok:true,json:async()=>({success:true,remainingMs:5000})}) as Response);
+ expect(await startGateVideo('live',{mac:'aa'},'signed',request)).toBe(5000);
+ expect(request).toHaveBeenCalledWith('/api/video-start',expect.objectContaining({method:'POST'}));
+ expect(request).toHaveBeenCalledTimes(1);
+});
+it.each(['edit','simulate'] as const)('never starts server advertisement wait in %s',async mode=>{const request=vi.fn();expect(await startGateVideo(mode,{},undefined,request)).toBe(0);expect(request).not.toHaveBeenCalled();});

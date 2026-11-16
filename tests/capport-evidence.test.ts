@@ -1,10 +1,10 @@
 import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
-const mocks=vi.hoisted(()=>({hints:vi.fn(),findMany:vi.fn(),findUnique:vi.fn(),siteRequest:vi.fn(),snapshot:vi.fn(),rawGet:vi.fn(),campaigns:vi.fn(),resetEpoch:vi.fn(),exemption:vi.fn(),decrypt:vi.fn()}));
+const mocks=vi.hoisted(()=>({hints:vi.fn(),findMany:vi.fn(),findUnique:vi.fn(),upsert:vi.fn(),authorize:vi.fn(),unauthorize:vi.fn(),kick:vi.fn(),siteRequest:vi.fn(),snapshot:vi.fn(),rawGet:vi.fn(),campaigns:vi.fn(),resetEpoch:vi.fn(),exemption:vi.fn(),decrypt:vi.fn()}));
 vi.mock('@/lib/network/unifi-association-hints',()=>({readAssociationHints:mocks.hints}));
-vi.mock('@/lib/prisma',()=>({prisma:{networkConnection:{findMany:mocks.findMany},systemSetting:{findUnique:mocks.findUnique}}}));
+vi.mock('@/lib/prisma',()=>({prisma:{networkConnection:{findMany:mocks.findMany},systemSetting:{findUnique:mocks.findUnique,upsert:mocks.upsert}}}));
 vi.mock('../src/lib/network/secrets',()=>({decryptCredentials:mocks.decrypt}));
 vi.mock('../src/lib/network/campaign-hotspot',()=>({
- configuredHotspotSites:()=>['default'],hotspotClient:()=>({siteRequest:mocks.siteRequest}),
+ configuredHotspotSites:()=>['default'],hotspotClient:()=>({siteRequest:mocks.siteRequest,authorizeGuest:mocks.authorize,unauthorizeGuest:mocks.unauthorize,kickClient:mocks.kick}),
  controllerRows:(r:any)=>{if(!Array.isArray(r?.data))throw Error('invalid');return r.data;},
  readHotspotWlans:async()=> (await mocks.siteRequest('rest/wlanconf')).data,
  effectiveHotspotCampaigns:mocks.campaigns,
@@ -42,6 +42,16 @@ beforeEach(()=>{
 });
 afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs();});
 describe('CAPPORT fresh production evidence',()=>{
+ it('keeps repeated expired-session polling read-only without revoking, reconnecting or renewing',async()=>{
+  settings[sessionKey].state='revoked';settings[sessionKey].expiresAt=now-1000;
+  rows['stat/sta'][0].authorized=false;rows['stat/guest']=[];
+  const before=JSON.stringify(settings);
+  for(let poll=0;poll<3;poll++)expect(capportState(await readCapportEvidence(source),now).captive).toBe(true);
+  expect(JSON.stringify(settings)).toBe(before);
+  for(const mutation of [mocks.upsert,mocks.authorize,mocks.unauthorize,mocks.kick])expect(mutation).not.toHaveBeenCalled();
+  expect(mocks.siteRequest.mock.calls.every(([,method])=>method===undefined||method==='GET')).toBe(true);
+  expect(mocks.rawGet.mock.calls.every(([path])=>path==='/ip/dhcp-server/lease')).toBe(true);
+ });
  it('advertises a verified post-reset guest immediately even when the AP inspection is unavailable',async()=>{
   rows['stat/sta'][0].authorized=false;rows['stat/guest']=[];Object.assign(settings[sessionKey],{state:'revoked',expiresAt:now-1000});
   mocks.snapshot.mockRejectedValue(Error('AP observation deadline exceeded'));

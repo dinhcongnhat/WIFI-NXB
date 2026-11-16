@@ -1,0 +1,135 @@
+{
+  "release": "wifimarketing:portal-video-fast-20261111",
+  "image": "sha256:8ab42be92b08b1fa8f2739778adcdf599c28796411616ac9beb5cc4e80e0d3fb",
+  "templateBefore": {
+    "updatedAt": "2026-11-11T00:42:46.313Z",
+    "revision": "00d096b7-60f9-46f1-992c-d010cc1aadf0",
+    "hash": "93ba82439b245ade10a3b32d3bf4b9c6c0543f5a90e0aab4854936b530c9726d"
+  },
+  "templateAfter": {
+    "updatedAt": "2026-11-11T00:42:46.313Z",
+    "revision": "00d096b7-60f9-46f1-992c-d010cc1aadf0",
+    "hash": "93ba82439b245ade10a3b32d3bf4b9c6c0543f5a90e0aab4854936b530c9726d"
+  },
+  "templateUnchanged": true,
+  "pendingAtBackendRelease": 0,
+  "leasedAtBackendRelease": 0,
+  "unit": {
+    "passed": 1623,
+    "skipped": 11
+  },
+  "browserScenarios": 21,
+  "responsiveCorrectedRerun": 4,
+  "productionPreflight": 4,
+  "liveMockedBrowser": 4,
+  "sourceBytes": 6581286,
+  "renditionBytes": 1226553,
+  "publicVideoRange": {
+    "status": 206,
+    "contentRange": "bytes 0-1/1226553",
+    "cacheControl": "public, max-age=31536000, immutable"
+  },
+  "physicalGuestWANTest": false,
+  "geometry": [
+    {
+      "width": 320,
+      "video": {
+        "x": 17.5,
+        "y": 105,
+        "width": 285,
+        "height": 513.3333129882812
+      },
+      "button": {
+        "x": 19.16666603088379,
+        "y": 632.5,
+        "width": 284.99999046325684,
+        "height": 42.08331298828125
+      },
+      "bounds": {
+        "width": 320,
+        "scroll": 320,
+        "height": 844
+      }
+    },
+    {
+      "width": 393,
+      "video": {
+        "x": 25.5,
+        "y": 126,
+        "width": 342,
+        "height": 616
+      },
+      "button": {
+        "x": 27.5,
+        "y": 759,
+        "width": 342,
+        "height": 50.5
+      },
+      "bounds": {
+        "width": 393,
+        "scroll": 393,
+        "height": 844
+      }
+    },
+    {
+      "width": 820,
+      "video": {
+        "x": 66,
+        "y": 135,
+        "width": 686,
+        "height": 1234
+      },
+      "button": {
+        "x": 69,
+        "y": 1387,
+        "width": 684,
+        "height": 50.5
+      },
+      "bounds": {
+        "width": 820,
+        "scroll": 820,
+        "height": 1532
+      }
+    },
+    {
+      "width": 1920,
+      "video": {
+        "x": 779.953125,
+        "y": 118,
+        "width": 332,
+        "height": 592
+      },
+      "button": {
+        "x": 761.953125,
+        "y": 740,
+        "width": 383,
+        "height": 52
+      },
+      "bounds": {
+        "width": 1920,
+        "scroll": 1920,
+        "height": 869.28125
+      }
+    }
+  ],
+  "videoPlaybackFollowUp": {
+    "deployedAtUtc": "2026-11-11T03:01:50Z",
+    "previousFrontend": "wifimarketing:reset1400-final-20261111",
+    "frontend": "wifimarketing:reset1400-video-flow-20261111",
+    "frontendImage": "sha256:3e381c708b54e97ac8a22b8cc40a77cbfa433896b687b89ae11570cba86b8c40",
+    "backend": "wifimarketing:reset1400-final-20261111",
+    "backendImage": "sha256:77cd04ee98aeddb3b0567f8ed3dd4236dc56e13b1503733b5fb4c8a06aa05725",
+    "change": "Removed the final-connect video pause/src-removal path; advertisement playback remains intact while authorization is pending.",
+    "nextBuild": "passed",
+    "typescript": "passed",
+    "runningFrontendSourceHasSuspendCall": false,
+    "smoke": {
+      "localPortalHttp": 200,
+      "localVideoHttp": 200,
+      "publicPortalHttp": 200,
+      "publicVideoHttp": 200
+    },
+    "redirectUrlChanged": false,
+    "physicalHandsetRetestPending": true
+  }
+}

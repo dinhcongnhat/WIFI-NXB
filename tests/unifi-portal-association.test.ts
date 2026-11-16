@@ -112,3 +112,32 @@ it.each(['ip','wlan','ssid','duplicate-bssid','duplicate-interface'])('refuses c
  if(kind==='ip')other.sta_table[0].ip='192.168.0.101';if(kind==='wlan')other.id='other';if(kind==='ssid')other.essid='Other';if(kind==='duplicate-bssid')other.bssid=dump.vap_table[0].bssid;if(kind==='duplicate-interface')other.name=dump.vap_table[0].name;
  expect(()=>stationFromApSnapshot(dump,context,'w1')).toThrow();
 });
+it('propagates only valid fresh AP traffic evidence after WLAN and source validation',()=>{
+ const value=snapshot();Object.assign(value.vap_table[0].sta_table[0],{apRxBytes:1234,apTrafficObservedAt:Date.now()});
+ expect(stationFromApSnapshot(value,context,'w1')).toMatchObject({apRxBytes:1234,apTrafficObservedAt:expect.any(Number)});
+ Object.assign(value.vap_table[0].sta_table[0],{apTrafficObservedAt:1});expect(stationFromApSnapshot(value,context,'w1').apRxBytes).toBeUndefined();
+});
+it('resolves overlapping old and new radio rows using fresh repeated FDB plus pinned destination proof',async()=>{
+ const next='22:33:44:55:66:77',c=controller([{...station,essid:'Open',ap_mac:next,wlanconf_id:'w1',is_wired:false}]),base=c.siteRequest;
+ c.siteRequest=async path=>path==='stat/device'?{data:[{type:'uap',state:1,mac:context.apMac,ip:'192.168.0.80'},{type:'uap',state:1,mac:next,ip:'192.168.0.81'}]}:base(path);
+ m.read.mockImplementation(async(input:any)=>({...snapshot(),mac:input.apMac}));
+ const fdb=vi.fn().mockImplementation(async()=>({apMac:next,observedAt:Date.now()}));
+ expect(await (readUnifiPortalAssociation as any)(c,'conn',context,'w1',undefined,true,true,fdb)).toMatchObject({ap_mac:next});
+ expect(fdb).toHaveBeenCalledTimes(2);expect(m.read.mock.calls.filter(([input]:any)=>input.apMac===next)).toHaveLength(2);
+ fdb.mockImplementation(async()=>({apMac:next,observedAt:1}));await expect((readUnifiPortalAssociation as any)(c,'conn',context,'w1',undefined,true,true,fdb)).rejects.toMatchObject({status:409});
+});
+it('uses direct-switch discovery for a new client missing from Controller and hints but never bypasses AP proof',async()=>{
+ const next='22:33:44:55:66:77',c=controller([]),base=c.siteRequest;
+ c.siteRequest=async path=>path==='stat/device'?{data:[{type:'uap',state:1,mac:context.apMac,ip:'192.168.0.80'},{type:'uap',state:1,mac:next,ip:'192.168.0.81'}]}:base(path);
+ m.read.mockImplementation(async(input:any)=>({...snapshot(),mac:input.apMac,vap_table:input.apMac===next?snapshot().vap_table:[]}));
+ const fdb=vi.fn().mockImplementation(async()=>({apMac:next,observedAt:Date.now()}));
+ expect(await (readUnifiPortalAssociation as any)(c,'conn',context,'w1',undefined,true,true,fdb)).toMatchObject({ap_mac:next});
+ m.read.mockRejectedValue(Error('host pin changed'));await expect((readUnifiPortalAssociation as any)(c,'conn',context,'w1',undefined,true,true,fdb)).rejects.toMatchObject({status:409});
+});
+it('keeps a moving attachment pending when FDB changes during the AP attestation',async()=>{
+ const next='22:33:44:55:66:77',c=controller([{...station,essid:'Open',ap_mac:next,wlanconf_id:'w1',is_wired:false}]),base=c.siteRequest;
+ c.siteRequest=async path=>path==='stat/device'?{data:[{type:'uap',state:1,mac:context.apMac,ip:'192.168.0.80'},{type:'uap',state:1,mac:next,ip:'192.168.0.81'}]}:base(path);
+ m.read.mockImplementation(async(input:any)=>({...snapshot(),mac:input.apMac}));
+ const fdb=vi.fn().mockResolvedValueOnce({apMac:next,observedAt:Date.now()}).mockResolvedValueOnce({apMac:context.apMac,observedAt:Date.now()});
+ await expect(readUnifiPortalAssociation(c,'conn',context,'w1',undefined,true,true,fdb)).rejects.toMatchObject({status:409});
+});

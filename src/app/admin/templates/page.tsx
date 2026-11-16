@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import AdminMutationLink from '@/components/admin/AdminMutationLink';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { api } from '@/lib/api';
@@ -48,6 +49,7 @@ interface MenuAnchor {
 
 export default function TemplatesPage() {
   const { token, canOperate } = useAuth();
+  const router = useRouter();
   const [templates, setTemplates] = useState<Template[]>([]);
   const [loading, setLoading] = useState(true);
   const [publishingId, setPublishingId] = useState<string | null>(null);
@@ -262,14 +264,13 @@ export default function TemplatesPage() {
                 </>
               )}
             </button>
-            <Link
-              href={`/admin/templates/${t.id}/builder`}
+            <button type="button"
               className="flex items-center gap-2.5 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors text-left"
-              onClick={() => setMenuOpen(null)}
+              onClick={() => { setMenuOpen(null); router.push(`/admin/templates/${t.id}/builder`); }}
             >
               <Edit3 className="w-4 h-4 text-blue-500" />
               <span>Chỉnh sửa</span>
-            </Link>
+            </button>
             <Link
               href={`/admin/templates/${t.id}/preview`}
               className="flex items-center gap-2.5 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors text-left"
@@ -478,13 +479,12 @@ export default function TemplatesPage() {
                           )}
                         </button>
                       )}
-                      <Link
-                        href={`/admin/templates/${template.id}/builder`}
+                      <button type="button" onClick={() => router.push(`/admin/templates/${template.id}/builder`)} aria-label={`Chỉnh sửa ${template.name}`}
                         className="p-2.5 bg-white dark:bg-slate-800 rounded-lg shadow-lg hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors pointer-events-auto"
                         title="Chỉnh sửa"
                       >
                         <Edit3 className="w-4 h-4 text-slate-700 dark:text-slate-200" />
-                      </Link>
+                      </button>
                       <Link
                         href={`/admin/templates/${template.id}/preview`}
                         className="p-2.5 bg-white dark:bg-slate-800 rounded-lg shadow-lg hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors pointer-events-auto"

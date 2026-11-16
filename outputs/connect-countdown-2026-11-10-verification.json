@@ -1,0 +1,79 @@
+{
+  "image": "wifimarketing:connect-countdown-20261110",
+  "imageId": "sha256:42a6ca11b26dae3ded3a0cca4a9b7a8de55dbcdda71bbbc623d3da821a590833",
+  "previousImage": "wifimarketing:portal-latency-20261110",
+  "deployedAtUtc": "2026-11-10T09:40:02Z",
+  "tests": {
+    "isolatedUnitSuite": {
+      "passed": 1532,
+      "skipped": 11,
+      "failed": 0
+    },
+    "browserSuite": {
+      "passed": 20,
+      "failed": 0
+    },
+    "productionImageBrowserSmoke": {
+      "passed": 3,
+      "failed": 0
+    },
+    "typecheck": "passed",
+    "productionBuild": "passed"
+  },
+  "verification": {
+    "beforeAt": "2026-11-10T09:40:02.389Z",
+    "afterAt": "2026-11-10T09:41:03.852Z",
+    "nativeGuestsBefore": 129,
+    "nativeGuestsAfter": 129,
+    "previousGrantsStillPresent": 129,
+    "missingPreviousGrants": 0,
+    "previousNativeDeadlinesChanged": 0,
+    "wlanConfigUnchanged": true,
+    "guestAccessConfigUnchanged": true,
+    "resetPoliciesUnchanged": true,
+    "resetPolicyCount": 4,
+    "attemptsAfter": [
+      {
+        "_count": 2,
+        "state": "ready"
+      }
+    ]
+  },
+  "infrastructureContainersUnchanged": true,
+  "runtimeEnvFileUnchanged": true,
+  "changedSourceFiles": [
+    "app/api/connect/route.ts",
+    "components/builder/PageBuilder.tsx",
+    "components/cms/CmsRightSidebar.tsx",
+    "components/cms/ConnectCountdownControls.tsx",
+    "components/renderer/DocumentRenderer.tsx",
+    "components/renderer/PortalConnectionPreparation.tsx",
+    "components/renderer/PortalRenderer.tsx",
+    "lib/cms/device-sync.ts",
+    "lib/connect-countdown.ts",
+    "lib/portal-connect-client.ts",
+    "lib/portal-countdown-policy.ts",
+    "lib/portal-prepared-connect.ts",
+    "lib/template-document.ts",
+    "lib/template-publishing.ts",
+    "types/index.ts"
+  ],
+  "publicPortalHttp": 200,
+  "unsignedStatusHttp": 403,
+  "databaseMigrationRun": false,
+  "publishedTemplatesChanged": false,
+  "existingTemplatesAutoEnabled": false,
+  "defaultCountdownSeconds": 5,
+  "maximumCountdownSeconds": 300,
+  "finalNavigationUsesSignedReadOnlyAttempt": true,
+  "currentEpochCheckedBeforeRedirect": true,
+  "liveSyntheticConsentOrGrantSent": false,
+  "realPhoneCaptiveBrowserVerified": false,
+  "notes": [
+    "All browser API calls were mocked; test destinations were local HTTP servers.",
+    "Countdown preparation requires an enabled visible connect element in the signed published device layout.",
+    "Admission uses the existing durable worker on this production deployment, including MAC leases, fresh DHCP checks, and AP enforcement proof.",
+    "Final navigation does not re-grant or consume a second redirect rotation slot.",
+    "A timed-out transport test in an earlier one-CPU run passed in isolation and in the final full suite; no transport code was changed."
+  ]
+}

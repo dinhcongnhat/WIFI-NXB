@@ -5,7 +5,7 @@ const a='02:11:22:33:44:01',b='02:11:22:33:44:02',enabledAt=Date.UTC(2026,10,3,1
 const rows=new Map<string,any>();
 const db={systemSetting:{findUnique:vi.fn(async({where}:any)=>rows.has(where.key)?{key:where.key,value:structuredClone(rows.get(where.key))}:null),upsert:vi.fn(async({where,create,update}:any)=>{const value=rows.has(where.key)?update.value:create.value;rows.set(where.key,structuredClone(value));return {key:where.key,value};})}};
 const policy={version:1 as const,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:enabledAt};
-beforeEach(()=>{vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(Date.UTC(2026,10,9,11,31));rows.clear();vi.clearAllMocks();rows.set('campaignHotspot:sessionPolicy:c',policy);vi.stubEnv('UNIFI_WORK_RESET_ROLLING_ENABLED','true');vi.stubEnv('UNIFI_WORK_RESET_ROLLING_STARTED_AT','2026-11-09T11:31:00Z');});
+beforeEach(()=>{vi.stubEnv('UNIFI_WORK_RESET_AFTERNOON_UTC_MINUTE','360');vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(Date.UTC(2026,10,9,11,31));rows.clear();vi.clearAllMocks();rows.set('campaignHotspot:sessionPolicy:c',policy);vi.stubEnv('UNIFI_WORK_RESET_ROLLING_ENABLED','true');vi.stubEnv('UNIFI_WORK_RESET_ROLLING_STARTED_AT','2026-11-09T11:31:00Z');});
 afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs();});
 it('retains all existing work epochs at rollout and does not invalidate every client at13:00',async()=>{
  const before=await reset.campaignResetEpoch(db,'c',a);vi.setSystemTime(base+60000);

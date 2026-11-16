@@ -62,7 +62,7 @@ export interface AttendanceExportData {
 }
 
 /**
- * Generate 3-Sheet Excel Workbook for Attendance Session
+ * Generate compact attendance tables and a separate session information sheet
  */
 export async function generateAttendanceExcelWorkbook(data: AttendanceExportData): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
@@ -70,6 +70,8 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
   workbook.created = new Date();
 
   const isTemporary = data.session.status !== 'ENDED';
+
+  const apName = (mac?: string | null, name?: string | null) => name || data.session.targetAps?.find(ap => ap.mac.toLowerCase() === mac?.toLowerCase())?.name || mac || '-';
 
   // Define brand colors
   const primaryNavy = '1E3A8A';
@@ -84,79 +86,40 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
   // =========================================================================
   // SHEET 1: TỔNG HỢP (SUMMARY)
   // =========================================================================
-  const sheetSummary = workbook.addWorksheet('Báo cáo Tổng hợp', {
+  const sheetSummary = workbook.addWorksheet('Điểm danh', {
     views: [{ showGridLines: true }],
   });
 
-  // Title block
-  sheetSummary.mergeCells('A1:L1');
-  const titleCell = sheetSummary.getCell('A1');
-  titleCell.value = 'NHÀ XUẤT BẢN CHÍNH TRỊ QUỐC GIA SỰ THẬT';
-  titleCell.font = { name: 'Calibri', size: 12, bold: true, color: { argb: '334155' } };
-  titleCell.alignment = { horizontal: 'center' };
-
-  sheetSummary.mergeCells('A2:L2');
-  const reportCell = sheetSummary.getCell('A2');
-  reportCell.value = `BÁO CÁO ĐIỂM DANH VÀ HIỆN DIỆN CUỘC HỌP ${isTemporary ? '(BẢN TẠM THỜI)' : ''}`;
-  reportCell.font = { name: 'Calibri', size: 16, bold: true, color: { argb: primaryNavy } };
-  reportCell.alignment = { horizontal: 'center' };
-
-  // Metadata block
-  sheetSummary.getCell('B4').value = 'Tên buổi họp:';
-  sheetSummary.getCell('B4').font = { bold: true };
-  sheetSummary.getCell('C4').value = sanitizeExcelText(data.session.name);
-
-  sheetSummary.getCell('F4').value = 'Thời gian diễn ra:';
-  sheetSummary.getCell('F4').font = { bold: true };
-  const effectiveEndDisplay = data.session.endedAt
-    ? formatVietnamTime(data.session.endedAt)
-    : data.session.endTime && !String(data.session.endTime).startsWith('2099-')
-      ? formatVietnamTime(data.session.endTime)
-      : 'Chưa kết thúc';
-  const totalBreakMinutes = computeTotalBreakMinutes(data.session.breaks);
-  sheetSummary.getCell('G4').value = `${formatVietnamTime(data.session.startTime)} - ${effectiveEndDisplay}${totalBreakMinutes > 0 ? ` (Giải lao: ${totalBreakMinutes}p)` : ''}`;
-
-  sheetSummary.getCell('B5').value = 'Địa điểm:';
-  sheetSummary.getCell('B5').font = { bold: true };
-  sheetSummary.getCell('C5').value = sanitizeExcelText(data.session.location || 'Tầng 11');
-
-  sheetSummary.getCell('F5').value = 'SSID & AP phát sóng:';
-  sheetSummary.getCell('F5').font = { bold: true };
-  sheetSummary.getCell('G5').value = `${data.session.ssid} (${data.session.targetApMacs.join(', ') || 'AP Tầng 11'})`;
-
-  sheetSummary.getCell('B6').value = 'Trạng thái chốt:';
-  sheetSummary.getCell('B6').font = { bold: true };
-  sheetSummary.getCell('C6').value = isTemporary ? 'Đang diễn ra (Tạm thời)' : 'Đã kết thúc và chốt số liệu';
-
-  sheetSummary.getCell('F6').value = 'Thời điểm xuất file:';
-  sheetSummary.getCell('F6').font = { bold: true };
-  sheetSummary.getCell('G6').value = formatVietnamTime(new Date());
+  // Keep the reading sheet a simple table. Session metadata has its own tab.
+  const effectiveEndDisplay=data.session.endedAt?formatVietnamTime(data.session.endedAt)
+    :data.session.endTime&&!String(data.session.endTime).startsWith('2099-')?formatVietnamTime(data.session.endTime):'Chưa kết thúc';
+  const totalBreakMinutes=computeTotalBreakMinutes(data.session.breaks);
+  const identityField=data.session.formSchema.find(f=>f.id===data.session.idFieldKey||f.isIdentifier);
+  const normalizeLabel=(value:string)=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  const showIdentifier=!!identityField&&identityField.id!==data.session.nameFieldKey&&!identityField.isDisplayName
+    &&!['ho va ten','ho ten','ten'].includes(normalizeLabel(identityField.label))
+    &&!data.registrations.every(reg=>reg.identityValue.trim()===reg.displayName.trim());
 
   // Dynamic extra form fields
   const dynamicFields = (data.session.formSchema || []).filter(
-    (f) => !f.isDisplayName && !f.isIdentifier
+    (f) => !f.isDisplayName && !f.isIdentifier && f.id !== data.session.nameFieldKey && f.id !== data.session.idFieldKey
   );
 
-  // Table Headers (Row 8)
+  // Table starts at row 1, matching the technical detail sheet.
   const headers = [
     'STT',
-    'Mã định danh',
-    'Tên hiển thị',
-    ...dynamicFields.map((f) => f.label),
-    'Thiết bị chính (MAC)',
-    'Hệ điều hành / Loại máy',
-    'AP cuối',
+    'Họ và tên',
+    ...(showIdentifier?[sanitizeExcelText(identityField?.label || 'Mã định danh')]:[]),
+    ...dynamicFields.map((f) => sanitizeExcelText(f.label)),
     'Lần vào đầu',
     'Thời điểm ra gần nhất',
-    'Lần thấy cuối',
     'Tổng hiện diện (phút)',
     'Tổng vắng mặt (phút)',
     'Không xác định (phút)',
-    'Số cảnh báo đỏ',
-    'Trạng thái',
+    'Kết quả',
   ];
 
-  const headerRow = sheetSummary.getRow(8);
+  const headerRow = sheetSummary.getRow(1);
   headerRow.values = headers;
   headerRow.height = 32;
 
@@ -166,7 +129,7 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
       pattern: 'solid',
       fgColor: { argb: primaryNavy },
     };
-    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFF' } };
+    cell.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FFFFFF' } };
     cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
     cell.border = borderThin;
   });
@@ -187,33 +150,30 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
 
     const row = sheetSummary.addRow([
       index + 1,
-      sanitizeExcelText(reg.identityValue),
       sanitizeExcelText(reg.displayName),
+      ...(showIdentifier?[sanitizeExcelText(reg.identityValue)]:[]),
       ...extraAnswers,
-      sanitizeExcelText(reg.primaryMac),
-      sanitizeExcelText(reg.deviceVendor || reg.deviceOs || 'WiFi Device'),
-      sanitizeExcelText(reg.currentApMac || '-'),
       formatVietnamTime(reg.firstSeenAt),
       formatVietnamTime(lastLeftTime),
-      formatVietnamTime(reg.lastSeenAt),
       Math.round(reg.totalPresentSeconds / 60),
       Math.round(reg.totalAbsentSeconds / 60),
       Math.round((reg.totalUnknownSeconds || 0) / 60),
-      reg.warningCount,
-      statusLabel,
+      sanitizeExcelText(statusLabel),
     ]);
 
-    row.height = 24;
+    const textColumns=[reg.displayName,...extraAnswers];
+    row.height=Math.max(24,Math.min(60,Math.max(...textColumns.map(value=>Math.ceil(String(value).length/32)))*15));
     row.eachCell((cell, colNumber) => {
       cell.border = borderThin;
-      cell.font = { name: 'Calibri', size: 10 };
+      cell.font = { name: 'Arial', size: 10 };
       cell.alignment = {
         vertical: 'middle',
-        horizontal: colNumber === 1 || colNumber >= 10 ? 'center' : 'left',
+        horizontal: colNumber === 1 || colNumber > headers.length-4 ? 'center' : 'left',
+        wrapText:true,
       };
 
       // Ensure text format for employee code / MAC
-      if (colNumber === 2 || colNumber === (dynamicFields.length + 4)) {
+      if (showIdentifier && colNumber === 3) {
         cell.numFmt = '@';
       }
     });
@@ -229,27 +189,38 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
     }
   });
 
-  // Auto-fit column widths
-  sheetSummary.columns.forEach((column) => {
-    let maxLen = 12;
-    column.eachCell?.({ includeEmpty: true }, (cell) => {
-      const len = cell.value ? String(cell.value).length : 0;
-      if (len > maxLen) maxLen = Math.min(len + 4, 45);
-    });
-    column.width = maxLen;
+  // Do not let long titles or merged metadata expand every column to 45 chars.
+  const summaryWidths=[7,28,...(showIdentifier?[22]:[]),...dynamicFields.map(()=>32),24,24,18,18,20,24];
+  sheetSummary.columns.forEach((column,index)=>{column.width=summaryWidths[index]??24;});
+
+  const sheetTechnical = workbook.addWorksheet('Chi tiết kỹ thuật');
+  sheetTechnical.getRow(1).values = ['STT', 'Họ và tên', 'Mã định danh', 'Thiết bị chính (MAC)', 'Hệ điều hành / Loại máy', 'AP cuối', 'Lần thấy cuối', 'Số cảnh báo đỏ', 'Lịch sử đổi thiết bị'];
+  data.registrations.forEach((reg, index) => {
+    const history = data.deviceHistories.filter(h => h.registrationId === reg.id)
+      .map(h => `${formatVietnamTime(h.createdAt)}: ${h.oldMac} → ${h.newMac}; ${h.reason || ''}; ${h.performedBy}`).join('\n');
+    sheetTechnical.addRow([index + 1, sanitizeExcelText(reg.displayName), sanitizeExcelText(reg.identityValue),
+      sanitizeExcelText(reg.primaryMac), sanitizeExcelText(reg.deviceVendor || reg.deviceOs || 'WiFi Device'),
+      sanitizeExcelText(apName(reg.currentApMac, reg.currentApName)), formatVietnamTime(reg.lastSeenAt), reg.warningCount,
+      sanitizeExcelText(history)]);
   });
+  sheetTechnical.getRow(1).eachCell(cell => {
+    cell.font = {bold: true, color: {argb: 'FFFFFF'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: primaryNavy}};
+  });
+  sheetTechnical.columns.forEach((column, index) => {column.width = [8, 28, 22, 24, 28, 28, 26, 16, 65][index];});
+  sheetTechnical.eachRow(row => row.eachCell(cell => {cell.alignment = {vertical: 'middle', wrapText: true}; cell.border = borderThin;}));
 
   // =========================================================================
   // SHEET 2: LỊCH SỬ RA/VÀO (INTERVALS)
   // =========================================================================
-  const sheetIntervals = workbook.addWorksheet('Lịch sử Ra - Vào', {
+  const sheetIntervals = workbook.addWorksheet('Lịch sử ra vào', {
     views: [{ showGridLines: true }],
   });
 
   sheetIntervals.mergeCells('A1:H1');
   const intTitle = sheetIntervals.getCell('A1');
   intTitle.value = `NHẬT KÝ CHI TIẾT CÁC KHOẢNG HIỆN DIỆN VÀ RỜI PHÒNG`;
-  intTitle.font = { name: 'Calibri', size: 14, bold: true, color: { argb: primaryNavy } };
+  intTitle.font = { name: 'Arial', size: 14, bold: true, color: { argb: primaryNavy } };
   intTitle.alignment = { horizontal: 'center' };
 
   const intervalHeaders = [
@@ -272,7 +243,7 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
       pattern: 'solid',
       fgColor: { argb: '334155' },
     };
-    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFF' } };
+    cell.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FFFFFF' } };
     cell.alignment = { vertical: 'middle', horizontal: 'center' };
     cell.border = borderThin;
   });
@@ -290,7 +261,7 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
       idx + 1,
       sanitizeExcelText(interval.identityValue),
       sanitizeExcelText(interval.registrationName),
-      sanitizeExcelText(interval.apMac || '-'),
+      sanitizeExcelText(apName(interval.apMac, interval.apName)),
       formatVietnamTime(interval.joinedAt),
       formatVietnamTime(interval.leftAt),
       durationMins,
@@ -300,7 +271,7 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
     intRow.height = 22;
     intRow.eachCell((cell, colNum) => {
       cell.border = borderThin;
-      cell.font = { name: 'Calibri', size: 10 };
+      cell.font = { name: 'Arial', size: 10 };
       cell.alignment = {
         vertical: 'middle',
         horizontal: colNum === 1 || colNum >= 5 ? 'center' : 'left',
@@ -312,6 +283,7 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
   sheetIntervals.columns.forEach((column) => {
     let maxLen = 14;
     column.eachCell?.({ includeEmpty: true }, (cell) => {
+      if(cell.isMerged)return;
       const len = cell.value ? String(cell.value).length : 0;
       if (len > maxLen) maxLen = Math.min(len + 4, 40);
     });
@@ -321,14 +293,14 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
   // =========================================================================
   // SHEET 3: SỰ CỐ VÀ ĐIỀU CHỈNH (AUDIT & INCIDENTS)
   // =========================================================================
-  const sheetAudit = workbook.addWorksheet('Sự cố và Điều chỉnh', {
+  const sheetAudit = workbook.addWorksheet('Nhật ký', {
     views: [{ showGridLines: true }],
   });
 
   sheetAudit.mergeCells('A1:G1');
   const auditTitle = sheetAudit.getCell('A1');
   auditTitle.value = `NHẬT KÝ SỰ CỐ, CẢNH BÁO VÀ ĐỔI THIẾT BỊ`;
-  auditTitle.font = { name: 'Calibri', size: 14, bold: true, color: { argb: primaryNavy } };
+  auditTitle.font = { name: 'Arial', size: 14, bold: true, color: { argb: primaryNavy } };
   auditTitle.alignment = { horizontal: 'center' };
 
   const auditHeaders = [
@@ -350,7 +322,7 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
       pattern: 'solid',
       fgColor: { argb: '475569' },
     };
-    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFF' } };
+    cell.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FFFFFF' } };
     cell.alignment = { vertical: 'middle', horizontal: 'center' };
     cell.border = borderThin;
   });
@@ -406,7 +378,7 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
     row.height = 22;
     row.eachCell((cell, colNum) => {
       cell.border = borderThin;
-      cell.font = { name: 'Calibri', size: 10 };
+      cell.font = { name: 'Arial', size: 10 };
       cell.alignment = {
         vertical: 'middle',
         horizontal: colNum === 1 || colNum === 2 ? 'center' : 'left',
@@ -427,11 +399,43 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
   sheetAudit.columns.forEach((column) => {
     let maxLen = 14;
     column.eachCell?.({ includeEmpty: true }, (cell) => {
+      if(cell.isMerged)return;
       const len = cell.value ? String(cell.value).length : 0;
       if (len > maxLen) maxLen = Math.min(len + 4, 50);
     });
     column.width = maxLen;
   });
+
+  for (const [sheet, headerRowNumber] of [[sheetSummary, 1], [sheetTechnical, 1], [sheetIntervals, 3], [sheetAudit, 3]] as const) {
+    sheet.views = [{state:'normal',showGridLines:false,zoomScale:100}];
+    const lastColumn = sheet.getRow(headerRowNumber).cellCount;
+    sheet.autoFilter = {from: {row: headerRowNumber, column: 1}, to: {row: Math.max(headerRowNumber, sheet.rowCount), column: lastColumn}};
+    sheet.pageSetup = {paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+      printArea: `A1:${sheet.getColumn(lastColumn).letter}${sheet.rowCount}`};
+    sheet.headerFooter.oddHeader = isTemporary ? '&CBẢN TẠM THỜI — CHƯA CHỐT SỐ LIỆU' : '&CBÁO CÁO ĐIỂM DANH';
+    sheet.headerFooter.oddFooter = '&LĐiểm danh cuộc họp&RTrang &P / &N';
+  }
+
+  const sheetInfo=workbook.addWorksheet('Thông tin buổi họp',{views:[{state:'normal',showGridLines:false}]});
+  sheetInfo.columns=[{header:'Thông tin',width:26},{header:'Nội dung',width:100}];
+  sheetInfo.addRows([
+    ['Tên buổi họp',sanitizeExcelText(data.session.name)],
+    ['Địa điểm',sanitizeExcelText(data.session.location || '-')],
+    ['Bắt đầu',formatVietnamTime(data.session.startTime)],
+    ['Kết thúc',effectiveEndDisplay],
+    ['Trạng thái số liệu',isTemporary?'Tạm thời — buổi họp chưa kết thúc':'Đã kết thúc và chốt số liệu'],
+    ['WiFi',sanitizeExcelText(data.session.ssid)],
+    ['AP',sanitizeExcelText(data.session.targetApMacs.map(mac=>apName(mac)).join(', '))],
+    ['Ngưỡng vắng',`${data.session.warningThresholdMinutes} phút liên tục (trừ giải lao)`],
+    ['Giải lao',`${totalBreakMinutes} phút`],
+    ['Thời điểm xuất',formatVietnamTime(workbook.created)],
+    ['Ghi chú','Thời gian theo giờ Việt Nam. Các cột thời lượng là phút, làm tròn từ giây.'],
+  ]);
+  for(const sheet of workbook.worksheets){
+    sheet.eachRow(row=>row.eachCell(cell=>{cell.font={name:'Arial',size:10,...cell.font};}));
+  }
+  sheetInfo.eachRow((row,index)=>{row.height=index===2?46:26;row.eachCell(cell=>{cell.border=borderThin;cell.alignment={vertical:'middle',wrapText:true};});});
+  sheetInfo.getRow(1).eachCell(cell=>{cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:primaryNavy}};cell.font={name:'Arial',size:11,bold:true,color:{argb:'FFFFFF'}};});
 
   // Return workbook as node Buffer
   const buffer = await workbook.xlsx.writeBuffer();

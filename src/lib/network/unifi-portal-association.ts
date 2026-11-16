@@ -1,6 +1,7 @@
 import {normalizeSsid,validMac} from './campaign-hotspot-policy';
 import {matchesGuestVap} from './unifi-vap-identity';
 import {readManagedApSnapshot} from '@/lib/network/ap-ssh';
+import {readPortalFdbAttachment,type FdbApAttachment} from './portal-fdb-attachment';
 import {readAssociationHints} from './unifi-association-hints';
 import {CampaignHotspotError,GuestClientPendingError,normalizeMac,validGuestClient,type GuestContext} from './campaign-hotspot-policy';
 // Busy APs were measured at >3 seconds for identity + radio evidence alone.
@@ -27,13 +28,15 @@ export function stationFromApSnapshot(snapshot:unknown,context:GuestContext,wlan
   if(ips.length>1||bssids.some(b=>!validMac(b))||new Set(bssids).size!==matches.length||names.some(n=>typeof n!=='string'||!/^(?:rai?|ath|wlan|wifi)[a-zA-Z0-9_.-]{1,12}$/.test(n))||new Set(names).size!==matches.length)throw new CampaignHotspotError('Ambiguous live AP association');
  }
  const {vap,station}=matches[0];
- return validGuestClient({...context},[{mac:station.mac,ap_mac:dump.mac,essid:vap.essid,wlanconf_id:wlanId,is_wired:false,authorized:matches.some(({station})=>station.authorized===true)&&(!Array.isArray(dump.guestAuthorizedMacs)?dump.guestAuthorizedMacs===undefined:dump.guestAuthorizedMacs.includes(normalizeMac(context.mac))),ip:ips[0]}],context.unifiSite);
+ const client=validGuestClient({...context},[{mac:station.mac,ap_mac:dump.mac,essid:vap.essid,wlanconf_id:wlanId,is_wired:false,authorized:matches.some(({station})=>station.authorized===true)&&(!Array.isArray(dump.guestAuthorizedMacs)?dump.guestAuthorizedMacs===undefined:dump.guestAuthorizedMacs.includes(normalizeMac(context.mac))),ip:ips[0]}],context.unifiSite);
+ const traffic=matches.filter(({station})=>Number.isSafeInteger(station.apRxBytes)&&station.apRxBytes>=0&&Number.isSafeInteger(station.apTrafficObservedAt)&&station.apTrafficObservedAt>=Date.now()-5000&&station.apTrafficObservedAt<=Date.now()+1000);
+ return {...client,...(traffic.length===1?{apRxBytes:traffic[0].station.apRxBytes,apTrafficObservedAt:traffic[0].station.apTrafficObservedAt}:{})};
 }
 /** The controller can lag association and grant propagation. Fresh AP evidence avoids waiting for an inform. */
-export async function readUnifiPortalAssociation(client:Controller,connectionId:string,context:GuestContext,wlanId:string,initialStations?:Record<string,unknown>[],confirmOnAp=false,followRoam=false):Promise<Record<string,unknown>>{
+export async function readUnifiPortalAssociation(client:Controller,connectionId:string,context:GuestContext,wlanId:string,initialStations?:Record<string,unknown>[],confirmOnAp=false,followRoam=false,readAttachment:(mac:string,aps:string[])=>Promise<FdbApAttachment|null>=readPortalFdbAttachment):Promise<Record<string,unknown>>{
  let live:Record<string,unknown>|undefined;
  const stations=initialStations??rows(await client.siteRequest('stat/sta'));
- if(followRoam)return readCurrentAssociation(client,connectionId,context,wlanId,stations,confirmOnAp);
+ if(followRoam)return readCurrentAssociation(client,connectionId,context,wlanId,stations,confirmOnAp,readAttachment);
  try{live=validGuestClient(context,stations,context.unifiSite);}
  catch(error){
   if(!(error instanceof GuestClientPendingError)){
@@ -65,7 +68,7 @@ export async function readUnifiPortalAssociation(client:Controller,connectionId:
 
 /** A signed popup's AP is a starting hint, not a permanent attachment. Never
  * substitute a Controller hint alone: each candidate must attest the client. */
-async function readCurrentAssociation(client:Controller,connectionId:string,context:GuestContext,wlanId:string,stations:Record<string,unknown>[],confirmOnAp:boolean):Promise<Record<string,unknown>>{
+async function readCurrentAssociation(client:Controller,connectionId:string,context:GuestContext,wlanId:string,stations:Record<string,unknown>[],confirmOnAp:boolean,readAttachment:(mac:string,aps:string[])=>Promise<FdbApAttachment|null>):Promise<Record<string,unknown>>{
  const matches=stations.filter(s=>normalizeMac(s.mac)===normalizeMac(context.mac));
  if(matches.length>1)throw new CampaignHotspotError('Ambiguous live client association');
  const reported=matches[0];
@@ -78,16 +81,28 @@ async function readCurrentAssociation(client:Controller,connectionId:string,cont
  if(candidates.length>8)throw new GuestClientPendingError();
  const [devices,settings]=await Promise.all([client.siteRequest('stat/device').then(rows),client.siteRequest('get/setting').then(rows)]);
  const mgmt=settings.filter(s=>s.key==='mgmt');if(mgmt.length!==1)throw new GuestClientPendingError();
- const reads=await Promise.allSettled(candidates.map(async apMac=>{
+ const readCandidate=async(apMac:string)=>{
   const aps=devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===apMac);if(aps.length!==1)throw new GuestClientPendingError();
   const snapshot=await readManagedApSnapshot({connectionId,site:context.unifiSite,apMac,host:aps[0].ip,username:mgmt[0].x_ssh_username??mgmt[0].ssh_username,password:mgmt[0].x_ssh_password??mgmt[0].ssh_password,requirePinned:true,deadlineMs:PORTAL_AP_DEADLINE_MS,stationMac:context.mac});
   if(confirmOnAp&&!Array.isArray((snapshot as Record<string,unknown>)?.guestAuthorizedMacs))throw new GuestClientPendingError();
   return stationFromApSnapshot(snapshot,{...context,apMac},wlanId,aps[0].vap_table);
- }));
+ };
+ const reads=await Promise.allSettled(candidates.map(readCandidate));
  // Definite WLAN/identity conflicts cannot be hidden by a successful other read.
  for(const r of reads)if(r.status==='rejected'&&r.reason instanceof CampaignHotspotError&&!(r.reason instanceof GuestClientPendingError))throw r.reason;
  const verified=reads.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);
  if(verified.length!==1){
+  // FDB is a hint from pinned managed switches. It never substitutes for AP proof.
+  // Re-read after the target's control socket: moving clients cannot use old port learning.
+  const known=devices.filter(d=>d.type==='uap'&&d.state===1).map(d=>normalizeMac(d.mac)).filter(validMac);
+  const fresh=(value:FdbApAttachment|null):value is FdbApAttachment=>!!value&&known.includes(normalizeMac(value.apMac))&&Number.isSafeInteger(value.observedAt)&&value.observedAt>=Date.now()-3000&&value.observedAt<=Date.now()+1000;
+  try{
+   const attachment=await readAttachment(context.mac,known);
+   if(fresh(attachment)){
+    const target=await readCandidate(normalizeMac(attachment.apMac)),confirmed=await readAttachment(context.mac,known);
+    if(fresh(confirmed)&&normalizeMac(confirmed.apMac)===normalizeMac(attachment.apMac))return target;
+   }
+  }catch(error){if(error instanceof CampaignHotspotError&&!(error instanceof GuestClientPendingError))throw error;}
   console.info('[portal-association]',{outcome:'pending',mac:normalizeMac(context.mac),requestedAp:context.apMac,reportedAp:reported?.ap_mac??null,reason:verified.length?'overlapping-radios':'no-live-radio',reads:reads.map((r,i)=>({apMac:candidates[i],outcome:r.status==='fulfilled'?'verified':r.reason instanceof GuestClientPendingError?'not-associated':'unavailable'}))});
   throw new GuestClientPendingError();
  }

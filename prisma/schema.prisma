@@ -36,6 +36,7 @@ model Campaign {
   active             Boolean             @default(true)
   portalEnabled      Boolean             @default(false) @map("portal_enabled")
   redirectUrl        String?             @map("redirect_url")
+  redirectPolicy     Json?               @map("redirect_policy")
   unifiSite          String?             @default("default") @map("unifi_site")
   wlanConfId         String?             @map("wlan_conf_id")
   createdAt          DateTime            @default(now()) @map("created_at")
@@ -82,6 +83,8 @@ model Log {
 }
 
 model Admin {
+  mfaEnabled Boolean @default(false)
+  mfaGeneration String?
   id        String   @id @default(uuid())
   username  String   @unique
   password  String
@@ -231,6 +234,7 @@ model AttendanceRegistration {
   id                   String                    @id @default(uuid())
   sessionId            String                    @map("session_id")
   session              AttendanceSession         @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  identityKey          String                    @map("identity_key")
   identityValue        String                    @map("identity_value")
   displayName          String                    @map("display_name")
   formAnswers          Json                      @default("{}") @map("form_answers")
@@ -254,7 +258,7 @@ model AttendanceRegistration {
   intervals            AttendanceInterval[]
   deviceHistories      AttendanceDeviceHistory[]
 
-  @@unique([sessionId, identityValue])
+  @@unique([sessionId, identityKey])
   @@index([sessionId, primaryMac])
   @@map("attendance_registrations")
 }
@@ -325,4 +329,86 @@ model SystemSetting {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("system_settings")
+}
+
+// Validated explicit consent. Secret signed context is encrypted at rest.
+model PortalGrantAttempt {
+  id               String   @id @default(uuid())
+  scopeKey         String   @unique @map("scope_key")
+  contextKey       String   @map("context_key")
+  connectionId     String   @map("connection_id")
+  site             String
+  campaignId       String   @map("campaign_id")
+  wlanId           String   @map("wlan_id")
+  mac              String
+  apMac            String   @map("ap_mac")
+  epoch            String
+  sourceIp         String?  @map("source_ip")
+  encryptedContext String   @map("encrypted_context")
+  acceptedAt       DateTime @map("accepted_at")
+  expiresAt        DateTime @map("expires_at")
+  state            String   @default("accepted")
+  revision         Int      @default(0)
+  retries          Int      @default(0)
+  retryAt          DateTime @default(now()) @map("retry_at")
+  leaseUntil       DateTime? @map("lease_until")
+  redirectUrl      String?  @map("redirect_url")
+  errorCode        String?  @map("error_code")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+  @@index([state, retryAt])
+  @@index([expiresAt])
+  @@map("portal_grant_attempts")
+}
+
+// Durable media ingestion. Incoming objects never use public images/videos keys.
+model MediaUploadSession {
+  id String @id @default(uuid())
+  ownerId String @map("owner_id")
+  name String
+  size Int
+  type String
+  mime String
+  folderId String? @map("folder_id")
+  incomingKey String @unique @map("incoming_key")
+  multipartId String @map("multipart_id")
+  status String @default("uploading")
+  checksum String?
+  error String?
+  outputKey String? @unique @map("output_key")
+  thumbnailKey String? @map("thumbnail_key")
+  metadata Json @default("{}")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  parts MediaUploadPart[]
+  job MediaProcessingJob?
+  @@index([ownerId, status])
+  @@index([expiresAt])
+  @@map("media_upload_sessions")
+}
+model MediaUploadPart {
+  sessionId String @map("session_id")
+  session MediaUploadSession @relation(fields:[sessionId],references:[id],onDelete:Cascade)
+  number Int
+  size Int
+  checksum String
+  etag String
+  createdAt DateTime @default(now()) @map("created_at")
+  @@id([sessionId, number])
+  @@map("media_upload_parts")
+}
+model MediaProcessingJob {
+  id String @id @default(uuid())
+  sessionId String @unique @map("session_id")
+  session MediaUploadSession @relation(fields:[sessionId],references:[id],onDelete:Cascade)
+  status String @default("queued")
+  attempts Int @default(0)
+  leaseOwner String? @map("lease_owner")
+  leaseUntil DateTime? @map("lease_until")
+  error String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@index([status, leaseUntil])
+  @@map("media_processing_jobs")
 }

@@ -1,3 +1,5 @@
+import {meetingWifiStatusForSession} from '@/lib/attendance/meeting-wifi-status';
+import {readMeetingWifiSnapshot,readMeetingWifiStatus} from '@/lib/attendance/meeting-wifi-status-reader';
 import {readMeetingSettings,writeMeetingSettings,meetingSettingsInput,enforceManagedMeetingScope,rememberFallbackMeetingSettings} from '@/lib/attendance/meeting-settings';
 import { withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
@@ -37,6 +39,7 @@ async function handleGET(req: NextRequest) {
       },
     });
 
+    const wifiSnapshot=await readMeetingWifiSnapshot();
     const data = await Promise.all(sessions.map(async (s) => {
       const {targetAps,...sync}=await readAttendanceSync(s.id,s.status==='ACTIVE');
       const presentCount = s.registrations.filter((r) => r.status === 'PRESENT').length;
@@ -45,8 +48,9 @@ async function handleGET(req: NextRequest) {
       const unknownCount = s.registrations.filter((r) => r.status === 'UNKNOWN').length;
       const totalWarnings = s.registrations.reduce((acc, r) => acc + (r.warningCount || 0), 0);
 
+      const settings=await readMeetingSettings(prisma,s.id);
       return {
-        ...(await readMeetingSettings(prisma,s.id)),
+        ...settings,wifiStatus:meetingWifiStatusForSession({...s,...settings},wifiSnapshot),
         id: s.id,
         name: s.name,
         location: s.location,
@@ -113,14 +117,14 @@ async function handlePOST(req: NextRequest) {
     try{enforceManagedMeetingScope(data,settings);}catch(error){throw new AttendanceInputError(error instanceof Error?error.message:'Phạm vi mạng không hợp lệ.');}
     const session = await prisma.$transaction(async tx => {
       await lockAttendanceSchedules(tx, [data]);
-      await validateSessionRelations(tx, data, undefined, settings.attendanceEnabled);
+      await validateSessionRelations(tx, data, undefined, settings.attendanceEnabled, settings.manageRoomWifi);
       const created = await tx.attendanceSession.create({ data });
       rememberFallbackMeetingSettings(created.id, settings);
       if(tx.systemSetting)await writeMeetingSettings(tx,created.id,settings);
       await tx.attendanceLog.create({ data: { sessionId: created.id, type: 'SESSION_START', message: `Khởi tạo buổi điểm danh "${created.name}".`, details: { status: created.status } } });
       return created;
     }, { isolationLevel: 'ReadCommitted' });
-    return NextResponse.json({ success: true, data: {...session,...settings} });
+    return NextResponse.json({ success: true, data: {...session,...settings,wifiStatus:await readMeetingWifiStatus({...session,...settings})} });
   } catch (error) {
     if (error instanceof AttendanceInputError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     console.error('[api/attendance/sessions POST] Error:', error);

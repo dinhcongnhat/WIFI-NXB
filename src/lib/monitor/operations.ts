@@ -44,9 +44,18 @@ export function workerOperations(value:unknown,now=Date.now()):Record<string,num
  const row=value as Row|null,at=typeof row?.lastRunAt==='string'?Date.parse(row.lastRunAt):NaN;
  if(!Number.isFinite(at)||at>now)return {'worker.heartbeat.missing':1};
  const metrics:Record<string,number>={'worker.heartbeat.missing':0,'worker.age.seconds':(now-at)/1000};
- for(const field of ['failed','blocked']){const value=number(row?.[field]);if(value!==undefined&&value>=0)metrics[`worker.${field}.count`]=value;}
+ for(const field of ['failed','blocked','legacyBlocked']){const value=number(row?.[field]);if(value!==undefined&&value>=0)metrics[`worker.${field}.count`]=value;}
+ for(const field of ['pending','pendingOldestAgeMs','recoveryOldestAgeMs']){const value=number(row?.[field]);if(value!==undefined&&value>=0)metrics[`worker.${field}`]=value;}
  return metrics;
 }
 export function certificateOperations(validTo:string,now=Date.now()):Record<string,number>{
  const expires=Date.parse(validTo);if(!Number.isFinite(expires))throw Error('TLS certificate expiry unavailable');return {'tls.remaining.days':(expires-now)/86400000};
+}
+
+/** RouterOS DHCP Alert reports unknown DHCP server MACs, independently of ARP conflicts. */
+export function dhcpAlertOperations(rows:Row[]){
+ const enabled=rows.filter(row=>row&&typeof row.interface==='string'&&row.interface.trim()&&row.disabled!==true&&row.disabled!=='true');
+ const servers=new Set<string>();
+ for(const row of enabled){const raw=row['unknown-server'];for(const item of Array.isArray(raw)?raw:typeof raw==='string'?raw.split(/[;,\s]+/):[]){if(typeof item==='string'&&/^([a-f\d]{2}:){5}[a-f\d]{2}$/i.test(item))servers.add(item.toLowerCase());}}
+ return {metrics:{'dhcp.alert.enabled.count':enabled.length,'dhcp.unknownServers.count':servers.size},alerts:[...servers].sort().map(mac=>({code:`dhcp-unknown-server:${mac}`,message:`DHCP Alert detected an unapproved server ${mac}; investigate its switch port before containment`}))};
 }

@@ -1,9 +1,9 @@
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
-const m=vi.hoisted(()=>({clients:vi.fn(),devices:vi.fn(),login:vi.fn(),db:{} as any,redis:{get:vi.fn(),set:vi.fn(),publish:vi.fn()}}));
+const m=vi.hoisted(()=>({clients:vi.fn(),devices:vi.fn(),login:vi.fn(),siteRequest:vi.fn(),unauthorize:vi.fn(),kick:vi.fn(),db:{} as any,redis:{get:vi.fn(),set:vi.fn(),publish:vi.fn()}}));
 vi.mock('../src/lib/prisma',()=>({prisma:new Proxy({},{get:(_,key)=>m.db[key]})}));
 vi.mock('../src/lib/redis',()=>({redis:m.redis}));
 vi.mock('../src/lib/settings',()=>({getUnifiConfig:async()=>({controllerUrl:'https://controller.test',username:'test',password:'test',site:'default'})}));
-vi.mock('../src/lib/unifi',()=>({UnifiClient:class{login=m.login;getClients=m.clients;getDevices=m.devices;}}));
+vi.mock('../src/lib/unifi',()=>({UnifiClient:class{login=m.login;getClients=m.clients;getDevices=m.devices;siteRequest=m.siteRequest;unauthorizeGuest=m.unauthorize;kickClient=m.kick;}}));
 import {runAttendanceMonitorTick} from '../src/lib/attendance/monitor';
 import {attendanceDurations,observedClients} from '../src/lib/attendance/observations';
 const now=new Date('2026-10-28T17:30:00Z');
@@ -15,11 +15,12 @@ beforeEach(()=>{
  m.db={
   attendanceSession:{findMany:vi.fn(async()=>[session]),findUnique:vi.fn(async()=>session),update:vi.fn(async({data}:any)=>Object.assign(session,data))},
   attendanceInterval:{update:vi.fn(async({where,data}:any)=>Object.assign(reg.intervals.find((i:any)=>i.id===where.id)!,data)),create:vi.fn(async({data}:any)=>{const interval={id:'i'+reg.intervals.length,leftAt:null,...data};reg.intervals.push(interval);return interval;})},
-  attendanceRegistration:{update:vi.fn(async({data}:any)=>Object.assign(reg,data))},
-  attendanceLog:{create:vi.fn(async({data}:any)=>data)},attendanceUnregisteredClient:{upsert:vi.fn(),deleteMany:vi.fn()},$executeRaw:vi.fn(async()=>1),
+  attendanceRegistration:{update:vi.fn(async({data}:any)=>Object.assign(reg,data)),findFirst:vi.fn(async()=>null)},
+  attendanceLog:{create:vi.fn(async({data}:any)=>data)},attendanceUnregisteredClient:{upsert:vi.fn(),deleteMany:vi.fn()},
+  systemSetting:{findUnique:vi.fn(async()=>null)},$executeRaw:vi.fn(async()=>1),
  };
  m.db.$transaction=async(fn:any)=>fn(m.db);
- m.clients.mockResolvedValue([]);m.devices.mockResolvedValue([{mac:'ap-room',type:'uap',state:1,name:'Hội trường'}]);m.login.mockResolvedValue(true);
+ m.clients.mockResolvedValue([]);m.devices.mockResolvedValue([{mac:'ap-room',type:'uap',state:1,name:'Hội trường'}]);m.login.mockResolvedValue(true);m.siteRequest.mockResolvedValue({data:[]});m.unauthorize.mockResolvedValue(true);m.kick.mockResolvedValue(true);m.redis.set.mockResolvedValue('OK');
 });
 afterEach(()=>vi.useRealTimers());
 describe('controller-driven attendance monitor',()=>{
@@ -48,6 +49,19 @@ describe('controller-driven attendance monitor',()=>{
  it('ends a meeting at the configured deadline rather than accumulating time afterward',async()=>{
   session.endTime=new Date(now.getTime()-5000);await runAttendanceMonitorTick();expect(session.status).toBe('ENDED');expect(session.endedAt).toEqual(new Date(now.getTime()-5000));expect(session.registrations[0].totalPresentSeconds).toBe(55);
  });
+  it('revokes and kicks only an unregistered authorized guest on the exact managed meeting WLAN',async()=>{
+   const mac='22:33:44:55:66:77';
+   session.ssid='WIFI PHÒNG HỌP';session.wlanConfId='room-wlan';
+   session.targetApMacs=['ap-room'];
+   m.db.systemSetting.findUnique.mockImplementation(async({where}:any)=>where.key==='attendance:meeting:meeting'?{value:{version:1,attendanceEnabled:true,manageRoomWifi:true}}:null);
+   m.clients.mockResolvedValue([{mac,ssid:session.ssid,essid:session.ssid,apMac:'ap-room',ap_mac:'ap-room',wlanconf_id:'room-wlan',authorized:true,isWired:false,connected:true}]);
+   m.siteRequest.mockResolvedValue({data:[{mac,expired:false}]});
+
+   await runAttendanceMonitorTick();
+
+   expect(m.unauthorize).toHaveBeenCalledWith(mac);
+   expect(m.kick).toHaveBeenCalledWith(mac);
+  });
 });
 describe('observation accounting',()=>{
  it('maps official uplink device IDs and excludes explicitly disconnected or wired clients',()=>{

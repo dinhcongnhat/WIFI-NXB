@@ -1,28 +1,44 @@
 import { NextRequest, NextResponse } from 'next/server';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { detectDeviceVendor } from '@/lib/attendance/constants';
 import { broadcastSessionUpdate } from '@/lib/attendance/monitor';
 import { FormFieldDefinition } from '@/types/attendance';
-import { cleanMac, parseDevice, PortalContextError, readPortalSessionId, resolveAttendanceSession, resolvePortalAccess } from '@/lib/attendance/runtime';
+import { cleanMac, PortalContextError, resolveAttendanceSession, resolvePortalAccess } from '@/lib/attendance/runtime';
+import { assertPortalRequestSource } from '@/lib/network/portal-source';
+import { inspectUnifiPortal } from '@/lib/network/campaign-hotspot';
+import { CampaignHotspotError } from '@/lib/network/campaign-hotspot-policy';
+import { AttendanceSubmissionError as SubmissionError, readAttendanceBody, signedAttendanceContext, validateAttendanceAnswers } from '@/lib/attendance/portal-submission';
 import { lockAttendanceSession } from '@/lib/attendance/locking';
+import { attendanceIdentityKey } from '@/lib/attendance/identity-key';
+import {
+  attendanceDepartmentValue,
+  DUPLICATE_ATTENDEE_PHONE_FIELD,
+  DUPLICATE_ATTENDEE_PHONE_FIELD_ID,
+  findPhoneField,
+  findSameNameDepartmentRegistrations,
+  isValidAttendancePhone,
+  normalizeAttendanceIdentity,
+  readAttendancePhone,
+  sameAttendanceNameAndDepartment,
+} from '@/lib/attendance/identity';
 
 export const dynamic = 'force-dynamic';
-class SubmissionError extends Error {
-  constructor(public status: number, message: string, public extra: Record<string, unknown> = {}) { super(message); }
-}
+type RegistrationWithIntervals = Prisma.AttendanceRegistrationGetPayload<{ include: { intervals: true } }>;
+const submissionResponse = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { sessionId, ssid, mac, ip, answers = {}, trial, linkLogin } = body;
-    const normMac = cleanMac(mac);
-    if (!normMac) throw new SubmissionError(400, 'Không nhận diện được địa chỉ MAC của thiết bị. Vui lòng kết nối lại WiFi.');
-    if (!answers || typeof answers !== 'object' || Array.isArray(answers)) throw new SubmissionError(400, 'Invalid answers');
-    const signed = body.portalSessionId ? readPortalSessionId(body.portalSessionId) : null;
-    if (body.portalSessionId && (!signed || signed.mac !== normMac || (ssid && signed.ssid !== ssid.trim()) || (sessionId && signed.attendanceSessionId !== sessionId))) throw new SubmissionError(400, 'Invalid portal session');
-    const context = { sessionId: sessionId || signed?.attendanceSessionId, ssid: ssid || signed?.ssid, apMac: body.apMac || signed?.apMac, unifiSite: body.unifiSite || signed?.unifiSite, mac: normMac, device: body.device ? parseDevice(body.device) : signed?.device };
+    const body = await readAttendanceBody(req);
+    const context = signedAttendanceContext(body);
+    const normMac = context.mac;
+    const ip = await assertPortalRequestSource(req, normMac);
+    const { trial, linkLogin } = body;
+    let answers: Record<string, string | boolean | string[]> = {};
     // Resolve an ID to lock, then recheck network/time/status after that lock is held.
     const candidate = await resolveAttendanceSession(prisma, context);
     if (!candidate) throw new SubmissionError(404, 'Hiện không có buổi điểm danh nào đang diễn ra.');
+    // A saved popup cannot prove the visitor is still on the same room AP.
+    if (context.unifiSite) await inspectUnifiPortal(context);
     const result = await prisma.$transaction(async tx => {
       await lockAttendanceSession(tx, candidate.id);
       const now = new Date();
@@ -31,20 +47,74 @@ export async function POST(req: NextRequest) {
       const runtime = await resolvePortalAccess(tx, context, body.portalSessionId);
       if (!runtime || runtime.attendanceSession?.id !== session.id) throw new SubmissionError(400, 'Invalid or expired portal session');
       const fields = Array.isArray(session.formSchema) ? session.formSchema as unknown as FormFieldDefinition[] : [];
-      const fieldErrors: Record<string, string> = {};
-      for (const field of fields) {
-        const value = answers[field.id];
-        if (field.required && (value === undefined || value === null || String(value).trim() === '')) fieldErrors[field.id] = `Vui lòng nhập ${field.label}`;
-      }
-      if (Object.keys(fieldErrors).length) throw new SubmissionError(422, 'Vui lòng điền đầy đủ các thông tin bắt buộc.', { fieldErrors });
+      const suppliedAnswers = body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers as Record<string, unknown> : {};
+      const includesDuplicatePhone = Object.prototype.hasOwnProperty.call(suppliedAnswers, DUPLICATE_ATTENDEE_PHONE_FIELD_ID);
+      const validationFields = includesDuplicatePhone && !findPhoneField(fields) ? [...fields, DUPLICATE_ATTENDEE_PHONE_FIELD] : fields;
+      answers = validateAttendanceAnswers(suppliedAnswers, validationFields, session.nameFieldKey || 'fullname', session.idFieldKey || 'employee_code');
       const displayName = String(answers[session.nameFieldKey || 'fullname'] || answers.fullname || 'Người tham dự').trim();
       const identityValue = String(answers[session.idFieldKey || 'employee_code'] || answers.employee_code || normMac).trim();
       if (!identityValue) throw new SubmissionError(400, 'Mã định danh người tham dự không được để trống.');
-      const existing = await tx.attendanceRegistration.findUnique({
-        where: { sessionId_identityValue: { sessionId: session.id, identityValue } },
-        include: { intervals: true },
+      const registrations = await tx.attendanceRegistration.findMany({
+        where: { sessionId: session.id },
+        select: { id: true, identityKey: true, identityValue: true, displayName: true, formAnswers: true, primaryMac: true },
       });
-      if (existing && cleanMac(existing.primaryMac) !== normMac) throw new SubmissionError(409, `Mã định danh "${identityValue}" đã được đăng ký trên một thiết bị khác. Nếu bạn đổi thiết bị, vui lòng liên hệ Ban Tổ chức / Chủ trì cuộc họp để được xác nhận đổi thiết bị chính.`, { isDeviceConflict: true });
+      const sameMac = (value: string) => cleanMac(value) === normMac;
+      const deviceRegistration = registrations.find(registration => sameMac(registration.primaryMac));
+      const department = attendanceDepartmentValue(fields, answers);
+      const nameAndDepartmentMatch = (registration: typeof registrations[number]) => sameAttendanceNameAndDepartment({
+        fields,
+        nameFieldKey: session.nameFieldKey || 'fullname',
+        displayName,
+        answers,
+        registration,
+      });
+      if (deviceRegistration && (
+        normalizeAttendanceIdentity(deviceRegistration.identityValue) !== normalizeAttendanceIdentity(identityValue) ||
+        !nameAndDepartmentMatch(deviceRegistration)
+      )) throw new SubmissionError(409, 'Thiết bị này đã điểm danh bằng thông tin khác. Vui lòng liên hệ Ban Tổ chức / Chủ trì cuộc họp để được điều chỉnh.', { isDeviceConflict: true, code: 'ATTENDANCE_DEVICE_CONFLICT' });
+
+      const duplicateAttendees = findSameNameDepartmentRegistrations({
+        fields,
+        nameFieldKey: session.nameFieldKey || 'fullname',
+        displayName,
+        answers,
+        registrations,
+        mac: normMac,
+      });
+      const phone = readAttendancePhone(validationFields, answers);
+      const phoneField = findPhoneField(fields);
+      if (phone && !isValidAttendancePhone(phone.value)) {
+        const fieldId = phoneField?.id || DUPLICATE_ATTENDEE_PHONE_FIELD_ID;
+        throw new SubmissionError(422, 'Vui lòng nhập số điện thoại hợp lệ.', { fieldErrors: { [fieldId]: 'Số điện thoại phải có từ 8 đến 15 chữ số.' } });
+      }
+      if (duplicateAttendees.length && !phone) {
+        throw new SubmissionError(409, 'Đã có người cùng họ tên và đơn vị công tác. Vui lòng nhập số điện thoại để phân biệt.', {
+          code: 'DUPLICATE_ATTENDEE_PHONE_REQUIRED',
+          requiredField: phoneField?.id || DUPLICATE_ATTENDEE_PHONE_FIELD_ID,
+        });
+      }
+      if (duplicateAttendees.length && phone) {
+        const phoneMatchesExisting = duplicateAttendees.some(registration => {
+          const previousPhone = readAttendancePhone(fields, registration.formAnswers as Record<string, unknown> || {});
+          return previousPhone?.normalized === phone.normalized;
+        });
+        if (phoneMatchesExisting) throw new SubmissionError(409, 'Số điện thoại này đã được dùng để điểm danh trên một thiết bị khác. Vui lòng liên hệ Ban Tổ chức nếu bạn đổi thiết bị.', { isDeviceConflict: true, code: 'ATTENDANCE_DEVICE_CONFLICT' });
+      }
+
+      // Real employee IDs remain unique; name-based forms can register same-name
+      // people from different departments, and phone disambiguates exact matches.
+      const identityIsName = normalizeAttendanceIdentity(identityValue) === normalizeAttendanceIdentity(displayName);
+      if (!identityIsName && registrations.some(registration => !sameMac(registration.primaryMac) && normalizeAttendanceIdentity(registration.identityValue) === normalizeAttendanceIdentity(identityValue))) {
+        throw new SubmissionError(409, `Mã định danh "${identityValue}" đã được đăng ký trên một thiết bị khác.`, { isDeviceConflict: true, code: 'ATTENDANCE_DEVICE_CONFLICT' });
+      }
+      const identityKey = attendanceIdentityKey({ displayName, department, identityValue, phone: phone?.normalized });
+      const identityRegistration = registrations.find(registration => registration.identityKey === identityKey);
+      const existingSummary = deviceRegistration || identityRegistration;
+      if (existingSummary && !sameMac(existingSummary.primaryMac)) throw new SubmissionError(409, `Mã định danh "${identityValue}" đã được đăng ký trên một thiết bị khác. Nếu bạn đổi thiết bị, vui lòng liên hệ Ban Tổ chức / Chủ trì cuộc họp để được xác nhận đổi thiết bị chính.`, { isDeviceConflict: true, code: 'ATTENDANCE_DEVICE_CONFLICT' });
+      const existing: RegistrationWithIntervals | null = existingSummary
+        ? await tx.attendanceRegistration.findUnique({ where: { id: existingSummary.id }, include: { intervals: true } })
+        : null;
+      if (existingSummary && !existing) throw new SubmissionError(409, 'Thông tin điểm danh vừa thay đổi. Vui lòng gửi lại biểu mẫu.');
       const deviceVendor = detectDeviceVendor(normMac);
       const sessionStart = session.startTime ? new Date(session.startTime) : now;
       const effectiveJoinTime = Number.isFinite(sessionStart.getTime())
@@ -62,6 +132,7 @@ export async function POST(req: NextRequest) {
         ? await tx.attendanceRegistration.update({
             where: { id: existing.id },
             data: {
+              identityKey,
               displayName,
               formAnswers: answers,
               primaryIp: ip || existing.primaryIp,
@@ -75,6 +146,7 @@ export async function POST(req: NextRequest) {
         : await tx.attendanceRegistration.create({
             data: {
               sessionId: session.id,
+              identityKey,
               identityValue,
               displayName,
               formAnswers: answers,
@@ -121,10 +193,12 @@ export async function POST(req: NextRequest) {
     if (isUrl(body.linkLoginOnly)) params.set('link-login-only', body.linkLoginOnly);
     if (result.session.campaignId) params.set('campaignId', result.session.campaignId);
     if (context.apMac) params.set('apMac', context.apMac);
-    return NextResponse.json({
+    const publicRegistration = { ...result.registration } as Record<string, unknown>;
+    delete publicRegistration.identityKey;
+    return submissionResponse({
       success: true,
       data: {
-        registration: result.registration,
+        registration: publicRegistration,
         isPreStart: result.isPreStart,
         scheduledStartTime: Number.isFinite(result.sessionStart.getTime()) ? result.sessionStart.toISOString() : undefined,
         message: result.session.successMessage || 'Điểm danh thành công! Đang kết nối Internet...',
@@ -132,9 +206,11 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (error) {
-    if (error instanceof SubmissionError) return NextResponse.json({ success: false, error: error.message, ...error.extra }, { status: error.status });
-    if (error instanceof PortalContextError) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
-    console.error('[api/attendance/portal/submit POST] Error:', error);
-    return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
+    if (error instanceof SubmissionError) return submissionResponse({ success: false, error: error.message, ...error.extra }, error.status);
+    if (error instanceof CampaignHotspotError) return submissionResponse({ success: false, error: error.message }, error.status);
+    if (error instanceof PortalContextError) return submissionResponse({ success: false, error: error.message }, 400);
+    // Prisma errors can embed request parameters and attendee answers.
+    console.error('[api/attendance/portal/submit POST] Unexpected persistence failure');
+    return submissionResponse({ success: false, error: 'Internal server error' }, 500);
   }
 }

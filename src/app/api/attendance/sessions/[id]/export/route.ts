@@ -2,7 +2,8 @@ import { withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { generateAttendanceExcelWorkbook } from '@/lib/attendance/excel';
-import { readMeetingSettings } from '@/lib/attendance/meeting-settings';
+import { attendanceExportDisposition, attendanceExportFilename } from '@/lib/attendance/export-filename';
+import { MEETING_ROOM_APS, readMeetingSettings } from '@/lib/attendance/meeting-settings';
 import { effectiveDurationSeconds } from '@/lib/attendance/observations';
 
 export const dynamic = 'force-dynamic';
@@ -114,6 +115,7 @@ async function handleGET(
       ssid: session.ssid,
       wlanConfId: session.wlanConfId,
       targetApMacs: (session.targetApMacs as string[]) || [],
+      targetAps: MEETING_ROOM_APS.filter(ap => ((session.targetApMacs as string[]) || []).some(mac => mac.toLowerCase() === ap.mac)),
       formSchema: (session.formSchema as any) || [],
       nameFieldKey: session.nameFieldKey,
       idFieldKey: session.idFieldKey,
@@ -165,16 +167,12 @@ async function handleGET(
       isDraftOrActive: session.status !== 'ENDED',
     });
 
-    const cleanFilename = session.name
-      .replace(/[^a-zA-Z0-9\u00C0-\u024F\u1EA0-\u1EF9]/g, '_')
-      .slice(0, 40);
-    const dateStr = new Date().toISOString().slice(0, 10);
-    const filename = `BaoCao_DiemDanh_${cleanFilename}_${dateStr}.xlsx`;
+    const filename = attendanceExportFilename(session.name, session.startTime);
 
     return new Response(new Uint8Array(excelBuffer), {
       headers: {
         'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="${encodeURIComponent(filename)}"`,
+        'Content-Disposition': attendanceExportDisposition(filename),
         'Cache-Control': 'no-cache',
       },
     });

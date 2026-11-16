@@ -37,17 +37,6 @@ export async function GET(req: NextRequest) {
     if(unifi)apMac=unifi.resolvedApMac||apMac;
     if(unifi?.liveVerified)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
     if(unifi)await markPortalActivity({connectionId:unifi.connectionId,site:unifiSite,mac}).catch(()=>{});
-    if(unifi?.liveVerified && await readDeviceExemption({connectionId:unifi.connectionId,site:unifiSite,mac}) && !await isGuestResetRequired({connectionId:unifi.connectionId,site:unifiSite,mac})){
-      await timing.measure('authorization',()=>authorizeTimedGuest({campaignId:unifi.campaign.id,connectionId:unifi.connectionId,site:unifiSite,wlanId:unifi.wlan._id,ssid,mac,apMac},unifi.client,new Date(unifi.campaign.endTime),async()=>validGuestClient({mac,ssid,apMac,unifiSite},controllerRows(await unifi.client.siteRequest('stat/sta')),unifiSite),true));
-      return NextResponse.json({success:true,data:{bypass:true,redirectUrl:normalizeRedirectUrl((unifi.campaign as {redirectUrl?:string|null}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)}},{headers:{'Cache-Control':'no-store'}});
-    }
-    if(unifi?.liveVerified){
-      const resumed=await timing.measure('authorization',()=>resumeTimedGuest({campaignId:unifi.campaign.id,connectionId:unifi.connectionId,site:unifiSite,wlanId:unifi.wlan._id,ssid,mac,apMac},unifi.client,new Date(unifi.campaign.endTime),confirm=>readUnifiPortalAssociation(unifi.client,unifi.connectionId,{mac,ssid,apMac,unifiSite},unifi.wlan._id,undefined,confirm)));
-      if(resumed==='authorized')return NextResponse.json({success:true,data:{bypass:true,redirectUrl:normalizeRedirectUrl((unifi.campaign as {redirectUrl?:string|null}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)}},{headers:{'Cache-Control':'no-store'}});
-      if(resumed==='pending')throw new GuestClientPendingError();
-    }
-    const preset = pickFirst('preset', 'presetId');
-
     const runtime = await timing.measure('context',()=>resolvePortalRuntime(prisma, {
       ssid,
       mac,
@@ -57,6 +46,19 @@ export async function GET(req: NextRequest) {
       unifiSite: pickFirst('unifiSite', 'site'),
       device: parseDevice(searchParams.get('device')),
     }));
+
+    if(unifi?.liveVerified && !runtime.strictMeetingAttendanceRequired && await readDeviceExemption({connectionId:unifi.connectionId,site:unifiSite,mac}) && !await isGuestResetRequired({connectionId:unifi.connectionId,site:unifiSite,mac})){
+      await timing.measure('authorization',()=>authorizeTimedGuest({campaignId:unifi.campaign.id,connectionId:unifi.connectionId,site:unifiSite,wlanId:unifi.wlan._id,ssid,mac,apMac},unifi.client,new Date(unifi.campaign.endTime),async()=>validGuestClient({mac,ssid,apMac,unifiSite},controllerRows(await unifi.client.siteRequest('stat/sta')),unifiSite),true));
+      return NextResponse.json({success:true,data:{bypass:true,redirectUrl:normalizeRedirectUrl((unifi.campaign as {redirectUrl?:string|null}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)}},{headers:{'Cache-Control':'no-store'}});
+    }
+    if(unifi?.liveVerified && (!runtime.strictMeetingAttendanceRequired || runtime.isAlreadyRegistered || runtime.isGuest)){
+      const resumed=await timing.measure('authorization',()=>resumeTimedGuest({campaignId:unifi.campaign.id,connectionId:unifi.connectionId,site:unifiSite,wlanId:unifi.wlan._id,ssid,mac,apMac},unifi.client,new Date(unifi.campaign.endTime),confirm=>readUnifiPortalAssociation(unifi.client,unifi.connectionId,{mac,ssid,apMac,unifiSite},unifi.wlan._id,undefined,confirm)));
+      if(resumed==='authorized')return NextResponse.json({success:true,data:{bypass:true,redirectUrl:normalizeRedirectUrl((unifi.campaign as {redirectUrl?:string|null}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)}},{headers:{'Cache-Control':'no-store'}});
+      if(resumed==='pending')throw new GuestClientPendingError();
+    }
+    const preset = pickFirst('preset', 'presetId');
+
+
 
     if (unifi && runtime.campaign?.id !== unifi.campaign.id) throw new CampaignHotspotError('Portal campaign does not match the live network');
 
@@ -95,7 +97,8 @@ export async function GET(req: NextRequest) {
         redirectUrl: normalizeRedirectUrl(runtime.campaign?.redirectUrl) || '',
         params,
         attendanceSession: runtime.attendanceSession ? attendanceSessionDto(runtime.attendanceSession) : null,
-        isAlreadyRegistered: runtime.isAlreadyRegistered,
+        isAlreadyRegistered: runtime.isAlreadyRegistered || runtime.isGuest,
+        isGuest: runtime.isGuest,
         attendanceAmbiguous: runtime.attendanceAmbiguous,
       },
     });

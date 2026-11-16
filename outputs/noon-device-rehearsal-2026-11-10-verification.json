@@ -1,0 +1,110 @@
+{
+  "test": "single-device rolling reset due rehearsal",
+  "ip": "192.168.2.51",
+  "mac": "3a:10:9b:c5:37:d7",
+  "productionImage": "wifimarketing:redirect-policy-20261110-v2",
+  "queuedAt": "2026-11-10T03:33:48.736Z",
+  "mutationScope": "only target session workResetAt made due; original expiresAt/authorizedAt preserved",
+  "timeline": [
+    {
+      "at": "2026-11-10T03:33:50.750Z",
+      "state": "active",
+      "expiresAt": 1794333540000,
+      "authorizedAt": 1794275465582
+    },
+    {
+      "at": "2026-11-10T03:33:52.756Z",
+      "state": "active",
+      "expiresAt": 1794333540000,
+      "authorizedAt": 1794275465582
+    },
+    {
+      "at": "2026-11-10T03:33:54.760Z",
+      "state": "active",
+      "expiresAt": 1794333540000,
+      "authorizedAt": 1794275465582
+    },
+    {
+      "at": "2026-11-10T03:33:56.766Z",
+      "state": "pending",
+      "expiresAt": 0,
+      "authorizedAt": 1794275465582,
+      "pulseStatus": "blocking",
+      "pulseCompleted": false,
+      "pulseReleaseAt": 1794281648322
+    },
+    {
+      "at": "2026-11-10T03:33:58.771Z",
+      "state": "pending",
+      "expiresAt": 0,
+      "authorizedAt": 1794275465582,
+      "pulseStatus": "blocking",
+      "pulseCompleted": false,
+      "pulseReleaseAt": 1794281648322
+    },
+    {
+      "at": "2026-11-10T03:34:00.777Z",
+      "state": "pending",
+      "expiresAt": 0,
+      "authorizedAt": 1794275465582,
+      "pulseStatus": "blocking",
+      "pulseCompleted": false,
+      "pulseReleaseAt": 1794281648322
+    },
+    {
+      "at": "2026-11-10T03:34:02.787Z",
+      "state": "pending",
+      "expiresAt": 0,
+      "authorizedAt": 1794275465582,
+      "pulseStatus": "blocking",
+      "pulseCompleted": false,
+      "pulseReleaseAt": 1794281648322
+    },
+    {
+      "at": "2026-11-10T03:34:04.793Z",
+      "state": "pending",
+      "expiresAt": 0,
+      "authorizedAt": 1794275465582,
+      "pulseStatus": "blocking",
+      "pulseCompleted": false,
+      "pulseReleaseAt": 1794281648322
+    },
+    {
+      "at": "2026-11-10T03:34:06.800Z",
+      "state": "pending",
+      "expiresAt": 0,
+      "authorizedAt": 1794275465582,
+      "pulseStatus": "done",
+      "pulseCompleted": true,
+      "pulseReleaseAt": 1794281648322
+    }
+  ],
+  "freshApProof": {
+    "ip": "192.168.2.51",
+    "authorized": true,
+    "apMac": "a4:f8:ff:32:b8:17"
+  },
+  "final": {
+    "at": "2026-11-10T03:35:00.568Z",
+    "blocking": 0,
+    "overdue": 0,
+    "capportStatus": 200,
+    "captive": false
+  },
+  "userConfirmed": {
+    "popupAutomatic": true,
+    "internetWorks": true
+  },
+  "observedGrantExecutionMs": 4711,
+  "isolatedTests": {
+    "passed": 21,
+    "failed": 0
+  },
+  "limitations": [
+    "Wall clock and campaign/device epoch not advanced to future 13:00; current morning epoch unchanged",
+    "Session authorizedAt remained original: this includes consent recovery and does not prove a new noon consent generation",
+    "Grant execution timing excludes browser interaction and prior queue history; queuedMs logged from older durable request is not current click latency",
+    "Does not verify whole-fleet noon load or per-device unprocessed queue access",
+    "No fleet reset, lease deletion, RF change or reset baseline change"
+  ]
+}

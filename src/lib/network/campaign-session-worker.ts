@@ -24,7 +24,7 @@ function cleanupBatch<T extends {key:string}>(scope:string,records:T[],limit=3):
 }
 export async function runCampaignSessionTick():Promise<void> {
  if(process.env.CAMPAIGN_HOTSPOT_ENABLED!=='true'||process.env.APP_SERVER_MODE!=='backend')return;
- let revoked=0,released=0,waiting=0,blocked=0,failed=0,authorizing=0,deferred=0,adopted=0,adoptionPending=0,adoptionPresentPending=0;
+ let revoked=0,released=0,waiting=0,blocked=0,legacyBlocked=0,failed=0,authorizing=0,deferred=0,adopted=0,adoptionPending=0,adoptionPresentPending=0;
  const failureReasons={'unknown-station':0,'ap-timeout':0,'controller-timeout':0,'revoke-readback':0,'controller-refused':0,other:0};
  const failureStages={adoption:0,policy:0,retarget:0,release:0,expire:0,'native-revoke':0,'native-readback':0,'cache-cleanup':0,reconnect:0};
  try {
@@ -50,7 +50,7 @@ export async function runCampaignSessionTick():Promise<void> {
   });
   const queue=candidates.filter(r=>{const p=policies.get(r.session.campaignId);return p&&queuedWorkResetDue(r.session,p);}),queueOldestAt=queue.length?Math.min(...queue.map(r=>r.session.workResetAt!)):null;
   if(queue.length){try{await assertPortalOriginReady();}catch{
-   await redis.set(CAMPAIGN_SESSION_STATUS_KEY,JSON.stringify({status:'needs-attention',lastRunAt:new Date().toISOString(),resetPaused:true,pauseReason:'portal-origin-unavailable',queuePending:queue.length,queueOldestAt,queueOldestAgeMs:queueOldestAt===null?0:Date.now()-queueOldestAt,failed,blocked,adopted,adoptionPending,adoptionPresentPending}),'EX',60);return;
+   await redis.set(CAMPAIGN_SESSION_STATUS_KEY,JSON.stringify({status:'needs-attention',lastRunAt:new Date().toISOString(),resetPaused:true,pauseReason:'portal-origin-unavailable',queuePending:queue.length,queueOldestAt,queueOldestAgeMs:queueOldestAt===null?0:Date.now()-queueOldestAt,failed,blocked,legacyBlocked,adopted,adoptionPending,adoptionPresentPending}),'EX',60);return;
   }}
   const due=[];for(const record of candidates){try{if(record.session.accessMode==='exempt'&&!record.session.resetRequired&&await readDeviceExemption(record.session))continue;due.push(record);}catch{blocked++;}}
   if(due.length){
@@ -100,7 +100,7 @@ export async function runCampaignSessionTick():Promise<void> {
      if(key===sessionKey(session)&&relinquished&&(!wlan||wlan.is_guest===false)){
       try{await releaseTimedGuest(key,session);released++;}catch{failed++;failureStages.release++;}return;
      }
-     if(key!==sessionKey(session)||!ownership||ownership.connectionId!==connection.id||ownership.site!==site||!ownership.wlans.some(w=>w.wlanId===session.wlanId)||!wlan||!isOpenWlan(wlan)||wlan.is_guest!==true||wlanName(wlan)!==normalizeSsid(session.ssid)){blocked++;return;}
+     if(key!==sessionKey(session)||!ownership||ownership.connectionId!==connection.id||ownership.site!==site||!ownership.wlans.some(w=>w.wlanId===session.wlanId)||!wlan||!isOpenWlan(wlan)||wlan.is_guest!==true||wlanName(wlan)!==normalizeSsid(session.ssid)){if(key===sessionKey(session)&&!online.has(session.mac)&&!recent({key,session}))legacyBlocked++;else blocked++;return;}
      try{const status=await expireTimedGuest(key,client,session);if(status==='revoked')revoked++;else if(status==='waiting')waiting++;else if(status==='skipped')blocked++;}catch(error){if(error instanceof CampaignHotspotError&&error.status===409){deferred++;return;}failed++;failureReasons[sessionFailureReason(error)]++;const stage=(error as {sessionStage?:unknown})?.sessionStage;const operation=typeof stage==='string'&&['native-revoke','native-readback','cache-cleanup','reconnect'].includes(stage)?stage as keyof typeof failureStages:'expire';failureStages[operation]++;}
     };
     // MAC leases remain inside the operations; distinct live clients must not
@@ -113,9 +113,9 @@ export async function runCampaignSessionTick():Promise<void> {
     if(rejected?.status==='rejected')throw rejected.reason;
     for(const item of background)await processRecord(item);
    }
-   blocked+=due.filter(r=>r.session.connectionId!==connection.id||!configuredHotspotSites(connection).includes(r.session.site)).length;
+   legacyBlocked+=due.filter(r=>r.session.connectionId!==connection.id||!configuredHotspotSites(connection).includes(r.session.site)).length;
   }
-  await redis.set(CAMPAIGN_SESSION_STATUS_KEY,JSON.stringify({status:blocked||failed?'needs-attention':'healthy',lastRunAt:new Date().toISOString(),revoked,released,waiting,blocked,failed,authorizing,deferred,queuePending:queue.length,queueOldestAt,queueOldestAgeMs:queueOldestAt===null?0:Date.now()-queueOldestAt,adopted,adoptionPending,adoptionPresentPending,failureStages,failureReasons}),'EX',60);
+  await redis.set(CAMPAIGN_SESSION_STATUS_KEY,JSON.stringify({status:blocked||legacyBlocked||failed?'needs-attention':'healthy',lastRunAt:new Date().toISOString(),revoked,released,waiting,blocked,legacyBlocked,failed,authorizing,deferred,queuePending:queue.length,queueOldestAt,queueOldestAgeMs:queueOldestAt===null?0:Date.now()-queueOldestAt,adopted,adoptionPending,adoptionPresentPending,failureStages,failureReasons}),'EX',60);
  }catch{await redis.set(CAMPAIGN_SESSION_STATUS_KEY,JSON.stringify({status:'error',lastRunAt:new Date().toISOString(),error:'Không thể xử lý hết hạn phiên WiFi; sẽ thử lại.'}),'EX',60).catch(()=>{});}
 }
 const state=globalThis as unknown as {campaignSessionTimer?:ReturnType<typeof setTimeout>};

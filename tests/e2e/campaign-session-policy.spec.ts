@@ -6,7 +6,7 @@ async function setup(page:any,role='ADMIN'){
  await page.route('**/api/**',(route:any)=>{
   const r=route.request(),path=new URL(r.url()).pathname;
   if(r.method()!=='GET'){writes.push({path,method:r.method(),body:r.postDataJSON()});return route.fulfill({json:{success:true,data:{sessionMinutes:30,queued:2}}});}
-  return route.fulfill({json:{success:true,data:path==='/api/auth/me'?{id:'admin',username:'admin',role}:path==='/api/campaigns'?[campaign]:path.endsWith('/session-policy')?{sessionMinutes:240}:[]}});
+  return route.fulfill({json:{success:true,data:path==='/api/auth/me'?{id:'admin',username:'admin',role}:path==='/api/campaigns'?[campaign]:path.endsWith('/session-policy')?{sessionMinutes:240,resetTimes:['00:59','14:00']}:[]}});
  });
  await page.goto('/admin/campaigns');await page.getByRole('button',{name:'Thao tác chiến dịch TEST campaign',exact:true}).click();
  return writes;
@@ -26,7 +26,7 @@ test('work-session toggle explains both Vietnam resets, disables relative minute
  const writes=await setup(page);await page.getByRole('button',{name:'Thời hạn phiên WiFi',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'Thời hạn phiên WiFi'});const toggle=dialog.getByRole('switch',{name:/Phiên làm việc/});
  await toggle.check();await expect(dialog.getByLabel('Thời hạn phiên (phút)',{exact:true})).toBeDisabled();
- await expect(dialog.getByText(/Reset lúc 00:59 và 13:00 mỗi ngày/)).toBeVisible();
+ await expect(dialog.getByText(/Reset lúc 00:59 và 14:00 mỗi ngày/)).toBeVisible();
  await dialog.getByRole('button',{name:'Lưu thời hạn',exact:true}).click();
  expect(writes).toEqual([{path:'/api/campaigns/session-campaign/session-policy',method:'PUT',body:{sessionMinutes:240,workSessionEnabled:true}}]);
 });

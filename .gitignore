@@ -18,6 +18,9 @@ build/
 .env.development.local
 .env.test.local
 .env.production.local
+.env.backup
+.env.*.backup
+.env.*.bak
 
 # debug
 npm-debug.log*
@@ -36,6 +39,10 @@ prisma/migrations/*
 !prisma/migrations/20261013141000_attendance_direct_template/
 !prisma/migrations/20261021140000_network_monitoring/
 !prisma/migrations/migration_lock.toml
+!prisma/migrations/20261109155000_admin_mfa/
+!prisma/migrations/20261110000000_portal_grant_attempts/
+!prisma/migrations/20261110100000_campaign_redirect_policy/
+!prisma/migrations/20261116103000_attendance_identity_disambiguation/
 
 
 .agents/

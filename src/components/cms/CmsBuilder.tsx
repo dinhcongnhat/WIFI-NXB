@@ -46,6 +46,7 @@ import {
   flattenNodes,
   setNodeMedia,
 } from '@/lib/template-document';
+import type { AttendanceFormPreviewState } from '@/types';
 
 export interface CampaignInfo {
   id: string;
@@ -137,6 +138,7 @@ export default function CmsBuilder({
   const [showRevisionsModal, setShowRevisionsModal] = useState(false);
   const [showMediaPicker, setShowMediaPicker] = useState(false);
   const [replacementPreset, setReplacementPreset] = useState<TemplatePreset | null>(null);
+  const [attendancePreviewState, setAttendancePreviewState] = useState<AttendanceFormPreviewState>('normal');
 
   const canvas = useRef<CmsCanvasHandle>(null);
   const activeViewport: Viewport = useMemo(() => {
@@ -576,11 +578,21 @@ export default function CmsBuilder({
                   setZoom(fitVal);
                 }
               }}
+              attendancePreviewState={attendancePreviewState}
             />
           )}
         </main>
 
-        {mode === 'edit' && <CmsRightSidebar {...common} inspectorOnly onUpdateDocument={commit} onConvertToFreeform={convert} />}
+        {mode === 'edit' && (
+          <CmsRightSidebar
+            {...common}
+            inspectorOnly
+            onUpdateDocument={commit}
+            onConvertToFreeform={convert}
+            attendancePreviewState={attendancePreviewState}
+            onChangeAttendancePreviewState={setAttendancePreviewState}
+          />
+        )}
       </div>
 
       {/* Preview Screen Modal */}

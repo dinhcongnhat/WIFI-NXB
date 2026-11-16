@@ -59,3 +59,15 @@ it.each(['bssid','ssid','state'])('targeted portal evidence refuses mismatched %
 it('targeted portal evidence refuses an unreadable forwarding set despite valid station proof',async()=>{
  forwarding='FAIL\n';await expect(readManagedApSnapshot({...input,stationMac:'aa:bb:cc:dd:ee:ff',requirePinned:true})).rejects.toThrow('enforcement evidence');
 });
+it('exposes traffic only from fresh authenticated hostapd proof, never mca counters',async()=>{
+ snapshot.vap_table[0].sta_table[0].apRxBytes=999999;
+ snapshot.vap_table[0].sta_table[0].apTrafficObservedAt=1;
+ proof+='rx_bytes=1234\n';
+ const observed=(await readManagedApRoamingStations(input))[0];expect(observed.apRxBytes).toBe(1234);expect(observed.apTrafficObservedAt).toBeGreaterThan(1);
+ const portal:any=await readManagedApSnapshot({...input,stationMac:'aa:bb:cc:dd:ee:ff'});expect(portal.vap_table[0].sta_table[0].apRxBytes).toBe(1234);
+ proof=proof.replace('rx_bytes=1234\n','');const missing:any=await readManagedApSnapshot({...input,stationMac:'aa:bb:cc:dd:ee:ff'});expect(missing.vap_table[0].sta_table[0].apRxBytes).toBeUndefined();
+});
+it('does not label cached mca traffic fields as fresh when no hostapd target was requested',async()=>{
+ Object.assign(snapshot.vap_table[0].sta_table[0],{apRxBytes:100,apTrafficObservedAt:Date.now()});const result:any=await readManagedApSnapshot(input);
+ expect(result.vap_table[0].sta_table[0].apRxBytes).toBeUndefined();
+});

@@ -1,3 +1,4 @@
+import {readMeetingWifiStatus} from '@/lib/attendance/meeting-wifi-status-reader';
 import {readMeetingSettings,writeMeetingSettings,meetingSettingsInput,enforceManagedMeetingScope,rememberFallbackMeetingSettings,type MeetingSettings} from '@/lib/attendance/meeting-settings';
 import { withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
@@ -79,7 +80,7 @@ async function handlePATCH(req: NextRequest, { params: routeParams }: { params: 
         }
       }
       await lockAttendanceSchedules(tx, [current, data]);
-      await validateSessionRelations(tx, data, {...current,attendanceEnabled:previousSettings.attendanceEnabled}, settings.attendanceEnabled);
+      await validateSessionRelations(tx, data, {...current,attendanceEnabled:previousSettings.attendanceEnabled}, settings.attendanceEnabled, settings.manageRoomWifi);
       const ending=data.status==='ENDED'&&current.status!=='ENDED';
       const pausing=previousSettings.attendanceEnabled&&!settings.attendanceEnabled&&current.status==='ACTIVE';
       const hasExplicitEndTime = ending && (
@@ -324,7 +325,8 @@ async function handlePATCH(req: NextRequest, { params: routeParams }: { params: 
       return tx.attendanceSession.update({ where: { id: current.id }, data: { ...data, ...(ending ? { endedAt: closingTime } : {}) } });
     }, { isolationLevel: 'ReadCommitted',timeout:30000 });
     await broadcastSessionUpdate(params.id,{type:'SESSION_UPDATED'});
-    return NextResponse.json({ success: true, data: {...updated,...await readMeetingSettings(prisma,params.id)} });
+    const settings=await readMeetingSettings(prisma,params.id);
+    return NextResponse.json({ success: true, data: {...updated,...settings,wifiStatus:await readMeetingWifiStatus({...updated,...settings})} });
   } catch (error) {
     if (error instanceof AttendanceInputError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     console.error('[api/attendance/sessions/[id] PATCH] Error:', error);
@@ -344,7 +346,24 @@ async function handleDELETE(
       await lockAttendanceSession(tx,id);
       const session=await tx.attendanceSession.findUnique({where:{id}});
       if(!session)throw new AttendanceInputError('Không tìm thấy buổi điểm danh.',404);
-      if(session.status==='ACTIVE')throw new AttendanceInputError('Hãy kết thúc buổi họp trước khi xóa.',409);
+      if(['READY','ACTIVE'].includes(session.status))throw new AttendanceInputError('Hãy kết thúc buổi họp trước khi xóa.',409);
+      if(session.status==='ENDED'){
+        // Keep the ended row until the worker has restored APs and revoked every
+        // native guest grant: cleanup uses this row as proof that access ended.
+        const [wifiRecords,guestRecords]=await Promise.all([
+          tx.systemSetting.findMany({where:{OR:[{key:{startsWith:'attendance:meeting-wifi:owned:'}},{key:{startsWith:'attendance:meeting-wifi:cleanup:'}}]},select:{key:true,value:true}}),
+          tx.systemSetting.findMany({where:{key:{startsWith:'campaignHotspot:session:'},value:{path:['campaignId'],equals:`meeting_${id}`}},select:{key:true,value:true}}),
+        ]);
+        const wifiPending=wifiRecords.some(record=>{
+          const value=record.value as Record<string,unknown>|null;
+          return ['owners','consentOwners','meetingIds'].some(key=>Array.isArray(value?.[key]) && (value[key] as unknown[]).includes(id));
+        });
+        const guestPending=guestRecords.some(record=>{
+          const value=record.value as Record<string,unknown>|null;
+          return value?.campaignId===`meeting_${id}` && !['revoked','released'].includes(String(value.state));
+        });
+        if(wifiPending || guestPending)throw new AttendanceInputError('Đang khôi phục WiFi và thu hồi quyền truy cập của buổi họp. Hãy chờ hoàn tất trước khi xóa.',409);
+      }
       await tx.attendanceSession.delete({where:{id}});
     });
     await broadcastSessionUpdate(id,{type:'SESSION_DELETED'});

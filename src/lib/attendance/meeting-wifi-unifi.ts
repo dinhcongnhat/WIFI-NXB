@@ -1,71 +1,56 @@
 import {createHash} from 'node:crypto';
 import type {UnifiClient} from '@/lib/unifi';
 import {controllerRows,readHotspotWlans} from '@/lib/network/campaign-hotspot';
-import {MEETING_ROOM_APS} from './meeting-settings';
-import type {RoomWifiAdapter,RoomWifiSnapshot,MeetingWifiOwnership} from './meeting-wifi-policy';
+import {MEETING_ROOM_APS,MEETING_SUPPRESSED_APS} from './meeting-settings';
+import {MeetingWifiPendingError,type RoomWifiAdapter,type RoomWifiSnapshot,type MeetingWifiOwnership} from './meeting-wifi-policy';
 type Row=Record<string,any>;
-const normalize=(value:unknown)=>String(value??'').trim().toLowerCase();
-const sorted=(values:string[])=>Array.from(new Set(values.map(normalize))).sort();
-const list=(value:unknown):Row[]=>Array.isArray(value)?value:controllerRows(value);
-const object=(value:unknown):Row=>{if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Cấu hình WiFi phòng họp không hợp lệ.');return value as Row;};
-/** AP-group CRUD verified against UniFi Network 10.6.109's own frontend (module 393482). */
+const normal=(v:unknown)=>String(v??'').trim().toLowerCase();
+const sorted=(values:string[])=>Array.from(new Set(values.map(normal))).sort();
+const list=(v:unknown):Row[]=>Array.isArray(v)?v:controllerRows(v);
+const room=MEETING_ROOM_APS.map(ap=>ap.mac),suppressed=MEETING_SUPPRESSED_APS.map(ap=>ap.mac);
+const canonical=(v:unknown):string=>Array.isArray(v)?`[${v.map(canonical).join(',')}]`:v&&typeof v==='object'?`{${Object.keys(v).sort().map(k=>`${JSON.stringify(k)}:${canonical((v as Row)[k])}`).join(',')}}`:JSON.stringify(v);
+const same=(a:unknown,b:unknown)=>canonical(a)===canonical(b);
+/** AP-group CRUD was verified against the running UniFi controller. Only WLAN broadcast fields are written. */
 export function createUnifiMeetingWifiAdapter({client,site,meetingWlanId,dailyWlanId,previous,assertLease=async()=>{}}:{client:UnifiClient;site:string;meetingWlanId:string;dailyWlanId:string;previous?:MeetingWifiOwnership|null;assertLease?:()=>Promise<void>}):RoomWifiAdapter{
- const path=`/v2/api/site/${encodeURIComponent(site)}/apgroups`;
- const suffix=createHash('sha256').update(`${site}:${meetingWlanId}:${dailyWlanId}`).digest('hex').slice(0,16);
- const names={meetingGroup:`WiFiMarketing meeting ${suffix}`,dailyGroup:`WiFiMarketing daily ${suffix}`};
- const marker=(key:keyof typeof names)=>`@owned:${names[key]}`;
- let dependencies:string[]|undefined=previous?.before.dependencies?Object.keys(object(previous.before.dependencies)):undefined;
- const readAll=async()=>{const [groups,wlans,devices]=await Promise.all([client.rawRequest(path).then(list),readHotspotWlans(client),client.siteRequest('stat/device').then(controllerRows)]);return {groups,wlans,devices};};
- const findOwned=(groups:Row[],key:keyof typeof names)=>{const matches=groups.filter(g=>g.name===names[key]);if(matches.length>1)throw new Error('Trùng nhóm AP do hệ thống quản lý.');return matches[0];};
- const members=(wlan:Row,groups:Row[],devices:Row[])=>{
-  if(wlan.ap_group_mode==='all')return sorted(devices.filter(d=>d.type==='uap'||d.type==='ap').map(d=>d.mac));
-  if(!['devices','groups'].includes(wlan.ap_group_mode)||!Array.isArray(wlan.ap_group_ids)||!wlan.ap_group_ids.length)throw new Error('Chưa xác minh phạm vi phát WiFi hiện tại.');
-  const selected=wlan.ap_group_ids.map((id:string)=>{const group=groups.find(g=>g._id===id);if(!group||!Array.isArray(group.device_macs))throw new Error('Không đọc được thành viên nhóm AP.');return group;});
-  return sorted(selected.flatMap((g:Row)=>g.device_macs));
+ const path=`/v2/api/site/${encodeURIComponent(site)}/apgroups`,suffix=createHash('sha256').update(`${site}:${meetingWlanId}:${dailyWlanId}`).digest('hex').slice(0,16);
+ const names={meeting:`WiFiMarketing meeting ${suffix}`,daily:`WiFiMarketing daily ${suffix}`};
+ const all=async()=>{const [groups,wlans,devices]=await Promise.all([client.rawRequest(path).then(list),readHotspotWlans(client),client.siteRequest('stat/device').then(controllerRows)]);return {groups,wlans,devices};};
+ const find=(wlans:Row[],id:string)=>{const matches=wlans.filter(w=>w._id===id);if(matches.length!==1)throw Error('SSID phòng họp hoặc NXBST-2026 đã thay đổi.');return matches[0];};
+ const members=(w:Row,groups:Row[],devices:Row[])=>{
+  if(w.ap_group_mode==='all')return sorted(devices.filter(d=>['uap','ap'].includes(d.type)).map(d=>d.mac));
+  if(!['devices','groups'].includes(w.ap_group_mode)||!Array.isArray(w.ap_group_ids)||!w.ap_group_ids.length)throw Error('Chưa xác minh phạm vi phát WiFi hiện tại.');
+  return sorted(w.ap_group_ids.flatMap((id:string)=>{const group=groups.find(g=>g._id===id);if(!group||!Array.isArray(group.device_macs))throw Error('Không đọc được thành viên nhóm AP.');return group.device_macs;}));
  };
- const snapshot=async():Promise<RoomWifiSnapshot>=>{
-  const {groups,wlans,devices}=await readAll();
-  const meeting=wlans.find(w=>w._id===meetingWlanId),daily=wlans.find(w=>w._id===dailyWlanId);if(!meeting||!daily)throw new Error('SSID phòng họp hoặc SSID thường ngày đã thay đổi.');
-  if(!dependencies)dependencies=sorted([meeting,daily].flatMap(w=>Array.isArray(w.ap_group_ids)?w.ap_group_ids:[]).filter(id=>!Object.values(names).some(name=>groups.some(g=>g._id===id&&g.name===name))));
-  const groupIds=new Map(Object.entries(names).flatMap(([key])=>{const group=findOwned(groups,key as keyof typeof names);return group?[[group._id,marker(key as keyof typeof names)] as [string,string]]:[];}));
-  const wlan=(value:Row)=>({enabled:value.enabled!==false,ap_group_mode:value.ap_group_mode,ap_group_ids:Array.isArray(value.ap_group_ids)?[...value.ap_group_ids].map(id=>groupIds.get(id)||id):[],members:members(value,groups,devices)});
-  const group=(key:keyof typeof names)=>{const value=findOwned(groups,key);return value?{name:value.name,for_wlanconf:value.for_wlanconf,device_macs:sorted(value.device_macs||[])}:null;};
-  return {meetingWlan:wlan(meeting),dailyWlan:wlan(daily),meetingGroup:group('meetingGroup'),dailyGroup:group('dailyGroup'),dependencies:Object.fromEntries(dependencies.map(id=>{const group=groups.find(g=>g._id===id);return [id,group?sorted(group.device_macs||[]):null];}))};
+ const config=(w:Row)=>({enabled:w.enabled!==false,ap_group_mode:w.ap_group_mode,ap_group_ids:[...(w.ap_group_ids??[])]});
+ const read=async():Promise<RoomWifiSnapshot>=>{const {groups,wlans,devices}=await all(),meeting=find(wlans,meetingWlanId),daily=find(wlans,dailyWlanId);return {meeting:{enabled:meeting.enabled!==false,members:members(meeting,groups,devices)},daily:{enabled:daily.enabled!==false,members:members(daily,groups,devices).filter(mac=>suppressed.includes(mac as typeof suppressed[number]))},restore:{meeting:config(meeting),daily:config(daily)},wlanIds:{meeting:meetingWlanId,daily:dailyWlanId}};};
+ const matches=(a:RoomWifiSnapshot,b:RoomWifiSnapshot)=>same(a.meeting,b.meeting)&&same(a.daily,b.daily)&&same(a.wlanIds,b.wlanIds);
+ const canRecover=(current:RoomWifiSnapshot,before:RoomWifiSnapshot,applied:RoomWifiSnapshot)=>same(current.wlanIds,before.wlanIds)&&same(current.wlanIds,applied.wlanIds)&&['meeting','daily'].every(k=>same(current[k],before[k])||same(current[k],applied[k]));
+ const verifyRadio=async(id:string,macs:readonly string[],present:boolean)=>{
+  const devices=controllerRows(await client.siteRequest('stat/device'));
+  for(const mac of macs){const matches=devices.filter(d=>normal(d.mac)===mac),device=matches[0];if(matches.length!==1||device.state!==1||!Array.isArray(device.vap_table)||(!Number.isFinite(device.last_seen)||Number(device.last_seen)*1000<Date.now()-120000||Number(device.last_seen)*1000>Date.now()+5000))throw new MeetingWifiPendingError('Đang chờ AP trực tuyến báo lại cấu hình WiFi.');const vaps=device.vap_table.filter((v:Row)=>(v.wlanconf_id??v.id)===id);const running=vaps.some((v:Row)=>v.up===true&&v.state==='RUN'&&(id!==meetingWlanId||v.is_guest===true));if(present?!running:vaps.some((v:Row)=>v.up!==false||v.state==='RUN'))throw new MeetingWifiPendingError('Đang chờ AP nhận cấu hình WiFi phòng họp.');}
  };
- return {
-  read:snapshot,
-  validate:async()=>{
-   const {devices,groups,wlans}=await readAll();
-   if(!previous&&Object.values(names).some(name=>groups.some(group=>group.name===name)))throw new Error('Nhóm AP phòng họp đã tồn tại nhưng chưa có dữ liệu sở hữu.');
-   if(MEETING_ROOM_APS.some(ap=>!devices.some(d=>normalize(d.mac)===ap.mac&&d.state===1)))throw new Error('Hai AP phòng họp phải trực tuyến trước khi chuyển WiFi.');
-   // A new ownership cycle must restore to meeting OFF / daily ON on both room APs.
-   // Existing ownership skips this initial-baseline guard so interrupted activation remains recoverable.
-   if(!previous){
-    const meeting=wlans.find(w=>w._id===meetingWlanId),daily=wlans.find(w=>w._id===dailyWlanId);
-    if(!meeting||!daily)throw new Error('SSID phòng họp hoặc SSID thường ngày đã thay đổi.');
-    const meetingMembers=members(meeting,groups,devices),dailyMembers=members(daily,groups,devices);
-    if((meeting.enabled!==false&&MEETING_ROOM_APS.some(ap=>meetingMembers.includes(ap.mac)))||daily.enabled===false||MEETING_ROOM_APS.some(ap=>!dailyMembers.includes(ap.mac)))throw new Error('Cần cấu hình thường ngày trên cả hai AP: tắt WIFI PHÒNG HỌP và bật NXBCTQGST trước khi quản lý buổi họp.');
-   }
-  },
-  desired:(before)=>{
-   const meeting=object(before.meetingWlan),daily=object(before.dailyWlan),room=MEETING_ROOM_APS.map(ap=>ap.mac);
-   const meetingMembers=sorted([...(meeting.enabled?meeting.members:[]),...room]),dailyMembers=sorted(daily.members.filter((mac:string)=>!room.includes(mac as typeof room[number])));
-   // An empty group can mean "all APs" on some controller versions. Disable only when the original broadcast was confined to the room.
-   if(!dailyMembers.length&&daily.members.some((mac:string)=>!room.includes(mac as typeof room[number])))throw new Error('Không thể tắt WiFi thường ngày mà giữ nguyên các AP ngoài phòng họp.');
-   return {...before,meetingGroup:{name:names.meetingGroup,for_wlanconf:false,device_macs:meetingMembers},dailyGroup:dailyMembers.length?{name:names.dailyGroup,for_wlanconf:false,device_macs:dailyMembers}:null,
-    meetingWlan:{enabled:true,ap_group_mode:'groups',ap_group_ids:[marker('meetingGroup')],members:meetingMembers},
-    dailyWlan:dailyMembers.length?{enabled:daily.enabled,ap_group_mode:'groups',ap_group_ids:[marker('dailyGroup')],members:dailyMembers}:{...daily,enabled:false}};
-  },
-  write:async(value)=>{
-   let groups=list(await client.rawRequest(path));
-   const ids=new Map<string,string>();
-   for(const key of ['meetingGroup','dailyGroup'] as const){
-    const desired=value[key];let group=findOwned(groups,key);
-    if(desired){await assertLease();const payload=object(desired);if(group)await client.rawRequest(`${path}/${encodeURIComponent(group._id)}`,'PUT',{...group,...payload});else await client.rawRequest(path,'POST',payload);
-     groups=list(await client.rawRequest(path));group=findOwned(groups,key);if(!group?._id)throw new Error('Không xác nhận được nhóm AP đã tạo.');ids.set(marker(key),group._id);}
-   }
-   for(const [key,id] of [['meetingWlan',meetingWlanId],['dailyWlan',dailyWlanId]] as const){const wlan=object(value[key]);const groupIds=wlan.ap_group_ids.map((groupId:string)=>groupId.startsWith('@owned:')?ids.get(groupId):groupId);if(groupIds.some((id:unknown)=>!id))throw new Error('Không xác định được nhóm phát WiFi.');await assertLease();const response=await client.siteRequest(`rest/wlanconf/${encodeURIComponent(id)}`,'PUT',{enabled:wlan.enabled,ap_group_mode:wlan.ap_group_mode,ap_group_ids:groupIds});if(response?.meta?.rc!=='ok')throw new Error('Controller từ chối cập nhật phạm vi phát WiFi.');}
-   for(const key of ['meetingGroup','dailyGroup'] as const)if(!value[key]){const group=findOwned(groups,key);if(group){await assertLease();await client.rawRequest(`${path}/${encodeURIComponent(group._id)}`,'DELETE');}}
-  },
+ const groupFor=async(kind:keyof typeof names,desired:string[])=>{
+  let groups=list(await client.rawRequest(path));const matches=groups.filter(g=>g.name===names[kind]);if(matches.length>1)throw Error('Trùng nhóm AP do hệ thống quản lý.');let group:Row|undefined=matches[0];
+  if(!desired.length)throw Error('Không dùng nhóm AP rỗng để phát WiFi.');
+  const wlans=await readHotspotWlans(client),id=kind==='meeting'?meetingWlanId:dailyWlanId;
+  if(group&&wlans.some(w=>w._id!==id&&Array.isArray(w.ap_group_ids)&&w.ap_group_ids.includes(group!._id)))throw Error('Nhóm AP quản lý đang được SSID khác sử dụng.');
+  const payload={name:names[kind],for_wlanconf:false,device_macs:sorted(desired)};await assertLease();
+  if(group){if(!same(sorted(group.device_macs??[]),payload.device_macs))await client.rawRequest(`${path}/${encodeURIComponent(group._id)}`,'PUT',payload);}else await client.rawRequest(path,'POST',payload);
+  groups=list(await client.rawRequest(path));group=groups.find(g=>g.name===names[kind]);if(!group?._id)throw Error('Không xác nhận được nhóm AP đã tạo.');return group._id;
+ };
+ const writeWlan=async(id:string,value:Row)=>{await assertLease();const result=await client.siteRequest(`rest/wlanconf/${encodeURIComponent(id)}`,'PUT',value);if(result?.meta?.rc!=='ok')throw Error('Controller từ chối cập nhật phạm vi phát WiFi.');};
+ const writeDaily=async(value:RoomWifiSnapshot)=>{
+  const desired=value.daily as Row,{groups,wlans,devices}=await all(),daily=find(wlans,dailyWlanId),current=members(daily,groups,devices),combined=sorted([...current.filter(mac=>!suppressed.includes(mac as typeof suppressed[number])),...desired.members]);
+  if(!desired.enabled||!combined.length)throw Error('Không được tắt NXBST-2026 toàn site.');
+  const original=(value.restore as Row).daily;
+  let restoreOriginal=false;try{restoreOriginal=original.enabled&&same(members(original,groups,devices),combined);}catch{}
+  if(restoreOriginal)await writeWlan(dailyWlanId,original);else{const id=await groupFor('daily',combined);await writeWlan(dailyWlanId,{enabled:true,ap_group_mode:'groups',ap_group_ids:[id]});}
+ };
+ const writeMeeting=async(value:RoomWifiSnapshot)=>{const target=value.meeting as Row;if(target.enabled){const id=await groupFor('meeting',room);await writeWlan(meetingWlanId,{enabled:true,ap_group_mode:'groups',ap_group_ids:[id]});}else await writeWlan(meetingWlanId,{...(value.restore as Row).meeting,enabled:false});};
+ return {version:2,read,matches,canRecover,
+  validate:async()=>{if(previous&&previous.version!==2)throw Error('Có snapshot WiFi phòng họp cũ cần khôi phục trước khi chuyển chính sách.');const {devices,groups,wlans}=await all();for(const ap of [...MEETING_ROOM_APS,...MEETING_SUPPRESSED_APS])if(!devices.some(d=>normal(d.mac)===ap.mac&&d.state===1))throw Error(`AP ${ap.name} phải trực tuyến trước khi chuyển WiFi.`);const meeting=find(wlans,meetingWlanId),daily=find(wlans,dailyWlanId);if(daily.enabled===false)throw Error('NXBST-2026 đang tắt toàn site; không tự sửa cấu hình này.');if(!previous&&meeting.enabled!==false)throw Error('Cần tắt WIFI PHÒNG HỌP trước khi quản lý buổi họp mới.');if(members(meeting,groups,devices).some(mac=>!room.includes(mac as typeof room[number])))throw Error('WIFI PHÒNG HỌP phải chỉ thuộc hai AP phòng họp.');if(!previous&&suppressed.some(mac=>!members(daily,groups,devices).includes(mac)))throw Error('Thiếu NXBST-2026 thường ngày trên AP tầng 11.');},
+  desired:before=>({...before,meeting:{enabled:true,members:sorted(room)},daily:{enabled:true,members:[]}}),
+  write:async value=>{if((value.meeting as Row).enabled){await writeMeeting(value);await verifyRadio(meetingWlanId,room,true);await writeDaily(value);await verifyRadio(dailyWlanId,suppressed,false);}else{await writeDaily(value);await verifyRadio(dailyWlanId,(value.daily as Row).members,true);await writeMeeting(value);await verifyRadio(meetingWlanId,room,false);}},
+  verify:async value=>{await verifyRadio(meetingWlanId,room,(value.meeting as Row).enabled);await verifyRadio(dailyWlanId,suppressed,(value.daily as Row).members.length===suppressed.length);},
  };
 }

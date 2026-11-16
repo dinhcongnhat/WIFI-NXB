@@ -38,6 +38,48 @@ export interface BackgroundConfig {
 
 export type ShadowSize = 'none' | 'sm' | 'soft' | 'md' | 'medium' | 'lg' | 'strong' | 'xl' | 'glow';
 
+export type GateTextAlign = 'left' | 'center' | 'right';
+export type GateFontWeight = 400 | 500 | 600 | 700 | '400' | '500' | '600' | '700';
+
+export interface GateTextStyle {
+  fontFamily?: string;
+  fontSize?: number | string;
+  color?: string;
+  fontWeight?: GateFontWeight;
+  fontStyle?: 'normal' | 'italic';
+  textDecoration?: 'none' | 'underline';
+  align?: GateTextAlign;
+  lineHeight?: number | string;
+  letterSpacing?: number | string;
+}
+
+export type CommonGateTextGroup = 'title' | 'description' | 'primaryButton' | 'status' | 'error';
+export type VideoGateTextGroup = CommonGateTextGroup | 'audioButton' | 'progress';
+export type AttendanceGateTextGroup = CommonGateTextGroup | 'fieldLabel' | 'fieldInput' | 'placeholder' | 'guestButton';
+
+export type VideoGateTypography = Partial<Record<VideoGateTextGroup, GateTextStyle>>;
+export type AttendanceGateTypography = Partial<Record<AttendanceGateTextGroup, GateTextStyle>>;
+
+export interface GateAppearance {
+  cardBgColor?: string;
+  cardBorderColor?: string;
+  cardBorderWidth?: number;
+  cardPadding?: number;
+  contentGap?: number;
+  inputBgColor?: string;
+  inputBorderColor?: string;
+  inputFocusColor?: string;
+}
+
+export type VideoGateAspectRatio = 'auto' | '16:9' | '9:16' | '1:1' | '4:3';
+export type VideoGateObjectFit = 'contain' | 'cover';
+export type AttendanceFormPreviewState =
+  | 'normal'
+  | 'missing_required'
+  | 'submitting'
+  | 'error'
+  | 'early_checkin';
+
 export interface TypographyStyleProps {
   fontFamily?: string;
   fontWeight?: string | number;
@@ -76,6 +118,7 @@ export type TemplateElement =
   | SpacerElement;
 
 export interface BaseElement {
+  textFormatting?: import('@/lib/inline-text').TextFormatting;
   id: string;
   type: string;
   enabled: boolean;
@@ -170,6 +213,11 @@ export interface ImageSliderElement extends BaseElement {
 }
 
 export interface VideoElement extends BaseElement {
+  frameHeight?: string;
+  objectFit?: 'cover' | 'contain' | 'fill';
+  zoom?: number;
+  posX?: number;
+  posY?: number;
   type: 'video';
   src: string;
   autoplay: boolean;
@@ -197,6 +245,9 @@ export interface SpacerElement extends BaseElement {
 
 export interface ConnectButtonElement extends BaseElement {
   type: 'connect_button';
+  countdownEnabled?: boolean;
+  countdownSeconds?: number;
+  countdownText?: string;
   text: string;
   color: string;
   bgColor: string;
@@ -233,22 +284,28 @@ export interface VideoGateElement extends BaseElement {
   videoUrl: string;
   skipAfter: number;
   poster: string;
-  aspectRatio: '16:9' | '9:16' | '4:3' | 'auto';
+  aspectRatio: VideoGateAspectRatio;
+  objectFit?: VideoGateObjectFit;
+  objectPosition?: string;
+  maxVideoHeight?: number | string;
   frameWidth: string;
   frameWidthDesktop?: string;
   dialogTitle: string;
   dialogMessage: string;
+  buttonText?: string;
   dialogMaxWidth?: string;
   dialogMaxWidthDesktop?: string;
   dialogSize?: 'normal' | 'large' | 'xlarge' | 'cinematic' | 'fullscreen';
   dialogTheme?: 'luxury_gold' | 'cinematic_dark' | 'glass_neon' | 'clean_light';
-  shadow?: 'none' | 'sm' | 'md' | 'lg' | 'glow';
+  shadow?: ShadowSize;
   borderRadius?: string;
   overlayBlur?: string;
   muted?: boolean;
   showVolumeControl?: boolean;
   buttonBgColor?: string;
   buttonTextColor?: string;
+  typography?: VideoGateTypography;
+  appearance?: GateAppearance;
 }
 
 export interface AnnouncementElement extends BaseElement {
@@ -278,7 +335,7 @@ export interface AnnouncementElement extends BaseElement {
   dialogMaxWidthDesktop?: string;
   dialogSize?: 'normal' | 'large' | 'xlarge' | 'cinematic' | 'fullscreen';
   dialogTheme?: 'luxury_gold' | 'cinematic_dark' | 'glass_neon' | 'clean_light';
-  shadow?: 'none' | 'sm' | 'md' | 'lg' | 'glow';
+  shadow?: ShadowSize;
   borderRadius?: string;
   overlayBlur?: string;
 }
@@ -300,8 +357,11 @@ export interface AttendanceGateElement extends BaseElement {
   dialogMaxWidthDesktop?: string;
   borderRadius?: string;
   overlayBlur?: string;
-  shadow?: 'none' | 'sm' | 'md' | 'lg' | 'glow';
+  shadow?: ShadowSize;
+  guestButtonText?: string;
   successMessage?: string;
+  typography?: AttendanceGateTypography;
+  appearance?: GateAppearance;
 }
 
 export function createDefaultTemplateConfig(): TemplateConfig {

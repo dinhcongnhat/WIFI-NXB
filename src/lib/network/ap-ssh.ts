@@ -1,4 +1,6 @@
 import {EventEmitter} from 'node:events';
+import {fairApProbeCursor} from './ap-observer-fairness';
+import {acquireApWork,type ApWorkPriority,type ApWorkMode} from './ap-work-scheduler';
 import type {Duplex,Readable} from 'node:stream';
 import {isIP} from 'node:net';
 import {prisma} from '@/lib/prisma';
@@ -9,11 +11,28 @@ import type {AssociationHint} from './unifi-association-hints';
 interface Channel extends Duplex {stderr:Readable}
 interface Ssh extends EventEmitter {connect(options:Record<string,unknown>):void;exec(command:string,callback:(error:Error|undefined,stream:Channel)=>void):void;end():void;destroy():void}
 const {Client}=require('ssh2') as {Client:new()=>Ssh};
-export interface ManagedApConnection {connectionId:string;site:string;apMac:string;host:string;username:string;password:string;requirePinned?:boolean;assertLease?:()=>Promise<void>;deadlineMs?:number}
+export interface ManagedApConnection {connectionId:string;site:string;apMac:string;host:string;username:string;password:string;requirePinned?:boolean;assertLease?:()=>Promise<void>;deadlineMs?:number;priority?:ApWorkPriority;mode?:ApWorkMode}
 export interface ApGuestPurge extends ManagedApConnection {mac:string}
 export function guestMacDeleteInput(mac:string):string{return `del guest_authorized_mac ${canonicalDeviceMac(mac)}\n`;}
+/** hostapd printf-encodes non-ASCII SSID bytes; decode before comparing UTF-8 names. */
+export function decodeHostapdSsid(value:string|undefined):string {
+ if(value===undefined)return '';
+ const bytes:number[]=[];
+ for(let i=0;i<value.length;){
+  if(value[i]!=='\\'){
+   const point=value.codePointAt(i)!;const text=String.fromCodePoint(point);
+   bytes.push(...Buffer.from(text,'utf8'));i+=text.length;continue;
+  }
+  const next=value[i+1];
+  if(next==='x'&&/^[a-f\d]{2}$/i.test(value.slice(i+2,i+4))){bytes.push(parseInt(value.slice(i+2,i+4),16));i+=4;continue;}
+  const escaped:Record<string,number>={'\\':92,'"':34,n:10,r:13,t:9,e:27};
+  if(next===undefined||escaped[next]===undefined)throw Error('Invalid hostapd SSID encoding');
+  bytes.push(escaped[next]);i+=2;
+ }
+ return new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(bytes));
+}
 /** Authenticated AP identity and pinned SSH host key precede all managed AP operations. */
-async function withManagedAp<T>(input:ManagedApConnection,work:(run:(command:string,stdin?:string)=>Promise<string>,identity:string)=>Promise<T>,identityCommand:'mca-cli-op info'|'mca-dump'='mca-cli-op info'):Promise<T>{
+async function performManagedAp<T>(input:ManagedApConnection,work:(run:(command:string,stdin?:string)=>Promise<string>,identity:string)=>Promise<T>,identityCommand:'mca-cli-op info'|'mca-dump'='mca-cli-op info'):Promise<T>{
  const apMac=canonicalDeviceMac(input.apMac);
  if(input.deadlineMs!==undefined&&(!Number.isInteger(input.deadlineMs)||input.deadlineMs<500||input.deadlineMs>15000))throw Error('Invalid AP observation deadline');
  if(isIP(input.host)!==4||!(/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(input.host))||![input.connectionId,input.site].every(v=>/^[a-zA-Z\d_-]{1,100}$/.test(v))||!input.username||!input.password)throw Error('Invalid managed AP connection');
@@ -44,6 +63,12 @@ async function withManagedAp<T>(input:ManagedApConnection,work:(run:(command:str
   return await Promise.race([perform(),new Promise<never>((_,reject)=>{deadline=setTimeout(()=>{expired=true;reject(Error('AP observation deadline exceeded'));connection.destroy();},input.deadlineMs);})]);
  }finally{if(deadline)clearTimeout(deadline);connection.end();}
 }
+/** Queue wait counts toward the observation deadline; no snapshot is shared across calls. */
+async function withManagedAp<T>(input:ManagedApConnection,work:(run:(command:string,stdin?:string)=>Promise<string>,identity:string)=>Promise<T>,identityCommand:'mca-cli-op info'|'mca-dump'='mca-cli-op info'):Promise<T>{
+ const started=Date.now(),budget=input.deadlineMs??15000;
+ const release=await acquireApWork(`${input.connectionId}:${input.site}:${canonicalDeviceMac(input.apMac)}`,input.priority??'interactive',input.mode??'write',budget);
+ try{const remaining=budget-(Date.now()-started);if(remaining<500)throw Error('AP observation deadline exceeded');return await performManagedAp({...input,deadlineMs:remaining},work,identityCommand);}finally{await release();}
+}
 /** U7 guest forwarding uses this MAC set; a station flag alone can be stale. */
 export function parseGuestAuthorizedMacs(output:string):string[]{
  if(!/^Name: guest_authorized_mac\r?$/m.test(output)||!/^Type: hash:mac\r?$/m.test(output))throw Error('Unsupported AP guest enforcement evidence');
@@ -54,8 +79,9 @@ export function parseGuestAuthorizedMacs(output:string):string[]{
 /** Read-only, fresh station and forwarding evidence from this exact authenticated AP. */
 export async function readManagedApSnapshot(input:ManagedApConnection&{stationMac?:string}):Promise<unknown>{
  const target=input.stationMac===undefined?undefined:canonicalDeviceMac(input.stationMac);
- return withManagedAp(input,async(run,identity)=>{
+ return withManagedAp({...input,mode:'read'},async(run,identity)=>{
   const snapshot=JSON.parse(identity);
+  for(const vap of Array.isArray(snapshot.vap_table)?snapshot.vap_table:[])for(const station of Array.isArray(vap.sta_table)?vap.sta_table:[]){delete station.apRxBytes;delete station.apTrafficObservedAt;}
   // mca-dump can retain a departed station. Portal authorization needs the live
   // control socket, and probes this client only (regardless of fleet size).
   const attest=async()=>{if(target){
@@ -68,8 +94,8 @@ export async function readManagedApSnapshot(input:ManagedApConnection&{stationMa
     // session. None of it is cached or accepted before every check completes.
     const [status,proof]=await Promise.all([run(`/usr/sbin/hostapd_cli -i ${name} status`),run(`/usr/sbin/hostapd_cli -i ${name} sta ${target}`)]);
     const fields=new Map(status.trim().split(/\r?\n/).map(line=>{const i=line.indexOf('=');return [line.slice(0,i),line.slice(i+1)] as const;}));
-    if(fields.get('state')!=='ENABLED'||fields.get('bss[0]')!==name||normalizeMac(fields.get('bssid[0]'))!==normalizeMac(vap.bssid)||normalizeSsid(fields.get('ssid[0]'))!==normalizeSsid(vap.essid))throw Error('Guest control socket does not match AP evidence');
-    if(normalizeMac(proof.split(/\r?\n/)[0])===target&&/^flags=.*\[AUTH\].*\[ASSOC\]/m.test(proof))vap.sta_table=matches;
+    if(fields.get('state')!=='ENABLED'||fields.get('bss[0]')!==name||normalizeMac(fields.get('bssid[0]'))!==normalizeMac(vap.bssid)||normalizeSsid(decodeHostapdSsid(fields.get('ssid[0]')))!==normalizeSsid(vap.essid))throw Error('Guest control socket does not match AP evidence');
+    if(normalizeMac(proof.split(/\r?\n/)[0])===target&&/^flags=.*\[AUTH\].*\[ASSOC\]/m.test(proof)){const rx=/^rx_bytes=(\d+)$/m.exec(proof)?.[1];vap.sta_table=matches.map((row:Record<string,any>)=>({...Object.fromEntries(Object.entries(row).filter(([key])=>!['apRxBytes','apTrafficObservedAt'].includes(key))),...(rx!==undefined&&Number.isSafeInteger(Number(rx))?{apRxBytes:Number(rx),apTrafficObservedAt:Date.now()}: {})}));}
    }
   }};
   const [forwarding]=await Promise.all([run('ipset list guest_authorized_mac'),attest()]);
@@ -79,7 +105,7 @@ export async function readManagedApSnapshot(input:ManagedApConnection&{stationMa
 }
 /** Bounded discovery independent of Controller informs; stale mca rows need hostapd proof. */
 export async function readManagedApRoamingStations(input:ManagedApConnection&{controllerVaps:unknown;collectAssociationHints?:(hints:AssociationHint[])=>void}):Promise<Record<string,any>[]>{
- return withManagedAp({...input,requirePinned:true},async(run,identity)=>{
+ return withManagedAp({...input,requirePinned:true,mode:'read',priority:input.priority??'background'},async(run,identity)=>{
   const snapshot=JSON.parse(identity);if(!Array.isArray(snapshot.vap_table))throw Error('Invalid AP station evidence');
   const members=parseGuestAuthorizedMacs(await run('ipset list guest_authorized_mac'));
   // Reuse this authenticated snapshot for discovery of ALL guest MACs. These are
@@ -89,20 +115,22 @@ export async function readManagedApRoamingStations(input:ManagedApConnection&{co
    return vap.sta_table.filter((s:Record<string,any>)=>validMac(normalizeMac(s.mac))).map((s:Record<string,any>)=>({mac:normalizeMac(s.mac),apMac:input.apMac,ssid:normalizeSsid(vap.essid),wlanId,observedAt:Date.now(),...(Number.isFinite(s.uptime)?{uptime:s.uptime}:{})}));
   }));
   const result:Record<string,any>[]=[];let probes=0;
+  const selected=new Set(fairApProbeCursor.take(`${input.connectionId}:${input.site}:${input.apMac}`,snapshot.vap_table.flatMap((vap:Record<string,any>)=>mappedGuestWlan(vap,input.controllerVaps)&&vap.up===true&&vap.state==='RUN'&&Array.isArray(vap.sta_table)?vap.sta_table.filter((s:Record<string,any>)=>validMac(normalizeMac(s.mac))).map((s:Record<string,any>)=>`${vap.name}|${normalizeMac(s.mac)}`):[]),12));
   for(const vap of snapshot.vap_table){
    const wlanId=mappedGuestWlan(vap,input.controllerVaps),name=vap.name;
    if(!wlanId||vap.up!==true||vap.state!=='RUN'||!validMac(normalizeMac(vap.bssid))||typeof name!=='string'||!/^(?:rai?|ath|wlan|wifi)[a-zA-Z0-9_.-]{1,12}$/.test(name)||!Array.isArray(vap.sta_table))continue;
    const rows=vap.sta_table.filter((s:Record<string,any>)=>validMac(normalizeMac(s.mac))).sort((a:Record<string,any>,b:Record<string,any>)=>(a.uptime??0)-(b.uptime??0));
-   if(!rows.length)continue;
+   if(!rows.length||!rows.some((s:Record<string,any>)=>selected.has(`${name}|${normalizeMac(s.mac)}`)))continue;
    const status=await run(`/usr/sbin/hostapd_cli -i ${name} status`);
    const fields=new Map(status.trim().split(/\r?\n/).map(line=>{const i=line.indexOf('=');return [line.slice(0,i),line.slice(i+1)] as const;}));
-   if(fields.get('state')!=='ENABLED'||fields.get('bss[0]')!==name||normalizeMac(fields.get('bssid[0]'))!==normalizeMac(vap.bssid)||normalizeSsid(fields.get('ssid[0]'))!==normalizeSsid(vap.essid))continue;
+   if(fields.get('state')!=='ENABLED'||fields.get('bss[0]')!==name||normalizeMac(fields.get('bssid[0]'))!==normalizeMac(vap.bssid)||normalizeSsid(decodeHostapdSsid(fields.get('ssid[0]')))!==normalizeSsid(vap.essid))continue;
    for(const station of rows){
+    if(!selected.has(`${name}|${normalizeMac(station.mac)}`))continue;
     if(probes>=12)break;probes++;
     let mac:string;try{mac=canonicalDeviceMac(station.mac);}catch{continue;}
     const proof=await run(`/usr/sbin/hostapd_cli -i ${name} sta ${mac}`);
     if(normalizeMac(proof.split(/\r?\n/)[0])!==mac||!/^flags=.*\[AUTH\].*\[ASSOC\]/m.test(proof))continue;
-    result.push({mac,ap_mac:input.apMac,essid:vap.essid,wlanconf_id:wlanId,ip:station.ip,is_wired:false,is_guest:true,authorized:station.authorized===true&&members.includes(mac),apControlVerified:true});
+    result.push({mac,ap_mac:input.apMac,essid:vap.essid,wlanconf_id:wlanId,ip:station.ip,is_wired:false,is_guest:true,authorized:station.authorized===true&&members.includes(mac),apControlVerified:true,...(()=>{const rx=/^rx_bytes=(\d+)$/m.exec(proof)?.[1];return rx!==undefined&&Number.isSafeInteger(Number(rx))?{apRxBytes:Number(rx),apTrafficObservedAt:Date.now()}:{};})()});
    }
   }
   return result;
@@ -130,9 +158,39 @@ export async function disconnectApGuest(input:ApGuestPurge&{wlanId:string;ssid:s
   const name=vap.name;if(typeof name!=='string'||!/^(?:rai?|ath|wlan|wifi)[a-zA-Z0-9_.-]{1,12}$/.test(name))throw Error('Invalid guest wireless interface');
   const status=await run(`/usr/sbin/hostapd_cli -i ${name} status`);
   const fields=new Map(status.trim().split(/\r?\n/).map(line=>{const i=line.indexOf('=');return [line.slice(0,i),line.slice(i+1)] as const;}));
-  if(fields.get('state')!=='ENABLED'||fields.get('bss[0]')!==name||normalizeMac(fields.get('bssid[0]'))!==normalizeMac(vap.bssid)||normalizeSsid(fields.get('ssid[0]'))!==normalizeSsid(input.ssid))throw Error('Guest control socket does not match AP evidence');
+  if(fields.get('state')!=='ENABLED'||fields.get('bss[0]')!==name||normalizeMac(fields.get('bssid[0]'))!==normalizeMac(vap.bssid)||normalizeSsid(decodeHostapdSsid(fields.get('ssid[0]')))!==normalizeSsid(input.ssid))throw Error('Guest control socket does not match AP evidence');
   await input.assertLease?.();
   if((await run(`/usr/sbin/hostapd_cli -i ${name} deauthenticate ${mac}`)).trim()!=='OK')throw Error('AP refused guest disconnect');
   return 'disconnected';
+ },'mca-dump');
+}
+
+/** Bulk read-only attendance proof; no grant, cache mutation or per-client SSH fan-out. */
+export async function readManagedApAttendanceStations(input:ManagedApConnection&{ssid:string;controllerVaps:unknown}):Promise<Record<string,any>[]> {
+ return withManagedAp({...input,requirePinned:true,mode:'read',priority:'background'},async(run,identity)=>{
+  const snapshot=JSON.parse(identity);
+  if(!Array.isArray(snapshot.vap_table))throw Error('Incomplete attendance AP snapshot');
+  const vaps=snapshot.vap_table.filter((v:Record<string,any>)=>normalizeSsid(v.essid)===normalizeSsid(input.ssid)&&v.up===true&&v.state==='RUN'&&mappedGuestWlan(v,input.controllerVaps));
+  if(!vaps.length)throw Error('Attendance room VAP unavailable');
+  const members=parseGuestAuthorizedMacs(await run('ipset list guest_authorized_mac'));
+  const result:Record<string,any>[]=[];
+  for(const vap of vaps){
+   const name=vap.name;
+   if(typeof name!=='string'||!/^(?:rai?|ath|wlan|wifi)[a-zA-Z0-9_.-]{1,12}$/.test(name))throw Error('Invalid attendance interface');
+   const status=await run(`/usr/sbin/hostapd_cli -i ${name} status`);
+   const fields=new Map(status.trim().split(/\r?\n/).map(line=>{const i=line.indexOf('=');return [line.slice(0,i),line.slice(i+1)] as const;}));
+   if(fields.get('state')!=='ENABLED'||fields.get('bss[0]')!==name||normalizeMac(fields.get('bssid[0]'))!==normalizeMac(vap.bssid)||normalizeSsid(decodeHostapdSsid(fields.get('ssid[0]')))!==normalizeSsid(input.ssid))throw Error('Attendance control socket mismatch');
+   const all=await run(`/usr/sbin/hostapd_cli -i ${name} all_sta`);
+   if(/FAIL|UNKNOWN COMMAND/i.test(all))throw Error('Attendance station enumeration unavailable');
+   const blocks=all.split(/(?=^[a-f\d]{2}(?::[a-f\d]{2}){5}\r?$)/mi).filter(block=>block.trim());
+   for(const block of blocks){
+    const mac=normalizeMac(block.split(/\r?\n/)[0]);
+    if(!validMac(mac)||!/^flags=.*\[AUTH\].*\[ASSOC\]/m.test(block))continue;
+    const station=(vap.sta_table||[]).find((s:Record<string,any>)=>normalizeMac(s.mac)===mac);
+    const signal=/^signal=(-?\d+)/m.exec(block)?.[1];
+    result.push({mac,ap_mac:input.apMac,essid:input.ssid,ip:station?.ip,is_wired:false,is_guest:true,authorized:members.includes(mac),signal:signal===undefined?undefined:Number(signal),apControlVerified:true});
+   }
+  }
+  return result;
  },'mca-dump');
 }

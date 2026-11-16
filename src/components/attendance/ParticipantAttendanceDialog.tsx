@@ -9,6 +9,11 @@ import {
 import type { AttendanceGateElement } from '@/types';
 import { getDialogThemeStyles } from '@/components/renderer/PortalRenderer';
 import {
+  resolveAttendanceFormFields,
+  resolveGateAppearanceStyle,
+  resolveGateTextStyle,
+} from '@/lib/template-document';
+import {
   Wifi,
   CheckCircle2,
   AlertCircle,
@@ -101,23 +106,44 @@ export default function ParticipantAttendanceDialog({
 
   const defaultFields: FormFieldDefinition[] = [
     {
-      id: 'fullname',
-      label: gateElement?.nameLabel || 'Họ và tên',
+      id: session.nameFieldKey || 'fullname',
+      label: 'Họ và tên',
       type: 'text',
       required: true,
-      placeholder: gateElement?.namePlaceholder || 'VD: Nguyễn Văn A',
+      placeholder: 'VD: Nguyễn Văn A',
     },
     {
       id: 'department',
-      label: gateElement?.departmentLabel || 'Phòng ban / Đơn vị',
+      label: 'Phòng ban / Đơn vị',
       type: 'text',
       required: true,
-      placeholder: gateElement?.departmentPlaceholder || 'VD: Ban Biên tập Chính trị',
+      placeholder: 'VD: Ban Biên tập Chính trị',
     },
   ];
-
   const rawFields = (session.formSchema as FormFieldDefinition[]) || [];
-  const formFields = rawFields.length > 0 ? rawFields : defaultFields;
+  const formFields = resolveAttendanceFormFields(
+    rawFields.length > 0 ? rawFields : defaultFields,
+    gateElement || undefined,
+    session
+  );
+  const titleStyle = gateElement
+    ? resolveGateTextStyle('attendance_gate', 'title', gateElement)
+    : undefined;
+  const descriptionStyle = gateElement
+    ? resolveGateTextStyle('attendance_gate', 'description', gateElement)
+    : undefined;
+  const labelStyle = gateElement
+    ? resolveGateTextStyle('attendance_gate', 'fieldLabel', gateElement)
+    : undefined;
+  const inputTypoStyle = gateElement
+    ? resolveGateTextStyle('attendance_gate', 'fieldInput', gateElement)
+    : undefined;
+  const primaryBtnStyle = gateElement
+    ? resolveGateTextStyle('attendance_gate', 'primaryButton', gateElement)
+    : undefined;
+  const dialogAppearance = gateElement
+    ? resolveGateAppearanceStyle(gateElement, true)
+    : null;
 
   const handleInputChange = (fieldId: string, value: any) => {
     setAnswers((prev) => ({ ...prev, [fieldId]: value }));
@@ -258,19 +284,20 @@ export default function ParticipantAttendanceDialog({
                 style={{
                   color: themeStyles.titleColor,
                   textShadow: themeStyles.titleTextShadow,
+                  ...titleStyle,
                 }}
                 className="text-xl sm:text-2xl font-black tracking-tight"
               >
-                {session.dialogTitle || gateElement?.dialogTitle || 'Điểm danh cuộc họp'}
+                {gateElement?.dialogTitle || session.dialogTitle || 'Điểm danh cuộc họp'}
               </h2>
 
               {/* Description */}
               <p
-                style={{ color: themeStyles.messageColor }}
+                style={{ color: themeStyles.messageColor, ...descriptionStyle }}
                 className="text-xs mt-1.5 max-w-sm mx-auto leading-relaxed"
               >
-                {session.dialogDescription ||
-                  gateElement?.dialogMessage ||
+                {gateElement?.dialogMessage ||
+                  session.dialogDescription ||
                   'Vui lòng nhập Họ tên và Phòng ban để hoàn tất điểm danh và nhận quyền truy cập WiFi.'}
               </p>
 
@@ -396,6 +423,7 @@ export default function ParticipantAttendanceDialog({
                       <label
                         style={{
                           color: effectiveTheme === 'luxury_gold' ? '#fde047' : isDark ? '#f1f5f9' : '#334155',
+                          ...labelStyle,
                         }}
                         className="block text-xs font-bold"
                       >
@@ -409,13 +437,14 @@ export default function ParticipantAttendanceDialog({
                           onChange={(e) => handleInputChange(field.id, e.target.value)}
                           placeholder={field.placeholder}
                           style={{
-                            background: isDark ? 'rgba(15, 23, 42, 0.75)' : '#ffffff',
+                            background: dialogAppearance?.inputBgColor || (isDark ? 'rgba(15, 23, 42, 0.75)' : '#ffffff'),
                             border: hasError
                               ? '1.5px solid #f43f5e'
-                              : isDark
-                                ? '1px solid rgba(255, 255, 255, 0.18)'
-                                : '1px solid #cbd5e1',
+                              : dialogAppearance?.inputBorderColor
+                                ? `1px solid ${dialogAppearance.inputBorderColor}`
+                                : (isDark ? '1px solid rgba(255, 255, 255, 0.18)' : '1px solid #cbd5e1'),
                             color: isDark ? '#ffffff' : '#0f172a',
+                            ...inputTypoStyle,
                           }}
                           className="w-full px-3.5 py-2 rounded-xl text-xs focus:outline-none transition-all placeholder:text-slate-400"
                         />
@@ -424,13 +453,14 @@ export default function ParticipantAttendanceDialog({
                           value={answers[field.id] || ''}
                           onChange={(e) => handleInputChange(field.id, e.target.value)}
                           style={{
-                            background: isDark ? 'rgba(15, 23, 42, 0.9)' : '#ffffff',
+                            background: dialogAppearance?.inputBgColor || (isDark ? 'rgba(15, 23, 42, 0.9)' : '#ffffff'),
                             border: hasError
                               ? '1.5px solid #f43f5e'
-                              : isDark
-                                ? '1px solid rgba(255, 255, 255, 0.18)'
-                                : '1px solid #cbd5e1',
+                              : dialogAppearance?.inputBorderColor
+                                ? `1px solid ${dialogAppearance.inputBorderColor}`
+                                : (isDark ? '1px solid rgba(255, 255, 255, 0.18)' : '1px solid #cbd5e1'),
                             color: isDark ? '#ffffff' : '#0f172a',
+                            ...inputTypoStyle,
                           }}
                           className="w-full px-3.5 py-2.5 rounded-xl text-xs focus:outline-none transition-all"
                         >
@@ -458,13 +488,16 @@ export default function ParticipantAttendanceDialog({
                           onChange={(e) => handleInputChange(field.id, e.target.value)}
                           placeholder={field.placeholder}
                           style={{
-                            background: isDark ? 'rgba(15, 23, 42, 0.75)' : '#ffffff',
+                            background: dialogAppearance?.inputBgColor || (isDark ? 'rgba(15, 23, 42, 0.75)' : '#ffffff'),
                             border: hasError
                               ? '1.5px solid #f43f5e'
-                              : isDark
-                                ? (effectiveTheme === 'luxury_gold' ? '1px solid rgba(212, 175, 55, 0.45)' : '1px solid rgba(255, 255, 255, 0.18)')
-                                : '1px solid #cbd5e1',
+                              : dialogAppearance?.inputBorderColor
+                                ? `1px solid ${dialogAppearance.inputBorderColor}`
+                                : (isDark
+                                  ? (effectiveTheme === 'luxury_gold' ? '1px solid rgba(212, 175, 55, 0.45)' : '1px solid rgba(255, 255, 255, 0.18)')
+                                  : '1px solid #cbd5e1'),
                             color: isDark ? '#ffffff' : '#0f172a',
+                            ...inputTypoStyle,
                           }}
                           className="w-full px-3.5 py-2.5 rounded-xl text-xs focus:outline-none transition-all placeholder:text-slate-400"
                         />
@@ -483,17 +516,18 @@ export default function ParticipantAttendanceDialog({
                     type="submit"
                     disabled={submitting}
                     style={{
-                      background: themeStyles.buttonBg,
-                      color: themeStyles.buttonColor,
+                      background: gateElement?.buttonBgColor || themeStyles.buttonBg,
+                      color: gateElement?.buttonTextColor || themeStyles.buttonColor,
                       border: themeStyles.buttonBorder,
                       boxShadow: themeStyles.buttonShadow,
+                      ...primaryBtnStyle,
                     }}
                     className="group relative w-full rounded-full font-black text-xs py-3 px-6 flex items-center justify-between transition-all duration-300 active:scale-[0.98] disabled:opacity-50"
                   >
                     <span>
                       {submitting
                         ? 'Đang xác nhận dữ liệu...'
-                        : session.confirmButtonText || gateElement?.buttonText || 'Xác nhận điểm danh & Kết nối'}
+                        : gateElement?.buttonText || session.confirmButtonText || 'Xác nhận điểm danh & Kết nối'}
                     </span>
                     <span
                       style={{

@@ -35,3 +35,38 @@ it('reports portal readiness separately from saving the campaign',async()=>{
  m.tick.mockResolvedValueOnce({siteReady:{s1:true}});expect(await(await create(req(data))).json()).toMatchObject({success:true,portalSync:'ready'});
  m.tick.mockResolvedValueOnce({siteReady:{s1:false}});expect(await(await create(req(data))).json()).toMatchObject({success:true,portalSync:'pending'});
 });
+
+it('saves normalized redirect policies and rejects more than three targets on create and update',async()=>{
+ const redirectPolicy={version:1,mode:'rotation',targets:[{id:'a',url:'one.example'},{id:'b',url:'https://two.example'}]};
+ const created=await create(req({...data,redirectPolicy}));expect(created.status).toBe(201);expect((await created.json()).data.redirectPolicy).toMatchObject({targets:[{id:'a',url:'https://one.example/'},{id:'b',url:'https://two.example/'}]});
+ const invalid={...redirectPolicy,targets:Array.from({length:4},(_,i)=>({id:String(i),url:'https://example.org'}))};
+ expect((await create(req({...data,redirectPolicy:invalid}))).status).toBe(400);
+ expect((await update(req({redirectPolicy:invalid}),{params:Promise.resolve({id:'c'})})).status).toBe(400);
+ const edited=await update(req({redirectPolicy}),{params:Promise.resolve({id:'c'})});expect((await edited.json()).data.redirectPolicy.mode).toBe('rotation');
+});
+
+it('reports destination readiness independently from portal readiness',async()=>{
+ m.tick.mockResolvedValueOnce({siteReady:{s1:true},destinationReady:{s1:false}});
+ expect(await(await create(req(data))).json()).toMatchObject({portalSync:'ready',destinationSync:'pending'});
+ m.tick.mockResolvedValueOnce({siteReady:{s1:true},destinationReady:{s1:true}});
+ expect(await(await update(req(data),{params:Promise.resolve({id:'c'})})).json()).toMatchObject({destinationSync:'ready'});
+});
+
+it('keeps enabled policies to three total destinations including fallback',async()=>{
+ const redirectPolicy={version:1,mode:'schedule',targets:[{id:'a',url:'https://one.example',startTime:'06:00',endTime:'12:00'}]};
+ const created=await create(req({...data,redirectPolicy,redirectUrl:'https://fourth.example'}));expect((await created.json()).data.redirectUrl).toBe('https://one.example/');
+ const edited=await update(req({redirectPolicy,redirectUrl:'https://fourth.example'}),{params:Promise.resolve({id:'c'})});expect((await edited.json()).data.redirectUrl).toBe('https://one.example/');
+ m.db.campaign.findUnique.mockResolvedValue({...data,redirectPolicy});
+ const fallbackOnly=await update(req({redirectUrl:'https://fourth.example'}),{params:Promise.resolve({id:'c'})});expect((await fallbackOnly.json()).data.redirectUrl).toBe('https://one.example/');
+});
+
+it('returns saved campaigns as pending when background reconciliation is slow or fails',async()=>{
+ vi.useFakeTimers();
+ try{
+  m.tick.mockReturnValueOnce(new Promise(()=>{}));
+  const saving=create(req(data));await vi.advanceTimersByTimeAsync(1500);
+  expect(await(await saving).json()).toMatchObject({success:true,portalSync:'pending',destinationSync:'pending'});
+  m.tick.mockRejectedValueOnce(Error('controller offline'));
+  expect(await(await update(req(data),{params:Promise.resolve({id:'c'})})).json()).toMatchObject({success:true,portalSync:'pending',destinationSync:'pending'});
+ }finally{vi.useRealTimers();}
+});

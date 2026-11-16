@@ -1,5 +1,9 @@
+import {validateStudioPresentation} from './puck/studio-types';
 import { isSafeMediaKey } from './media';
 import { createDefaultTemplateConfig, isTemplateConfig, type TemplateConfig, type TemplateElement, type BackgroundConfig } from '@/types';
+import { validateGateElementConfig } from './cms/gate-styling';
+import {validateConnectCountdown,DEFAULT_COUNTDOWN_SECONDS,DEFAULT_COUNTDOWN_TEXT} from './connect-countdown';
+export * from './cms/gate-styling';
 
 export type DeviceVariant = 'mobile' | 'tablet' | 'desktop';
 export type RenderMode = 'edit' | 'simulate' | 'live';
@@ -63,12 +67,16 @@ export type NodeElement = TemplateElement | DecorationElement | FlowContentEleme
 export interface NodeLayout { x: number; y: number; width: number; height: number; rotation: number }
 export interface DesignNode {
   id: string; name: string; element: NodeElement; layout: NodeLayout; locked: boolean; hidden: boolean;
+  contentId?: string;
+  /** Group children use this unscaled coordinate system. */
+  group?: { width: number; height: number };
   media: Record<string, MediaRef>; children?: DesignNode[];
   /** Optional grid placement in flow sections; freeform retains its pixel layout. */
   grid?: { column: number; row: number; columnSpan?: number; rowSpan?: number };
 }
 export interface DesignSection {
   id: string; name: string; mode: 'flow' | 'freeform'; width: number; height: number;
+  heightMode?: 'content' | 'fixed';
   gap: number; padding: number; paddingX?: number; paddingY?: number;
   columns: number; align: 'start' | 'center' | 'end'; background: string;
   gradient?: string; backgroundImage?: string;
@@ -192,7 +200,7 @@ export function createNode(type: NodeElement['type'], viewportWidth?: number): D
       layoutHeight = Math.round(targetW * 9 / 16);
       break;
     case 'connect_button':
-      element = { ...base, type, text: 'Kết nối WiFi ngay', color: '#ffffff', bgColor: '#2563eb', radius: '14px', buttonWidth: '100%', showPhone: false, phonePlaceholder: 'Nhập số điện thoại nhận ưu đãi', termsText: 'Bằng việc kết nối, bạn đồng ý với Điều khoản dịch vụ.', requireConfirm: false, buttonStyle: 'solid', buttonEffect: 'none', buttonIcon: 'wifi', shadow: 'sm' };
+      element = { ...base, type, text: 'Kết nối WiFi ngay', color: '#ffffff', bgColor: '#2563eb', radius: '14px', buttonWidth: '100%', showPhone: false, phonePlaceholder: 'Nhập số điện thoại nhận ưu đãi', termsText: 'Bằng việc kết nối, bạn đồng ý với Điều khoản dịch vụ.', requireConfirm: false, countdownEnabled:false,countdownSeconds:DEFAULT_COUNTDOWN_SECONDS,countdownText:DEFAULT_COUNTDOWN_TEXT, buttonStyle: 'solid', buttonEffect: 'none', buttonIcon: 'wifi', shadow: 'sm' };
       layoutHeight = 56;
       break;
     case 'attendance_gate':
@@ -216,7 +224,7 @@ export function createNode(type: NodeElement['type'], viewportWidth?: number): D
       layoutHeight = 360;
       break;
     case 'video_gate':
-      element = { ...base, type, videoUrl: '', skipAfter: 5, poster: '', aspectRatio: '16:9', frameWidth: '100%', dialogTitle: 'Xem video để kết nối WiFi', dialogMessage: 'Vui lòng xem video ngắn trước khi truy cập WiFi tốc độ cao.', muted: true };
+      element = { ...base, type, videoUrl: '', skipAfter: 5, poster: '', aspectRatio: 'auto', objectFit: 'contain', objectPosition: 'center center', frameWidth: '100%', dialogTitle: 'Xem video để kết nối WiFi', dialogMessage: 'Vui lòng xem video ngắn trước khi truy cập WiFi tốc độ cao.', buttonText: 'Tiếp tục kết nối WiFi', muted: true };
       layoutHeight = 320;
       break;
     case 'announcement':
@@ -455,10 +463,22 @@ export function validateDocument(value: unknown): DocumentIssue[] {
       if (depth > 10 || !Array.isArray(nodes) || nodes.length > 500) { error('Cây thành phần quá lớn hoặc không hợp lệ.', device); return; }
       for (const node of nodes) {
         if (!node || typeof node.id !== 'string' || !node.element || !(node.element.type in COMPONENT_LABELS) || !node.layout || !node.media) { error('Thành phần không hợp lệ.', device); continue; }
+        for(const message of validateStudioPresentation((node as unknown as {studio?:unknown}).studio))error(message,device,node.id);
         if (ids.has(node.id)) error('ID thành phần trùng lặp.', device, node.id); ids.add(node.id);
+        if (node.contentId !== undefined && (typeof node.contentId !== 'string' || !node.contentId || node.contentId.length > 200)) error('Liên kết nội dung không hợp lệ.', device, node.id);
+        if (node.group && (node.element.type !== 'container' || ![node.group.width,node.group.height].every(n=>Number.isFinite(n)&&n>0&&n<=10000))) error('Nhóm không hợp lệ.', device, node.id);
         if (node.grid && (!Number.isInteger(node.grid.column) || !Number.isInteger(node.grid.row) || Object.values(node.grid).some(n => !Number.isInteger(n) || n < 1 || n > 100))) error('Vị trí lưới không hợp lệ.', device, node.id);
         if (!Object.values(node.layout).every(n => typeof n === 'number' && Number.isFinite(n)) || node.layout.width <= 0 || node.layout.height <= 0) error('Kích thước hoặc tọa độ không hợp lệ.', device, node.id);
+        if (node.element.type === 'video_gate' || node.element.type === 'attendance_gate') {
+          const gateErrors = validateGateElementConfig(
+            node.element as unknown as Record<string, unknown>,
+            SCREEN_LABELS[node.element.type],
+            DEVICES[device].label
+          );
+          for (const msg of gateErrors) error(msg, device, node.id);
+        }
         const visible = !ancestorHidden && !node.hidden && node.element.enabled;
+        if(node.element.type==='connect_button')for(const message of validateConnectCountdown(node.element))error(message,device,node.id);
         if (checkingPortal && visible && node.element.type === 'connect_button') connect = true;
         if (visible) {
           const el = materializeElement(node) as unknown as Record<string, unknown>;
@@ -476,6 +496,7 @@ export function validateDocument(value: unknown): DocumentIssue[] {
     };
     for (const section of v.sections) {
       if (!section || !['flow', 'freeform'].includes(section.mode) || !Array.isArray(section.nodes) || ![section.width, section.height].every(n => Number.isFinite(n) && n > 0)) { error('Section không hợp lệ.', device); continue; }
+      if(section.heightMode !== undefined && !['fixed','content'].includes(section.heightMode)) error('Chiều cao section không hợp lệ.',device);
       walk(section.nodes, section, section.hidden);
     }
     for (const node of Object.values(v.flow)) if (node) walk([node], createSection(v.viewport));

@@ -8,9 +8,9 @@ vi.mock('@/lib/network/portal-origin-readiness',()=>({assertPortalOriginReady:m.
 vi.mock('@/lib/network/unifi-portal-association',()=>({readUnifiPortalAssociation:m.association}));
 import {recoverPendingPortalGrant,observePortalDiscovery,markPortalActivity} from '@/lib/network/portal-recovery';
 const scope={campaignId:'c',connectionId:'conn',site:'s',wlanId:'w',ssid:'Open',mac:'02:01:02:03:04:05',apMac:'02:05:04:03:02:01'};
-const station={mac:scope.mac,ap_mac:scope.apMac,essid:scope.ssid,wlanconf_id:'w',is_wired:false,authorized:false,apControlVerified:true};
+const station={mac:scope.mac,ap_mac:scope.apMac,essid:scope.ssid,wlanconf_id:'w',is_wired:false,authorized:false,apControlVerified:true,apRxBytes:1,apTrafficObservedAt:0};
 const client:any={siteRequest:vi.fn(async()=>({data:[]}))};
-beforeEach(()=>{vi.clearAllMocks();m.rows.clear();m.kv.clear();m.blocking.mockResolvedValue(false);m.blocks.mockResolvedValue([]);m.health.mockResolvedValue(undefined);m.association.mockResolvedValue(station);m.pulse.mockResolvedValue(true);vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-10T06:30:00Z'));vi.stubEnv('UNIFI_WORK_RESET_DRAIN_ENABLED','true');});
+beforeEach(()=>{vi.clearAllMocks();m.rows.clear();m.kv.clear();m.blocking.mockResolvedValue(false);m.blocks.mockResolvedValue([]);m.health.mockResolvedValue(undefined);m.association.mockImplementation(async()=>({...station,apRxBytes:3,apTrafficObservedAt:Date.now()}));m.pulse.mockResolvedValue(true);vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-10T06:30:00Z'));station.apTrafficObservedAt=Date.now();station.apRxBytes=1;vi.stubEnv('UNIFI_WORK_RESET_DRAIN_ENABLED','true');});
 afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs();});
 it('retries only accepted still-valid pending consent, preserving original generation and deadline',async()=>{
  const s={...scope,version:1 as const,state:'pending' as const,authorizedAt:Date.now()-120000,expiresAt:Date.now()+3600000,authorizationPendingUntil:Date.now()-60000,authorizationResetEpoch:'epoch'};
@@ -20,19 +20,19 @@ it('retries only accepted still-valid pending consent, preserving original gener
  expect(m.authorize).toHaveBeenCalledTimes(1);
 });
 it('waits before a single durable discovery nudge and never creates Internet consent',async()=>{
- expect(await observePortalDiscovery(scope,station,client)).toBe('waiting');vi.setSystemTime(Date.now()+91000);
+ expect(await observePortalDiscovery(scope,station,client)).toBe('waiting');vi.setSystemTime(Date.now()+31000);station.apRxBytes++;station.apTrafficObservedAt=Date.now();
  expect(await observePortalDiscovery(scope,station,client)).toBe('nudged');expect(m.pulse).toHaveBeenCalledWith(client,expect.objectContaining({expiresAt:0}),expect.any(Function),undefined,expect.objectContaining({holdMs:10000,deferRelease:true}));
  expect(await observePortalDiscovery(scope,station,client)).toBe('waiting');expect(m.authorize).not.toHaveBeenCalled();expect(m.pulse).toHaveBeenCalledTimes(1);
 });
 it('leaves a client viewing Portal, a new consent or an authorized/unknown radio alone',async()=>{
- await observePortalDiscovery(scope,station,client);vi.setSystemTime(Date.now()+91000);await markPortalActivity(scope);
- expect(await observePortalDiscovery(scope,station,client)).toBe('waiting');m.kv.clear();await observePortalDiscovery(scope,station,client);vi.setSystemTime(Date.now()+91000);
+ await observePortalDiscovery(scope,station,client);vi.setSystemTime(Date.now()+31000);station.apRxBytes++;station.apTrafficObservedAt=Date.now();await markPortalActivity(scope);
+ expect(await observePortalDiscovery(scope,station,client)).toBe('waiting');m.kv.clear();await observePortalDiscovery(scope,station,client);vi.setSystemTime(Date.now()+31000);station.apRxBytes++;station.apTrafficObservedAt=Date.now();
  m.rows.set(`session:${scope.mac}`,{value:{...scope,state:'pending',expiresAt:Date.now()+3600000}});
  expect(await observePortalDiscovery(scope,station,client)).toBe('skipped');m.rows.clear();
  for(const patch of [{authorized:true},{apControlVerified:false},{essid:'foreign'},{wlanconf_id:'other'}])expect(await observePortalDiscovery(scope,{...station,...patch},client)).toBe('skipped');expect(m.pulse).not.toHaveBeenCalled();
 });
 it('does not disconnect anyone when Portal health fails or another pulse occupies the AP',async()=>{
- await observePortalDiscovery(scope,station,client);vi.setSystemTime(Date.now()+91000);m.health.mockRejectedValueOnce(Error('unavailable'));
+ await observePortalDiscovery(scope,station,client);vi.setSystemTime(Date.now()+31000);station.apRxBytes++;station.apTrafficObservedAt=Date.now();m.health.mockRejectedValueOnce(Error('unavailable'));
  await expect(observePortalDiscovery(scope,station,client)).rejects.toThrow();expect(m.pulse).not.toHaveBeenCalled();
  m.blocks.mockResolvedValue([{association:{apMac:scope.apMac}}]);expect(await observePortalDiscovery(scope,station,client)).toBe('waiting');expect(m.pulse).not.toHaveBeenCalled();
 });
@@ -40,4 +40,21 @@ it('does not disconnect anyone when Portal health fails or another pulse occupie
 it('accepts an explicitly stored empty reset epoch without confusing it with missing consent metadata',async()=>{
  const s={...scope,version:1 as const,state:'pending' as const,authorizedAt:Date.now()-120000,expiresAt:Date.now()+3600000,authorizationPendingUntil:Date.now()-60000,authorizationResetEpoch:''};
  await recoverPendingPortalGrant(s,client,new Date(s.expiresAt),async()=>station);expect(m.authorize).toHaveBeenCalledTimes(1);
+});
+
+it('never pulses sleeping, administratively blocked or traffic-unproven stations',async()=>{
+ for(const patch of [{apRxBytes:undefined},{apTrafficObservedAt:Date.now()-60000},{blocked:true},{is_blocked:true}])expect(await observePortalDiscovery(scope,{...station,...patch},client)).toBe('skipped');
+ await observePortalDiscovery(scope,station,client);vi.setSystemTime(Date.now()+31000);station.apTrafficObservedAt=Date.now();
+ expect(await observePortalDiscovery(scope,station,client)).toBe('waiting');expect(m.pulse).not.toHaveBeenCalled();
+});
+it('reserves one discovery pulse per AP even for different MAC leases in the same tick',async()=>{
+ const second={...scope,mac:'02:01:02:03:04:06'};
+ await observePortalDiscovery(scope,station,client);await observePortalDiscovery(second,{...station,mac:second.mac},client);
+ vi.setSystemTime(Date.now()+31000);station.apRxBytes++;station.apTrafficObservedAt=Date.now();
+ await observePortalDiscovery(scope,station,client);
+ expect(await observePortalDiscovery(second,{...station,mac:second.mac},client)).toBe('waiting');expect(m.pulse).toHaveBeenCalledTimes(1);
+});
+it('restarts the observation window after a long sleep instead of disconnecting on wake',async()=>{
+ await observePortalDiscovery(scope,station,client);vi.setSystemTime(Date.now()+180000);station.apRxBytes++;station.apTrafficObservedAt=Date.now();
+ expect(await observePortalDiscovery(scope,station,client)).toBe('waiting');expect(m.pulse).not.toHaveBeenCalled();
 });

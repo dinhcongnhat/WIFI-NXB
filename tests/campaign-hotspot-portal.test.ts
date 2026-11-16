@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 const m = vi.hoisted(()=>({
   hints:vi.fn(), callbackSsid:vi.fn(), apRead:vi.fn(), resolve:vi.fn(), request:vi.fn(), authorize:vi.fn(), watched:vi.fn(), lockSet:vi.fn(), lockEval:vi.fn(),
-  db:{systemSetting:{findUnique:vi.fn(),upsert:vi.fn()},campaign:{findMany:vi.fn(),findFirst:vi.fn(),findUnique:vi.fn()},attendanceSession:{findMany:vi.fn()},attendanceRegistration:{findFirst:vi.fn()},template:{findFirst:vi.fn(),findUnique:vi.fn()},wifiUser:{upsert:vi.fn()},log:{create:vi.fn()}}
+  db:{$transaction:vi.fn(),portalGrantAttempt:{upsert:vi.fn(),findUnique:vi.fn(),updateMany:vi.fn()},systemSetting:{findUnique:vi.fn(),upsert:vi.fn()},campaign:{findMany:vi.fn(),findFirst:vi.fn(),findUnique:vi.fn()},attendanceSession:{findMany:vi.fn()},attendanceRegistration:{findFirst:vi.fn()},template:{findFirst:vi.fn(),findUnique:vi.fn()},wifiUser:{upsert:vi.fn()},log:{create:vi.fn(),upsert:vi.fn()}}
 }));
 vi.mock('@/lib/network/unifi-callback-context',()=>({resolveCallbackSsid:m.callbackSsid}));
 vi.mock('@/lib/network/unifi-association-hints',()=>({readAssociationHints:m.hints}));
@@ -10,11 +10,14 @@ vi.mock('@/lib/network/ap-ssh',()=>({readManagedApSnapshot:m.apRead}));
 vi.mock('@/lib/prisma',()=>({prisma:m.db}));
 vi.mock('@/lib/redis',()=>({isVideoWatched:m.watched,redis:{set:m.lockSet,eval:m.lockEval}}));
 vi.mock('@/lib/network/connections',()=>({resolveConnection:m.resolve}));
+vi.mock('@/lib/network/portal-grant-worker',()=>({wakePortalGrantWorker:vi.fn()}));
 vi.mock('@/lib/unifi',()=>({UnifiClient:class {login=async()=>({});siteRequest=m.request;authorizeGuest=m.authorize;}}));
 import { GET as callback } from '@/app/guest/s/[site]/route';
 import { GET as portal } from '@/app/api/portal/route';
-import { GET as connect } from '@/app/api/connect/route';
+import { POST as postConnect, GET as connect } from '@/app/api/connect/route';
 import { POST as login } from '@/app/api/login/route';
+import {GET as grantStatus} from '@/app/api/connect/status/route';
+import * as portalSource from '@/lib/network/portal-source';
 const mac='aa:bb:cc:dd:ee:ff', ap='11:22:33:44:55:66';
 const template={id:'t1',publishedRevisionId:'r1',publishedRevision:{id:'r1',layoutJson:{elements:[{type:'video_gate',enabled:true}]}}};
 const campaign={id:'c1',ssid:'Open',unifiSite:'s1',wlanConfId:'w1',active:true,startTime:new Date(Date.now()-3600000),endTime:new Date(Date.now()+3600000),template,redirectUrl:'https://example.org/thanks'};
@@ -67,6 +70,13 @@ describe('UniFi external portal and signed authorization',()=>{
     const token=await session();m.watched.mockResolvedValue(false);
     expect((await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`))).status).toBe(403);
     expect((await login(request('/api/login',{mac,ssid:'Open',portalSessionId:token}))).status).toBe(403);expect(m.authorize).not.toHaveBeenCalled();
+  });
+  it.each(['connect','login'] as const)('rechecks video completion at the %s native write boundary after AP preparation',async endpoint=>{
+    const token=await session();
+    const original=m.apRead.getMockImplementation()!;
+    m.apRead.mockImplementation(async(...args:any[])=>{const result=await original(...args);m.watched.mockResolvedValue(false);return result;});
+    const response=endpoint==='connect'?await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${token}`)):await login(request('/api/login',{mac,ssid:'Open',portalSessionId:token}));
+    expect(response.status).toBe(403);expect(m.authorize).not.toHaveBeenCalled();
   });
   it('fails closed on unsigned/malformed UniFi context instead of accepting a MikroTik URL',async()=>{
     for(const body of [{mac,ssid:'Open',unifiSite:'s1'},{mac,ssid:'Open',unifiSite:'s1',portalSessionId:'invalid'}]){
@@ -152,7 +162,7 @@ describe('newly associated clients awaiting controller visibility',()=>{
   expect(pending.status).toBe(200);
   const body=await pending.json();expect(body.data.connectionPending).toBe(true);expect(body.data.layout).toBeTruthy();expect(m.authorize).not.toHaveBeenCalled();
   const clicked=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${body.data.portalSessionId}`));expect(clicked.status).toBe(202);expect(await clicked.text()).toContain('Đang xác thực kết nối WiFi');expect(m.authorize).not.toHaveBeenCalled();
-  const timeout=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${body.data.portalSessionId}&_wifiRetry=20`));expect(timeout.status).toBe(408);expect(await timeout.text()).not.toContain('http-equiv="refresh"');
+  const timeout=await connect(request(`/api/connect?mac=${mac}&ssid=Open&portalSessionId=${body.data.portalSessionId}&_wifiRetry=45`));expect(timeout.status).toBe(408);expect(await timeout.text()).not.toContain('http-equiv="refresh"');
   visible=true;
   const ready=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));
   expect(ready.status).toBe(200);expect((await ready.json()).data.portalSessionId).toEqual(expect.any(String));expect(m.authorize).not.toHaveBeenCalled();
@@ -286,6 +296,7 @@ describe('a popup kept open during a same-WLAN roam',()=>{
   expect(data.params.apMac).toBe(next);expect(data.attendanceSession.id).toBe('destination-room');expect(m.authorize).not.toHaveBeenCalled();
  });
  it('refreshes a sleeping pre-13:00 page at the new AP with the post-reset epoch before explicit consent',async()=>{
+  vi.stubEnv('UNIFI_WORK_RESET_AFTERNOON_UTC_MINUTE','360');
   vi.useFakeTimers({toFake:['Date']});vi.setSystemTime('2026-11-09T05:55:00Z');
   const daily={...campaign,startTime:new Date('2026-11-09T00:00:00Z'),endTime:new Date('2026-11-09T23:00:00Z')};
   m.db.campaign.findMany.mockResolvedValue([daily]);m.db.campaign.findFirst.mockResolvedValue(daily);
@@ -325,4 +336,90 @@ describe('a popup kept open during a same-WLAN roam',()=>{
   const response=await connect(req);expect(response.status).toBe(409);const body=await response.json();expect(body.code).toBe('PORTAL_SESSION_REFRESH');expect(new URL(body.portalUrl,'https://portal.example').searchParams.get('apMac')).toBe(next);
   expect(m.authorize).not.toHaveBeenCalled();
  });
+});
+
+
+describe('durable consent admission and read-only status',()=>{
+ const enable=()=>{process.env.PORTAL_DURABLE_CONNECT_ENABLED='true';process.env.PORTAL_DURABLE_CONNECT_CANARY_MACS=mac;process.env.NETWORK_CREDENTIALS_KEY='a'.repeat(64);};
+ afterEach(()=>{delete process.env.PORTAL_DURABLE_CONNECT_ENABLED;delete process.env.PORTAL_DURABLE_CONNECT_CANARY_MACS;});
+ it('admits published countdown preparation through the durable worker without widening the MAC canary',async()=>{
+  const original=template.publishedRevision.layoutJson;
+  try{
+   template.publishedRevision.layoutJson={elements:[{id:'ad-connect',type:'connect_button',enabled:true,countdownEnabled:true,countdownSeconds:5}] as any};
+   const token=await session();enable();process.env.PORTAL_DURABLE_CONNECT_CANARY_MACS='00:00:00:00:00:02';
+   m.db.portalGrantAttempt.upsert.mockImplementation(async({create}:any)=>({...create,revision:0,retries:0,leaseUntil:null}));
+   const response=await postConnect(request('/api/connect',{mac,portalSessionId:token,countdown:'true',countdownElementId:'ad-connect'}));
+   expect(response.status).toBe(202);expect(await response.json()).toMatchObject({code:'PORTAL_GRANT_PENDING'});expect(m.authorize).not.toHaveBeenCalled();
+  }finally{template.publishedRevision.layoutJson=original;}
+ });
+ it('rejects automatic preparation for an element that was not enabled in the published layout',async()=>{
+  const token=await session();enable();
+  const response=await postConnect(request('/api/connect',{mac,portalSessionId:token,countdown:'true',countdownElementId:'forged'}));
+  expect(response.status).toBe(403);expect(m.db.portalGrantAttempt.upsert).not.toHaveBeenCalled();expect(m.authorize).not.toHaveBeenCalled();
+ });
+ it('accepts validated consent without issuing native authorization in HTTP request',async()=>{
+  const token=await session();enable();m.db.portalGrantAttempt.upsert.mockImplementation(async({create}:any)=>({...create,revision:0,retries:0,leaseUntil:null}));
+  const response=await postConnect(request('/api/connect',{mac,ssid:'Open',portalSessionId:token}));
+  expect(response.status).toBe(202);const body=await response.json();expect(body).toMatchObject({code:'PORTAL_GRANT_PENDING',state:'accepted'});expect(body.statusUrl).not.toContain(token);expect(m.authorize).not.toHaveBeenCalled();
+ });
+ it('does not duplicate the sealed DHCP lookup while admitting the same consent',async()=>{
+  const token=await session();enable();const source=vi.spyOn(portalSource,'assertPortalRequestSource').mockResolvedValue('192.168.2.51');
+  try{
+   m.db.portalGrantAttempt.upsert.mockImplementation(async({create}:any)=>({...create,revision:0,retries:0,leaseUntil:null}));
+   expect((await postConnect(request('/api/connect',{mac,ssid:'Open',portalSessionId:token}))).status).toBe(202);
+   expect(source).toHaveBeenCalledTimes(1);expect(m.db.portalGrantAttempt.upsert.mock.calls[0][0].create.sourceIp).toBe('192.168.2.51');
+  }finally{source.mockRestore();}
+ });
+ it('status returns ready only for the same signed identity and never issues a grant',async()=>{
+  const token=await session();enable();let saved:any;m.db.portalGrantAttempt.upsert.mockImplementation(async({create}:any)=>saved={...create,revision:0,retries:0,leaseUntil:null});
+  const accepted=await postConnect(request('/api/connect',{mac,ssid:'Open',portalSessionId:token}));const result=await accepted.json();
+  m.db.portalGrantAttempt.findUnique.mockResolvedValue({...saved,state:'ready',redirectUrl:'https://example.org/thanks'});
+  const req=request(result.statusUrl);req.headers.set('x-portal-session',token);req.headers.set('accept','application/json');
+  const response=await connect(req);expect(response.status).toBe(200);expect(await response.json()).toMatchObject({data:{authorized:true,redirectUrl:'https://example.org/thanks'}});expect(m.authorize).not.toHaveBeenCalled();expect(m.db.portalGrantAttempt.updateMany).not.toHaveBeenCalled();
+  const forged=request('/api/connect/status?attemptId='+saved.id);forged.headers.set('accept','application/json');expect((await connect(forged)).status).not.toBe(200);expect(m.authorize).not.toHaveBeenCalled();
+ });
+ it('cannot admit a durable attempt before completing published video gates',async()=>{
+  const token=await session();enable();m.watched.mockResolvedValue(false);const response=await postConnect(request('/api/connect',{mac,ssid:'Open',portalSessionId:token}));expect(response.status).toBe(403);expect(m.db.portalGrantAttempt.upsert).not.toHaveBeenCalled();expect(m.authorize).not.toHaveBeenCalled();
+ });
+ it('reads signed attempt status without DHCP, policy, gates or controller even if they become unavailable',async()=>{
+  const token=await session();enable();let saved:any;
+  m.db.portalGrantAttempt.upsert.mockImplementation(async({create}:any)=>saved={...create,revision:0,retries:0,leaseUntil:null});
+  await postConnect(request('/api/connect',{mac,ssid:'Open',portalSessionId:token}));
+  m.db.portalGrantAttempt.findUnique.mockResolvedValue({...saved,state:'ready',redirectUrl:'https://example.org/thanks'});
+  m.db.campaign.findMany.mockRejectedValue(Error('policy unavailable'));m.resolve.mockRejectedValue(Error('controller unavailable'));m.watched.mockResolvedValue(false);
+  vi.stubEnv('PORTAL_SOURCE_BINDING_ENABLED','true');vi.stubEnv('PORTAL_SOURCE_PRESERVED','true');
+  try{
+   for(const handler of [grantStatus,connect]){
+    const req=request('/api/connect/status?attemptId='+saved.id);req.headers.set('x-portal-session',token);req.headers.set('accept','application/json');
+    const response=await handler(req);expect(response.status).toBe(200);expect(await response.json()).toMatchObject({data:{authorized:true,redirectUrl:'https://example.org/thanks'}});
+   }
+   const forged=request('/api/connect/status?attemptId='+saved.id);forged.headers.set('x-portal-session',token+'x');expect((await grantStatus(forged)).status).toBe(403);
+   expect(m.authorize).not.toHaveBeenCalled();expect(m.db.portalGrantAttempt.updateMany).not.toHaveBeenCalled();
+  }finally{vi.unstubAllEnvs();}
+ });
+ it('never reports an old ready attempt as success after a Reset',async()=>{
+  const token=await session();enable();let saved:any;
+  m.db.portalGrantAttempt.upsert.mockImplementation(async({create}:any)=>saved={...create,revision:0,retries:0,leaseUntil:null});
+  await postConnect(request('/api/connect',{mac,ssid:'Open',portalSessionId:token}));
+  m.db.portalGrantAttempt.findUnique.mockResolvedValue({...saved,state:'ready',redirectUrl:'https://example.org/thanks'});
+  m.db.systemSetting.findUnique.mockImplementation(async({where}:any)=>where.key==='campaignHotspot:reset:c1'?{value:{version:1,epoch:'reset-now'}}:null);
+  const req=request('/api/connect/status?attemptId='+saved.id);req.headers.set('x-portal-session',token);req.headers.set('accept','application/json');
+  expect((await grantStatus(req)).status).toBe(403);expect(m.authorize).not.toHaveBeenCalled();
+ });
+});
+
+
+it('returns a stable rotation destination only after grant proof and advances on the next consent',async()=>{
+ const rows=new Map<string,any>();
+ m.db.systemSetting.findUnique.mockImplementation(async({where}:any)=>where.key==='campaignHotspot:owned:conn:s1'?ownedRecord():rows.get(where.key)||null);
+ m.db.systemSetting.upsert.mockImplementation(async({where,create,update}:any)=>{const row=rows.has(where.key)?{...rows.get(where.key),...update}:create;rows.set(where.key,structuredClone(row));return row;});
+ m.db.$transaction.mockImplementation(async ops=>Promise.all(ops));
+ m.db.campaign.findMany.mockResolvedValue([{...campaign,redirectPolicy:{version:1,mode:'rotation',targets:[{id:'one',url:'https://one.example'},{id:'two',url:'https://two.example'}]}}]);
+ const token=await session();
+ const go=()=>connect(request(`/api/connect?mac=${mac}&portalSessionId=${token}`));
+ const first=await go();expect(first.headers.get('location')).toBe('https://one.example/');
+ const again=await go();expect(again.headers.get('location')).toBe('https://one.example/');
+ const saved=[...rows.entries()].find(([,row])=>row.value?.campaignId==='c1'&&row.value?.state==='active')!;
+ expect(saved).toBeDefined();rows.set(saved[0],{...saved[1],value:{...saved[1].value,state:'revoked',expiresAt:0}});authorized=false;
+ const next=await go();expect(next.headers.get('location')).toBe('https://two.example/');
 });

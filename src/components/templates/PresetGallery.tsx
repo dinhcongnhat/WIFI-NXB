@@ -39,7 +39,7 @@ export default function PresetGallery({ templateName }: { templateName?: string 
         <h2 id="preset-gallery-title" className="text-lg font-semibold text-slate-900">Chọn một phong cách. Bắt đầu thiết kế.</h2>
         <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-500">Mỗi mẫu có đủ 4 màn hình và 3 kích thước thiết bị. Trang kết nối được bật sẵn; các bước bổ sung có thể bật trong trình thiết kế.</p>
       </div>
-      <span className="shrink-0 text-xs text-slate-500">5 mẫu có sẵn</span>
+      <span className="shrink-0 text-xs text-slate-500">{TEMPLATE_PRESETS.length} mẫu có sẵn</span>
     </div>
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
       {TEMPLATE_PRESETS.map(preset => <article key={preset.id} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
