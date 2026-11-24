@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { MikrotikSimpleQueue } from '@/types/mikrotik';
 import { formatBytes } from '@/lib/network/format';
+import { PageHeader } from '@/components/ui/operations';
 
 export default function MikrotikQueuesPage() {
   const [queues, setQueues] = useState<MikrotikSimpleQueue[]>([]);
@@ -182,24 +183,21 @@ export default function MikrotikQueuesPage() {
       </AnimatePresence>
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Quản lý băng thông (Simple Queues)</h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Giới hạn tốc độ Download / Upload theo địa chỉ IP hoặc dải mạng Subnet trên RouterOS
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader
+        eyebrow="MikroTik · Băng thông"
+        title="Quản lý băng thông"
+        description="Giới hạn tốc độ tải xuống, tải lên theo IP hoặc dải mạng."
+        actions={<><div className="flex items-center gap-3">
           <button
             onClick={() => void fetchQueues()}
             disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
+            className="ui-btn ui-btn-primary"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Làm mới
           </button>
-        </div>
-      </div>
+        </div></>}
+      />
 
       {error && (
         <div className="p-4 rounded-xl border border-red-200 bg-red-50 text-red-700 text-sm">
@@ -216,13 +214,13 @@ export default function MikrotikQueuesPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Tìm kiếm theo tên queue, IP target..."
-              className="w-64 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="w-64 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
 
           <button
             onClick={() => setAddModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm transition-all"
+            className="ui-btn ui-btn-primary"
           >
             <Plus size={14} /> Thêm giới hạn băng thông
           </button>
@@ -251,7 +249,7 @@ export default function MikrotikQueuesPage() {
                     <button
                       onClick={() => toggleQueue(item)}
                       disabled={actionLoading === item.id}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold transition-all ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold transition-all ${
                         item.disabled ? 'bg-slate-200 text-slate-600' : 'bg-emerald-100 text-emerald-800'
                       }`}
                     >
@@ -322,7 +320,7 @@ export default function MikrotikQueuesPage() {
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
                     placeholder="VD: limit-guest, pc-ke-toan..."
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-semibold focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-semibold focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -333,7 +331,7 @@ export default function MikrotikQueuesPage() {
                     value={form.target}
                     onChange={(e) => setForm({ ...form, target: e.target.value })}
                     placeholder="VD: 192.168.1.50/32 hoặc 10.10.1.0/24"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -343,7 +341,7 @@ export default function MikrotikQueuesPage() {
                     <select
                       value={form.maxUpload}
                       onChange={(e) => setForm({ ...form, maxUpload: e.target.value })}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-lg font-semibold focus:ring-2 focus:ring-emerald-500"
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg font-semibold focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="2M">2 Mbps</option>
                       <option value="5M">5 Mbps</option>
@@ -359,7 +357,7 @@ export default function MikrotikQueuesPage() {
                     <select
                       value={form.maxDownload}
                       onChange={(e) => setForm({ ...form, maxDownload: e.target.value })}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-lg font-semibold focus:ring-2 focus:ring-emerald-500"
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg font-semibold focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="5M">5 Mbps</option>
                       <option value="10M">10 Mbps</option>
@@ -379,7 +377,7 @@ export default function MikrotikQueuesPage() {
                     value={form.comment}
                     onChange={(e) => setForm({ ...form, comment: e.target.value })}
                     placeholder="VD: Giới hạn khách vãng lai"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -393,7 +391,7 @@ export default function MikrotikQueuesPage() {
                   <button
                     onClick={handleAddQueue}
                     disabled={actionLoading === 'add'}
-                    className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm"
+                    className="ui-btn ui-btn-primary"
                   >
                     Tạo Queue
                   </button>

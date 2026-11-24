@@ -2,7 +2,9 @@ import type {PrismaClient,Prisma} from '@prisma/client';
 const makeBreakId=()=>globalThis.crypto?.randomUUID?.()??`break-${Date.now()}-${Math.random().toString(36).slice(2,8)}`;
 export const MEETING_ROOM_SSID='WIFI PHÒNG HỌP';
 export const MEETING_DAILY_SSID='NXBST-2026';
-export const MEETING_ROOM_APS=[{mac:'a4:f8:ff:32:b4:b7',name:'PHÒNG HỌP T11 - 2'},{mac:'a4:f8:ff:32:c5:58',name:'PHÒNG HỌP T11 - 1'}] as const;
+// 17/11/2026: the room runs on T11-2 only (ch149/40 MHz); T11-1 (a4:f8:ff:32:c5:58)
+// is switched off and removed from the meeting AP group at the administrator's request.
+export const MEETING_ROOM_APS=[{mac:'a4:f8:ff:32:b4:b7',name:'PHÒNG HỌP T11 - 2'}] as const;
 export const MEETING_SUPPRESSED_APS=[{mac:'a4:f8:ff:32:d0:b0',name:'HL - T11'},{mac:'70:a7:41:eb:a1:49',name:'T11-P.TrưngBày'}] as const;
 export const meetingSettingsKey=(id:string)=>`attendance:meeting:${id}`;
 export interface MeetingBreak {id:string;startedAt:string;endedAt:string;durationMinutes:number}

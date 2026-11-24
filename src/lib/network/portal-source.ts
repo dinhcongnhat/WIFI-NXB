@@ -1,6 +1,6 @@
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {isIP} from 'node:net';
-import {CAPPORT_ORIGIN,resolveCapportSource,verifyCapportLease} from './capport-identity';
+import {CAPPORT_ORIGIN,allowedDhcpServers,leaseServer,resolveCapportSource,verifyCapportLease} from './capport-identity';
 import {CampaignHotspotError,normalizeMac,validMac} from './campaign-hotspot-policy';
 type Environment=Record<string,string|undefined>;
 const failure=(status:number,diagnosticCode='SOURCE_UNVERIFIED')=>Object.assign(new CampaignHotspotError('Không xác minh được nguồn kết nối WiFi. Vui lòng thử lại.',status),{diagnosticCode});
@@ -51,8 +51,9 @@ export async function assertPortalLeaseSource(source:string|null,mac:string,opti
  if(matches.length>1||matches.some(l=>l.status==='conflict'))throw failure(403,'DHCP_IP_CONFLICT');
  if(matches.length!==1)throw failure(403,'DHCP_LEASE_UNBOUND');
  const lease=matches[0];
- if(env.CAPPORT_DHCP_SERVER&&(lease['active-server']||lease.server)!==env.CAPPORT_DHCP_SERVER)throw failure(403,'DHCP_SERVER_MISMATCH');
+ const servers=allowedDhcpServers(env.CAPPORT_DHCP_SERVER);
+ if(servers.length&&!servers.includes(String(leaseServer(lease))))throw failure(403,'DHCP_SERVER_MISMATCH');
  if(normalizeMac(lease['active-mac-address']||lease['mac-address'])!==normalizeMac(mac))throw failure(403,'DHCP_IDENTITY_CHANGED');
- if(leases.filter(l=>l.status==='bound'&&normalizeMac(l['active-mac-address']||l['mac-address'])===normalizeMac(mac)).length>1)throw failure(403,'DHCP_MAC_CONFLICT');
+ if(leases.filter(l=>l.status==='bound'&&leaseServer(l)===leaseServer(lease)&&normalizeMac(l['active-mac-address']||l['mac-address'])===normalizeMac(mac)).length>1)throw failure(403,'DHCP_MAC_CONFLICT');
  try{verifyCapportLease(leases,source,normalizeMac(mac),env.CAPPORT_DHCP_SERVER);}catch{throw failure(403,'DHCP_LEASE_UNBOUND');}
 }

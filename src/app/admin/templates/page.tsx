@@ -27,6 +27,7 @@ import {
   Settings,
   Loader2,
 } from 'lucide-react';
+import { PageHeader } from '@/components/ui/operations';
 
 interface Template {
   id: string;
@@ -309,12 +310,12 @@ export default function TemplatesPage() {
 
   return (
     <div className="animate-fade-in">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Mẫu giao diện</h1>
-          <p className="text-slate-500 text-sm mt-1">Quản lý mẫu trang chào WiFi</p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader
+        eyebrow="Portal"
+        title="Mẫu giao diện"
+        description="Quản lý mẫu trang chào WiFi"
+        actions={
+          <>
           {!selectMode ? (
             <button
               disabled={!canOperate}
@@ -324,7 +325,7 @@ export default function TemplatesPage() {
                 setSelectedIds(new Set());
                 setMenuOpen(null);
               }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-white text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors text-sm font-medium"
+              className="ui-btn"
             >
               <CheckSquare className="w-4 h-4" />
               Chọn để xóa
@@ -333,7 +334,7 @@ export default function TemplatesPage() {
             <>
               <button
                 onClick={handleToggleSelectAll}
-                className="inline-flex items-center gap-2 px-4 py-2.5 bg-white text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors text-sm font-medium"
+                className="ui-btn"
               >
                 {templates.length > 0 && templates.every((item) => selectedIds.has(item.id)) ? (
                   <CheckSquare className="w-4 h-4 text-blue-600" />
@@ -348,7 +349,7 @@ export default function TemplatesPage() {
                 <button
                   disabled={!canOperate}
                   onClick={handleBulkDelete}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-red-500 text-white rounded-xl hover:bg-red-600 transition-colors text-sm font-medium shadow-sm"
+                  className="ui-btn ui-btn-danger"
                 >
                   <Trash2 className="w-4 h-4" />
                   Xóa ({selectedIds.size})
@@ -359,7 +360,7 @@ export default function TemplatesPage() {
                   setSelectMode(false);
                   setSelectedIds(new Set());
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2.5 bg-white text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors text-sm font-medium"
+                className="ui-btn"
               >
                 <X className="w-4 h-4" />
                 Hủy
@@ -369,13 +370,14 @@ export default function TemplatesPage() {
 
           <AdminMutationLink
             href="/admin/templates/new"
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors text-sm font-medium shadow-sm"
+            className="ui-btn ui-btn-primary"
           >
             <Plus className="w-4 h-4" />
             Tạo mẫu mới
           </AdminMutationLink>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <PresetGallery />
 
@@ -514,7 +516,7 @@ export default function TemplatesPage() {
                         }}
                         disabled={!canOperate || publishingId === template.id}
                         title={canOperate ? (template.status === 'published' ? 'Bấm để gỡ xuất bản' : 'Bấm để xuất bản ngay') : undefined}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md whitespace-nowrap transition-all active:scale-95 ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md whitespace-nowrap transition-all active:scale-95 ${
                           template.status === 'published'
                             ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60'
                             : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300'

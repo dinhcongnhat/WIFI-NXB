@@ -1,6 +1,8 @@
 "use client";
 import { DeviceIcon } from '@/components/network/DeviceIcon';
-import { SourceStamp } from "@/components/ui/operations";
+import { FreshnessStamp, KpiTile, PageHeader } from "@/components/ui/operations";
+import { Gauge } from "@/components/charts/Gauge";
+import { DeviceHistory } from "@/components/monitor/DeviceHistory";
 import { networkFetch } from "@/components/network/client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -9,8 +11,6 @@ import { motion } from "framer-motion";
 import {
   Activity,
   AlertCircle,
-  ArrowDownRight,
-  ArrowUpRight,
   CheckCircle,
   Globe,
   Radio,
@@ -183,51 +183,6 @@ function MiniBarList({
   );
 }
 
-function StatCard({
-  label,
-  value,
-  hint,
-  icon: Icon,
-  tone,
-  sampledAt,
-}: {
-  label: string;
-  value: string;
-  hint: string;
-  icon: React.ComponentType<{ className?: string }>;
-  tone: "indigo" | "blue" | "emerald" | "amber" | "rose";
-  sampledAt?: Date | null;
-}) {
-  const toneMap = {
-    indigo: "bg-slate-50 text-slate-600",
-    blue: "bg-slate-50 text-slate-600",
-    emerald: "bg-slate-50 text-slate-600",
-    amber: "bg-slate-50 text-slate-600",
-    rose: "bg-slate-50 text-slate-600",
-  };
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="rounded-xl border border-slate-200 bg-white p-5 "
-    >
-      <div
-        className={`mb-5 flex h-12 w-12 items-center justify-center rounded-2xl ${toneMap[tone]}`}
-      >
-        <Icon className="h-6 w-6" />
-      </div>
-      <p className="text-3xl font-semibold text-slate-900">{value}</p>
-      <p className="mt-1 text-sm font-semibold text-slate-500">{label}</p>
-      <p className="mt-5 border-t border-slate-100 pt-4 text-xs font-semibold text-slate-500">
-        {hint}
-      </p>
-      <div className="mt-2">
-        <SourceStamp source="UniFi" sampledAt={sampledAt?.toISOString()} />
-      </div>
-    </motion.div>
-  );
-}
 
 export default function UnifiDashboardPage() {
   const [data, setData] = useState<UnifiOverviewData | null>(null);
@@ -402,93 +357,27 @@ export default function UnifiDashboardPage() {
           {data.warnings.join(" · ")}
         </p>
       ) : null}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-3xl font-semibold text-slate-900">
-            Báo cáo UniFi
-          </h1>
-          <div className="mt-2 flex flex-wrap items-center gap-3 text-sm font-semibold text-slate-500">
-            <span>{data?.connection.controllerUrl}</span>
-            <span className="inline-flex items-center gap-2 text-emerald-600">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              Site {data?.connection.site || "default"}
-            </span>
-            <span>
-              Cập nhật:{" "}
-              {lastRefresh ? lastRefresh.toLocaleString("vi-VN") : "-"}
-            </span>
-          </div>
-        </div>
+      <PageHeader
+        eyebrow="UniFi · Mạng không dây"
+        title="Tổng quan UniFi"
+        description={`${data?.connection.controllerUrl || 'Controller'} · site ${data?.connection.site || 'default'}`}
+        actions={<>
+          <FreshnessStamp source="UniFi" at={lastRefresh?.toISOString()} staleAfter={60} />
+          <button type="button" onClick={fetchData} disabled={loading} className="ui-btn"><RefreshCw className={loading ? 'animate-spin' : ''} />Làm mới</button>
+          <Link href="/admin/unifi/settings" className="ui-btn ui-btn-primary"><Settings />Cấu hình</Link>
+        </>}
+      />
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            onClick={fetchData}
-            disabled={loading}
-            className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700  transition hover:bg-slate-50 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            Làm mới
-          </button>
-          <Link
-            href="/admin/unifi/settings"
-            className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white  transition hover:bg-blue-700"
-          >
-            <Settings className="h-4 w-4" />
-            Cấu hình
-          </Link>
-        </div>
-      </div>
+      <section aria-label="Chỉ số chính" className="ui-grid-auto" style={{ ['--min' as any]: '170px' }}>
+        <Gauge label="Thiết bị trực tuyến" value={totalDevices ? (onlineDevices / totalDevices) * 100 : null} display={totalDevices ? String(onlineDevices) : '—'} unit={totalDevices ? `/${totalDevices}` : ''} higherIsBetter warn={95} crit={80} state={totalDevices ? (totalDevices - onlineDevices ? `${totalDevices - onlineDevices} thiết bị ngoại tuyến` : 'Tất cả trực tuyến') : 'Chưa có thiết bị'} />
+        <KpiTile label="Client đang kết nối" value={formatNumber(totalClients)} sub={`${formatNumber(wirelessClients)} WiFi · ${formatNumber(wiredClients)} có dây`} />
+        <KpiTile label="SSID đang phát" value={String(activeSsids)} unit={`/${totalSsids}`} sub={`${formatNumber(guestClients)} client khách`} />
+        <KpiTile label="Cảnh báo" value={formatNumber(data?.alerts.length || 0)} tone={criticalAlerts > 0 ? 'crit' : (data?.alerts.length || 0) > 0 ? 'warn' : 'ok'} sub={`${formatNumber(criticalAlerts)} nghiêm trọng`} />
+        <KpiTile label="Tổng nhận (RX)" value={formatBytes(totalRx)} sub={clientsRx > 0 ? 'Cộng dồn từ client' : 'Cộng dồn từ AP'} />
+        <KpiTile label="Tổng gửi (TX)" value={formatBytes(totalTx)} sub={clientsTx > 0 ? 'Cộng dồn từ client' : 'Cộng dồn từ AP'} />
+      </section>
 
-      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-6">
-        <StatCard
-          sampledAt={lastRefresh}
-          label="Thiết bị Online"
-          value={`${onlineDevices}/${totalDevices}`}
-          hint="Lấy trực tiếp từ stat/device"
-          icon={Server}
-          tone="indigo"
-        />
-        <StatCard
-          sampledAt={lastRefresh}
-          label="Client kết nối"
-          value={formatNumber(totalClients)}
-          hint={`${formatNumber(wirelessClients)} WiFi / ${formatNumber(wiredClients)} wired`}
-          icon={Users}
-          tone="blue"
-        />
-        <StatCard
-          sampledAt={lastRefresh}
-          label="SSID Active"
-          value={`${activeSsids}/${totalSsids}`}
-          hint={`${formatNumber(guestClients)} client guest`}
-          icon={Radio}
-          tone="emerald"
-        />
-        <StatCard
-          sampledAt={lastRefresh}
-          label="Cảnh báo"
-          value={formatNumber(data?.alerts.length || 0)}
-          hint={`${formatNumber(criticalAlerts)} critical`}
-          icon={AlertCircle}
-          tone={criticalAlerts > 0 ? "rose" : "amber"}
-        />
-        <StatCard
-          sampledAt={lastRefresh}
-          label="Tổng RX (nhận)"
-          value={formatBytes(totalRx)}
-          hint={clientsRx > 0 ? "UniFi · rxBytes từ client" : "UniFi · rxBytes từ phía AP"}
-          icon={ArrowUpRight}
-          tone="emerald"
-        />
-        <StatCard
-          sampledAt={lastRefresh}
-          label="Tổng TX (gửi)"
-          value={formatBytes(totalTx)}
-          hint={clientsTx > 0 ? "UniFi · txBytes từ client" : "UniFi · txBytes từ phía AP"}
-          icon={ArrowDownRight}
-          tone="rose"
-        />
-      </div>
+      <DeviceHistory kinds={["controller"]} title="Controller · 24 giờ" />
 
       <div className="grid gap-6 xl:grid-cols-3">
         <section className="rounded-xl border border-slate-200 bg-white p-5 ">
@@ -630,7 +519,7 @@ export default function UnifiDashboardPage() {
                     <td className="px-5 py-4">
                       <div className="flex items-center gap-3">
                         <DeviceIcon device={{ type: device.type, name: device.name || "Unnamed", meta: { provider: "unifi", model: device.model } }} size={36} fallback={<Server className="h-8 w-8 text-slate-500" />} />
-                        <div><p className="text-[15px] font-semibold text-slate-900">{device.name || "Unnamed"}</p>
+                        <div><p className="text-base font-semibold text-slate-900">{device.name || "Unnamed"}</p>
                         <p className="font-mono text-xs text-slate-500">{device.mac}</p></div>
                       </div>
                     </td>
@@ -836,7 +725,7 @@ export default function UnifiDashboardPage() {
                     <td className="px-5 py-4">
                       <div className="flex items-center gap-3">
                         <DeviceIcon device={{ type: "client", name: client.hostname || "Unknown", meta: { hostname: client.hostname } }} size={36} fallback={<Users className="h-8 w-8 text-slate-500" />} />
-                        <div><p className="text-[15px] font-semibold text-slate-900">{client.hostname || "Unknown"}</p>
+                        <div><p className="text-base font-semibold text-slate-900">{client.hostname || "Unknown"}</p>
                         <p className="font-mono text-xs text-slate-500">{client.mac}</p></div>
                       </div>
                     </td>

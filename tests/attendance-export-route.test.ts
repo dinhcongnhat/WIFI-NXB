@@ -25,7 +25,7 @@ describe('attendance Excel export response', () => {
     expect(disposition).toContain("filename*=UTF-8''%C4%90i%E1%BB%83m%20danh");
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(await response.arrayBuffer());
-    expect(workbook.worksheets.map(sheet => sheet.name)).toEqual(['Điểm danh', 'Chi tiết kỹ thuật', 'Lịch sử ra vào', 'Nhật ký']);
-    expect(workbook.worksheets[0].getCell('G5').value).toContain('PHÒNG HỌP T11 - 2');
+    expect(workbook.worksheets.map(sheet => sheet.name)).toEqual(['Điểm danh', 'Chi tiết kỹ thuật', 'Lịch sử ra vào', 'Nhật ký', 'Thông tin buổi họp']);
+    expect(JSON.stringify(workbook.getWorksheet('Thông tin buổi họp')!.getSheetValues())).toContain('PHÒNG HỌP T11 - 2');
   });
 });

@@ -79,8 +79,11 @@ services:
       - ./monitoring/syslog-ng.conf:/etc/syslog-ng/syslog-ng.conf:ro
       - network-syslog:/var/log/network
     networks: [monitoring]
+  # The backend container runs the collector (src/instrumentation.ts) since 2026-11-23.
+  # Running this service as well makes two collectors compete for the lease; it only
+  # starts with the explicit "standalone-collector" profile.
   monitor-collector:
-    profiles: [monitoring]
+    profiles: [standalone-collector]
     build: {context: ., dockerfile: Dockerfile}
     restart: unless-stopped
     mem_limit: 384m

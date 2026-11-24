@@ -11,7 +11,9 @@ import { AttendanceSessionDto } from '@/types/attendance';
 import { meetingAttendanceComplete } from './meeting-access-policy';
 
 type RuntimeDb = Pick<PrismaClient, 'attendanceSession' | 'attendanceRegistration' | 'campaign' | 'template'> & Partial<Pick<PrismaClient,'systemSetting'>>;
-export interface NetworkContext { ssid?: string; apMac?: string; mac?: string; sessionId?: string; campaignId?: string; templateId?: string; unifiSite?: string; device?: DeviceVariant }
+/** `gateway` is the MikroTik Hotspot server that identified the device. Its VLAN is
+ * the location proof, so meeting AP targets are satisfied without an AP MAC. */
+export interface NetworkContext { ssid?: string; apMac?: string; mac?: string; sessionId?: string; campaignId?: string; templateId?: string; unifiSite?: string; device?: DeviceVariant; gateway?: string }
 export function cleanMac(value: unknown): string { return typeof value === 'string' ? value.trim().toLowerCase().replace(/-/g, ':') : ''; }
 export class PortalContextError extends Error {}
 export function parseDevice(value: unknown): DeviceVariant {
@@ -45,7 +47,7 @@ export async function resolveAttendanceContext(db: RuntimeDb, context: NetworkCo
     const targets = Array.isArray(session.targetApMacs) ? session.targetApMacs.filter((item): item is string => typeof item === 'string').map(cleanMac) : [];
     return session.ssid.trim() === ssid && ['ACTIVE','READY'].includes(session.status) && Number.isFinite(new Date(session.startTime).getTime()) && new Date(session.endTime) > now
       && (!context.unifiSite || session.unifiSite === context.unifiSite)
-      && (targets.length === 0 || (!!apMac && targets.includes(apMac)));
+      && (targets.length === 0 || !!context.gateway || (!!apMac && targets.includes(apMac)));
   });
   const enabled = (await Promise.all(matches.map(async session => ({session,settings:await readMeetingSettings(db,session.id)}))))
     .filter(item=>item.settings.attendanceEnabled)
@@ -57,6 +59,15 @@ export async function resolveAttendanceSession(db: RuntimeDb, context: NetworkCo
   return (await resolveAttendanceContext(db, context, now)).session;
 }
 /** Shared query for both controller ownership and signed portal resolution; AP scope belongs to attendance only. */
+/** A managed meeting created without an explicit campaign still owns its room
+ * SSID: when exactly one ordinary campaign targets the same SSID and site, treat
+ * it as the linked campaign so the meeting shadows it instead of both matching
+ * (ambiguous WLAN -> guest policy never adopted -> room WiFi never enabled). */
+async function inferMeetingRoomCampaign(db:RuntimeDb,session:{ssid:string;unifiSite:string}){
+  const candidates=await db.campaign.findMany({where:{ssid:session.ssid.trim()},include:{template:{include:{publishedRevision:true}}},take:10});
+  const same=candidates.filter(c=>c.ssid.trim()===session.ssid.trim()&&(c.unifiSite||'default')===session.unifiSite);
+  return same.length===1?same[0]:null;
+}
 export async function readEffectiveMeetingCampaigns(db: RuntimeDb, now = new Date(), context?: NetworkContext) {
   const ssid=context?.ssid?.trim();
   const sessions=await db.attendanceSession.findMany({
@@ -67,7 +78,7 @@ export async function readEffectiveMeetingCampaigns(db: RuntimeDb, now = new Dat
     if(ssid && session.ssid.trim()!==ssid || context?.unifiSite && session.unifiSite!==context.unifiSite)return null;
     const settings=await readMeetingSettings(db,session.id);
     if(!settings.manageRoomWifi || !settings.attendanceEnabled)return null;
-    const linked=session.campaign || (session.campaignId ? await db.campaign.findUnique({where:{id:session.campaignId},include:{template:{include:{publishedRevision:true}}}}):null);
+    const linked=session.campaign || (session.campaignId ? await db.campaign.findUnique({where:{id:session.campaignId},include:{template:{include:{publishedRevision:true}}}}):await inferMeetingRoomCampaign(db,session));
     let template=session.template || (session.templateId ? await db.template.findUnique({where:{id:session.templateId},include:{publishedRevision:true}}):null);
     if(!template?.publishedRevision)template=linked?.template || null;
     return createMeetingCampaign(session,settings,template,linked,now,resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL));
@@ -134,12 +145,12 @@ export async function resolvePortalRuntime(db: RuntimeDb, context: NetworkContex
   const isGuest=!isAlreadyRegistered&&!!attendanceSession&&await hasMeetingGuestAdmission(attendanceSession.id,cleanMac(context.mac));
   const effectiveTemplateId = template?.id || null;
   const publishedRevisionId = revision ? revision.id : null;
-  const resetEpoch=context.unifiSite&&campaign?.id?await campaignResetEpoch(db,campaign.id,cleanMac(context.mac)):'';
-  const portalSessionId = makePortalSessionId({ ...(resetEpoch?{resetEpoch}:{}),device, ssid: context.ssid?.trim() || '', apMac: cleanMac(context.apMac), mac: cleanMac(context.mac), unifiSite: context.unifiSite || '', attendanceSessionId: attendanceSession?.id || '', templateId: effectiveTemplateId || '', revisionId: publishedRevisionId || '', campaignId: campaign?.id || '' });
+  const resetEpoch=(context.unifiSite||context.gateway)&&campaign?.id?await campaignResetEpoch(db,campaign.id,cleanMac(context.mac)):'';
+  const portalSessionId = makePortalSessionId({ ...(resetEpoch?{resetEpoch}:{}),...(context.gateway?{gateway:context.gateway}:{}),device, ssid: context.ssid?.trim() || '', apMac: cleanMac(context.apMac), mac: cleanMac(context.mac), unifiSite: context.unifiSite || '', attendanceSessionId: attendanceSession?.id || '', templateId: effectiveTemplateId || '', revisionId: publishedRevisionId || '', campaignId: campaign?.id || '' });
   const attendanceScopeExcluded=!!campaign && 'meetingSessionId' in campaign && !attendanceSession && !attendance.ambiguous && !meetingConflict;
   return { attendanceSession, attendanceAmbiguous: attendance.ambiguous || meetingConflict || invalidMeetingTemplate, attendanceScopeExcluded, strictMeetingAttendanceRequired, isGuest, device, campaign, template, layout, isAlreadyRegistered, effectiveTemplateId, publishedRevisionId, portalSessionId };
 }
-interface PortalContext { resetEpoch?:string;device: DeviceVariant; ssid: string; apMac: string; mac: string; unifiSite: string; attendanceSessionId: string; templateId: string; revisionId: string; campaignId: string }
+interface PortalContext { resetEpoch?:string;gateway?:string;device: DeviceVariant; ssid: string; apMac: string; mac: string; unifiSite: string; attendanceSessionId: string; templateId: string; revisionId: string; campaignId: string }
 function signature(value: string): string { return createHmac('sha256', signingSecret()).update(value).digest('base64url'); }
 function makePortalSessionId(context: PortalContext): string {
   const payload = Buffer.from(JSON.stringify(context)).toString('base64url');
@@ -153,14 +164,14 @@ export function readPortalSessionId(value: unknown): PortalContext | null {
     const expected = signature(payload);
     if (expected.length !== supplied.length || !timingSafeEqual(Buffer.from(expected), Buffer.from(supplied))) return null;
     const context = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return ['ssid', 'apMac', 'mac', 'unifiSite', 'attendanceSessionId', 'templateId', 'revisionId', 'campaignId'].every(key => typeof context[key] === 'string') && DEVICE_KEYS.includes(context.device) && (context.resetEpoch===undefined||typeof context.resetEpoch==='string'&&/^[a-zA-Z\d_-]{1,100}$/.test(context.resetEpoch)) ? context : null;
+    return ['ssid', 'apMac', 'mac', 'unifiSite', 'attendanceSessionId', 'templateId', 'revisionId', 'campaignId'].every(key => typeof context[key] === 'string') && DEVICE_KEYS.includes(context.device) && (context.resetEpoch===undefined||typeof context.resetEpoch==='string'&&/^[a-zA-Z\d_-]{1,100}$/.test(context.resetEpoch)) && (context.gateway===undefined||typeof context.gateway==='string'&&/^[\w.-]{1,64}$/.test(context.gateway)) ? context : null;
   } catch { return null; }
 }
 export async function resolvePortalAccess(db: RuntimeDb, context: NetworkContext, portalSessionId?: unknown) {
   if (!portalSessionId) return resolvePortalRuntime(db, context);
   const signed = readPortalSessionId(portalSessionId);
-  if (!signed || (context.device && parseDevice(context.device) !== signed.device) || cleanMac(context.mac) !== signed.mac || (context.ssid && context.ssid.trim() !== signed.ssid) || (context.apMac && cleanMac(context.apMac) !== signed.apMac) || (context.unifiSite && context.unifiSite !== signed.unifiSite)) return null;
-  const runtime = await resolvePortalRuntime(db, { device: signed.device, ssid: signed.ssid, apMac: signed.apMac, mac: signed.mac, unifiSite: signed.unifiSite, sessionId: signed.attendanceSessionId, campaignId: signed.campaignId });
+  if (!signed || (context.device && parseDevice(context.device) !== signed.device) || cleanMac(context.mac) !== signed.mac || (context.ssid && context.ssid.trim() !== signed.ssid) || (context.apMac && cleanMac(context.apMac) !== signed.apMac) || (context.unifiSite && context.unifiSite !== signed.unifiSite) || (context.gateway !== undefined && context.gateway !== (signed.gateway ?? ''))) return null;
+  const runtime = await resolvePortalRuntime(db, { device: signed.device, ssid: signed.ssid, apMac: signed.apMac, mac: signed.mac, unifiSite: signed.unifiSite, sessionId: signed.attendanceSessionId, campaignId: signed.campaignId, ...(signed.gateway?{gateway:signed.gateway}:{}) });
   return runtime.portalSessionId === portalSessionId ? runtime : null;
 }
 export function requiresSignedPortalSession(runtime: Awaited<ReturnType<typeof resolvePortalRuntime>>): boolean {

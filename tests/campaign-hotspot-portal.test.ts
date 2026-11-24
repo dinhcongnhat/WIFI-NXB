@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {resetSharedCaches} from '@/lib/network/shared-cache-registry';
 import { NextRequest } from 'next/server';
 const m = vi.hoisted(()=>({
   hints:vi.fn(), callbackSsid:vi.fn(), apRead:vi.fn(), resolve:vi.fn(), request:vi.fn(), authorize:vi.fn(), watched:vi.fn(), lockSet:vi.fn(), lockEval:vi.fn(),
@@ -35,7 +36,7 @@ beforeEach(()=>{
   m.db.campaign.findMany.mockResolvedValue([campaign]);m.db.campaign.findFirst.mockResolvedValue(campaign);m.db.attendanceSession.findMany.mockResolvedValue([]);m.db.template.findUnique.mockResolvedValue(template);
   m.watched.mockResolvedValue(true);
   m.db.systemSetting.findUnique.mockImplementation(async({where}:any)=>where.key==='campaignHotspot:owned:conn:s1'?ownedRecord():null);m.lockSet.mockResolvedValue('OK');m.lockEval.mockResolvedValue(1);
-  m.request.mockImplementation(async(path:string)=>({data:path==='stat/guest'?[nativeGuest()]:path==='stat/sta'?[{...client,authorized}]:path==='rest/wlanconf'?[wlan]:path==='stat/device'?[{type:'uap',state:1,mac:ap,ip:'192.168.0.80'}]:path==='get/setting'?[{key:'guest_access',portal_enabled:true,auth:'custom',custom_ip:'192.168.1.253'},{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]:[]}));
+  m.request.mockImplementation(async(path:string)=>({data:path==='stat/guest'?[nativeGuest()]:path==='stat/sta'?[{...client,authorized}]:path==='rest/wlanconf'?[{...wlan}]:path==='stat/device'?[{type:'uap',state:1,mac:ap,ip:'192.168.0.80'}]:path==='get/setting'?[{key:'guest_access',portal_enabled:true,auth:'custom',custom_ip:'192.168.1.253'},{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]:[]}));
   m.apRead.mockImplementation(async()=>({mac:ap,guestAuthorizedMacs:authorized?[mac]:[],vap_table:[{id:'w1',essid:'Open',up:true,state:'RUN',sta_table:(await m.request('stat/sta')).data.filter((s:any)=>s.ap_mac===ap&&s.essid==='Open').map((s:any)=>({mac:s.mac,authorized:s.authorized}))}]}));
   m.authorize.mockImplementation(async(_mac:string,minutes:number)=>{nativeEnd=Date.now()+minutes*60000;authorized=true;return true;});
 });
@@ -87,8 +88,8 @@ describe('UniFi external portal and signed authorization',()=>{
   it('waits for roaming AP evidence, rejects secured/expired campaigns and failed controller readback',async()=>{
     const token=await session();
     client.ap_mac='22:22:33:44:55:66';expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(202);expect(m.authorize).not.toHaveBeenCalled();
-    client.ap_mac=ap;wlan.security='wpapsk';expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(403);
-    wlan.security='open';m.db.campaign.findMany.mockResolvedValue([]);expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(403);
+    client.ap_mac=ap;wlan.security='wpapsk';resetSharedCaches();/* WLAN config change observed after the cache window */expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(403);
+    wlan.security='open';resetSharedCaches();m.db.campaign.findMany.mockResolvedValue([]);expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(403);
     m.db.campaign.findMany.mockResolvedValue([{...campaign,endTime:new Date(Date.now()-1)}]);expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(403);
     m.db.campaign.findMany.mockResolvedValue([campaign]);m.authorize.mockResolvedValue(false);expect((await login(request('/api/login',{mac,portalSessionId:token}))).status).toBe(502);
   });
@@ -192,7 +193,7 @@ it('cannot request exemption through query parameters or without live network id
  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1&bypass=true`));expect((await response.json()).data.bypass).toBeUndefined();expect(m.authorize).not.toHaveBeenCalled();
 });
 it('renders the published portal immediately while the station is pending, without authorizing it',async()=>{
- m.request.mockImplementation(async(path:string)=>({data:path==='stat/guest'?[nativeGuest()]:path==='stat/sta'?[]:path==='rest/wlanconf'?[wlan]:[{key:'guest_access',portal_enabled:true,auth:'custom',custom_ip:'192.168.1.253'}]}));
+ m.request.mockImplementation(async(path:string)=>({data:path==='stat/guest'?[nativeGuest()]:path==='stat/sta'?[]:path==='rest/wlanconf'?[{...wlan}]:[{key:'guest_access',portal_enabled:true,auth:'custom',custom_ip:'192.168.1.253'}]}));
  const response=await portal(request(`/api/portal?mac=${mac}&ssid=Open&apMac=${ap}&unifiSite=s1`));expect(response.status).toBe(200);const data=(await response.json()).data;expect(data.layout).toBeTruthy();expect(data.connectionPending).toBe(true);expect(m.authorize).not.toHaveBeenCalled();
 });
 it('invalidates a portal token after Reset WiFi and requires a fresh explicit connect',async()=>{
@@ -272,6 +273,9 @@ describe('ordinary active session roaming',()=>{
 
 describe('a popup kept open during a same-WLAN roam',()=>{
  function roam(next:string){
+  // The fixture adds a destination AP to the controller device list; configuration
+  // reads are cached for a few seconds, so model that window as elapsed.
+  resetSharedCaches();
   client.ap_mac=next;client.wlanconf_id='w1';const prior=m.request.getMockImplementation()!;
   m.request.mockImplementation(async(path:string)=>path==='stat/device'?{data:[{type:'uap',state:1,mac:ap,ip:'192.168.0.80'},{type:'uap',state:1,mac:next,ip:'192.168.0.81'}]}:prior(path));
   m.apRead.mockImplementation(async(input:any)=>({mac:input.apMac,guestAuthorizedMacs:authorized?[mac]:[],vap_table:[{id:'w1',essid:'Open',up:true,state:'RUN',sta_table:input.apMac===next?[{mac,authorized}]:[]}]}));

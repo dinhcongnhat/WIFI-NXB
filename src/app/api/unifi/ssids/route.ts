@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { resolveConnection } from '@/lib/network/connections';
+import { isGatewaySsid } from '@/lib/network/hotspot-gateway';
 import { handlePortalSsidCreate } from '@/lib/network/ssid-portal-route';
 import { legacyMutation } from '@/lib/network/legacy-mutation';
 import { withPermission } from '@/lib/api-access';
@@ -97,6 +98,11 @@ export const POST = withPermission('operate', async (req: NextRequest) => {
   if (body.id && (body.action === 'enable' || body.action === 'update')) {
     const connection = await resolveConnection('UNIFI', req);
     const client = await getUnifiClientFromRequest(req);
+    if (body.action === 'update' && (body.isGuest === true || body.is_guest === true)) {
+      await client.login();
+      const target = await client.getSsidById(body.id);
+      if (target && isGatewaySsid(target.name)) return NextResponse.json({success:false,error:'SSID này đang chạy qua MikroTik Hotspot; không bật mạng khách UniFi cho SSID này.'},{status:400});
+    }
     const operations = await prisma.systemSetting.findMany({where:{key:{startsWith:`ssidPortal:create:${connection.id}:${client.getSiteId()}:`}}});
     const operation = operations.map(row => row.value as Record<string, any>).find(value => value.wlanConfId === body.id);
     if (operation && operation.status !== 'ready' && (body.action === 'enable' || body.enabled === true)) return NextResponse.json({success:false,error:'Portal của SSID này chưa sẵn sàng. Hãy lưu lại yêu cầu tạo SSID với cùng cấu hình để hoàn tất trước khi phát sóng.',portal:{status:operation.status,campaignId:operation.campaignId,wlanConfId:operation.wlanConfId,requestId:operation.requestId}},{status:409});

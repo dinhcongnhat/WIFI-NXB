@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { MediaLibrary, MediaUploadField } from '@/components/media';
 import type { MediaFolderItem } from '@/components/media/MediaPicker';
+import { PageHeader } from '@/components/ui/operations';
 
 export default function MediaPage() {
   const { canOperate } = useAuth();
@@ -25,12 +26,11 @@ export default function MediaPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Thư viện Tài nguyên & Media</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Quản lý hình ảnh, banner, bìa sách, logo và video theo từng Thư mục (Folder). Các tài nguyên đang được sử dụng trong mẫu Portal sẽ được bảo vệ khỏi thao tác xóa nhầm.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Thư viện"
+        title="Thư viện Tài nguyên & Media"
+        description="Ảnh, banner, logo và video theo thư mục. Tài nguyên đang dùng trong mẫu được khóa xóa."
+      />
       {canOperate && (
         <MediaUploadField
           label={`Tải tài nguyên mới lên thư mục: ${activeFolderName} (Tối đa 50MB cho ảnh, 1GB cho video)`}

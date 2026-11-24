@@ -16,6 +16,9 @@ export async function runCampaignRoamingTick():Promise<void>{
  if(process.env.CAMPAIGN_HOTSPOT_ENABLED!=='true'||process.env.APP_SERVER_MODE!=='backend')return;
  const startedAt=Date.now();let restored=0,pending=0,failed=0,considered=0,audited=0,observerReads=0,observerFailed=0,observedStations=0,recoveryAttempted=0,discoveryWaiting=0,discoveryNudged=0;
  try{
+  // Every guest SSID is on the MikroTik Hotspot gateway: no UniFi guest grant to roam or
+  // resume, so do not poll the controller every 2 s. Rollback to UniFi resumes this worker.
+  if(!(await effectiveHotspotCampaigns()).length){await redis.set(CAMPAIGN_ROAMING_STATUS_KEY,JSON.stringify({status:'idle',lastRunAt:new Date().toISOString(),reason:'no-unifi-guest-campaign'}),'EX',60);return;}
   const connection=await resolveConnection('UNIFI');
   for(const site of configuredHotspotSites(connection)){
    const client=hotspotClient(connection,site);

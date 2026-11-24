@@ -5,10 +5,11 @@ export function controllerWlanId(vap:Vap):string|undefined {
  const id=vap.wlanconf_id??vap.id;return typeof id==='string'&&id? id:undefined;
 }
 /** Join fresh authenticated AP evidence to controller configuration by BSSID, never SSID alone. */
-export function mappedGuestWlan(vap:Vap,controllerVaps:unknown):string|null {
+/** `anyWlan`: MikroTik Hotspot SSIDs are not UniFi guest WLANs; same BSSID join, no guest flag. */
+export function mappedGuestWlan(vap:Vap,controllerVaps:unknown,anyWlan=false):string|null {
  if(!Array.isArray(controllerVaps))return null;
  const matches=controllerVaps.filter((v:Vap)=>{
-  if(!v||v.is_guest!==true||v.essid!==vap.essid||!controllerWlanId(v))return false;
+  if(!v||(!anyWlan&&v.is_guest!==true)||v.essid!==vap.essid||!controllerWlanId(v))return false;
   if(vap.wlanconf_id&&vap.wlanconf_id!==controllerWlanId(v))return false;
   if(validMac(vap.bssid)&&validMac(v.bssid))return normalizeMac(vap.bssid)===normalizeMac(v.bssid)&&(v.id===undefined||vap.id===undefined||v.id===vap.id);
   // Legacy firmware reports the global WLAN identity directly. Local slot ids are insufficient.

@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { api } from "@/lib/api";
-import { SourceStamp } from "@/components/ui/operations";
+import { SourceStamp, PageHeader } from "@/components/ui/operations";
 
 interface DashboardData {
   stats: {
@@ -149,20 +149,21 @@ export default function DashboardPage() {
 
   return (
     <div className="admin-dashboard">
-      <div className="admin-page-heading">
-        <div>
-          <h1>Tổng quan</h1>
-          <p>Theo dõi chiến dịch và hoạt động truy cập WiFi.</p>
-        </div>
-        <button
-          onClick={() => void fetchData()}
-          className="admin-button"
-          disabled={loading}
-        >
-          <RefreshCw aria-hidden="true" />
-          {loading ? "Đang cập nhật…" : "Làm mới"}
-        </button>
-      </div>
+      <PageHeader
+        eyebrow="Bảng điều hành"
+        title="Tổng quan"
+        description="Theo dõi chiến dịch và hoạt động truy cập WiFi."
+        actions={
+          <button
+            onClick={() => void fetchData()}
+            className="ui-btn"
+            disabled={loading}
+          >
+            <RefreshCw aria-hidden="true" size={16} />
+            {loading ? "Đang cập nhật…" : "Làm mới"}
+          </button>
+        }
+      />
       {error && (
         <div className="admin-error admin-error-banner" role="alert">
           <AlertCircle aria-hidden="true" />

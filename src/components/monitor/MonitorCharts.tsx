@@ -29,7 +29,7 @@ echarts.use([
   CanvasRenderer,
 ]);
 import { formatTrafficRate as formatRate, trafficDirection } from "./chart-format";
-const colors = ["#2563eb", "#64748b", "#93c5fd"];
+import { useChartTheme } from "@/components/charts/chart-theme";
 export function ChartPanel({
   title,
   children,
@@ -55,11 +55,11 @@ export function ChartPanel({
   return (
     <section
       style={{ order }}
-      className="min-w-0 rounded-lg border border-slate-200 bg-white p-5 "
+      className="ui-panel min-w-0 p-5"
     >
-      <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+      <h3 className="text-base font-semibold text-ink-900">{title}</h3>
       {children}
-      <p className="mt-3 text-xs text-slate-500">
+      <p className="mt-3 text-xs text-ink-500">
         {source || "Khoảng trống biểu thị mẫu bị thiếu"}
       </p>
     </section>
@@ -78,6 +78,7 @@ export function TimeChart({
   area?: boolean;
   compact?: boolean;
 }) {
+  const theme = useChartTheme();
   const chartRef = useRef<ReturnType<
     ReactEChartsCore["getEchartsInstance"]
   > | null>(null);
@@ -112,12 +113,15 @@ export function TimeChart({
   );
   const option = {
     animation: false,
-    color: colors,
-    textStyle: { fontFamily: "Inter, sans-serif", fontSize: 12 },
+    color: theme.series,
+    textStyle: { fontFamily: "Inter, sans-serif", fontSize: 12, color: theme.text },
     grid: compact ? { left: 42, right: 12, top: 76, bottom: 45 } : { left: 12, right: 20, top: 48, bottom: 65, containLabel: true },
     tooltip: {
       renderMode: "richText",
       trigger: "axis",
+      backgroundColor: theme.tooltipBg,
+      borderWidth: 0,
+      textStyle: { color: theme.tooltipText, fontSize: 12 },
       formatter: (params: any[]) => {
         if (!params?.length) return "";
         return [
@@ -141,7 +145,7 @@ export function TimeChart({
     legend: {
       type: "scroll",
       top: compact ? 0 : 5,
-      textStyle: { color: "#475569", fontSize: compact ? 11 : 12 },
+      textStyle: { color: theme.text, fontSize: 12 },
       formatter: (name: string) => {
         if (compact) return name;
         const row = rows.find((s) => (s.label || s.data.metric) === name);
@@ -156,9 +160,9 @@ export function TimeChart({
       max: recordedTimes.length ? recordedTimes[recordedTimes.length - 1] + (singleTime ? 30000 : 0) : undefined,
       splitNumber: compact ? 3 : 5,
       axisLabel: {
-        color: "#64748b",
+        color: theme.muted,
         hideOverlap: true,
-        fontSize: compact ? 11 : 12,
+        fontSize: 12,
         formatter: (value: number) => compact
           ? new Date(value).toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", second: "2-digit" })
           : new Date(value).toLocaleString("vi-VN", {
@@ -169,20 +173,20 @@ export function TimeChart({
             minute: "2-digit",
           }),
       },
-      axisLine: { lineStyle: { color: "#e2e8f0" } },
+      axisLine: { lineStyle: { color: theme.axis } },
     },
     yAxis: {
       type: "value",
       name: unit === "bit/s" ? "bps" : unit,
       axisLabel: {
-        color: "#64748b",
+        color: theme.muted,
         ...(unit === "bit/s" ? { formatter: formatRate } : {}),
       },
-      splitLine: { lineStyle: { color: "#f1f5f9" } },
+      splitLine: { lineStyle: { color: theme.grid } },
     },
     dataZoom: compact ? [{ type: "inside", filterMode: "none" }] : [
       { type: "inside", filterMode: "none" },
-      { type: "slider", height: 16, bottom: 5, borderColor: "#e2e8f0" },
+      { type: "slider", height: 16, bottom: 5, borderColor: theme.axis },
     ],
     series: rows.map((s, i) => ({
       name: s.label || s.data.metric,
@@ -227,7 +231,7 @@ export function TimeChart({
           yAxis: t.value,
           name: t.name,
           lineStyle: {
-            color: Number(t.severity) >= 4 ? "#dc2626" : "#d97706",
+            color: Number(t.severity) >= 4 ? theme.crit : theme.warn,
             type: "dashed",
           },
           label: { formatter: `${t.value}${unit}` },
@@ -238,7 +242,7 @@ export function TimeChart({
             name: `${s.label} · ${s.data.aggregation === "trung bình theo giờ" ? "p95 trung bình giờ" : "p95"} ${s.data.p95.toFixed(1)} ms`,
           }
         : {}),
-      itemStyle: { color: unit === "bit/s" ? trafficDirection(s.data.metric).color : colors[i] },
+      itemStyle: { color: unit === "bit/s" ? (trafficDirection(s.data.metric).color === "#2563eb" ? theme.series[0] : theme.series[1]) : theme.series[i] },
       lineStyle: { width: 2 },
     })),
   };
@@ -261,18 +265,76 @@ export function TimeChart({
             style={{ height: unit === "bit/s" ? 320 : 280 }}
           />
         ) : (
-          <div className="flex h-[280px] items-center justify-center text-center text-sm text-slate-500">
+          <div className="flex h-[280px] items-center justify-center text-center text-sm text-ink-500">
             {series.find((s) => s?.error)?.error ||
               "Nguồn chưa cung cấp chỉ số trong khoảng này"}
           </div>
         )}
       </div>
+      {rows.length > 0 && <ChartDataTable rows={rows} unit={unit} />}
       {stale && (
-        <p className="text-xs text-amber-800">
+        <p className="text-xs text-[var(--warn-text)]">
           Nguồn tạm ngừng. Đang hiển thị lịch sử đã lưu; mẫu có thể đã cũ.
         </p>
       )}
     </ChartPanel>
+  );
+}
+function formatChartValue(value: unknown, unit: string) {
+  if (value == null) return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  return unit === "bit/s"
+    ? formatRate(n)
+    : `${n.toLocaleString("vi-VN", { maximumFractionDigits: 2 })}${unit ? ` ${unit}` : ""}`;
+}
+
+/** Accessible table view of the plotted series: latest 50 sample times, newest first. */
+function ChartDataTable({ rows, unit }: { rows: any[]; unit: string }) {
+  const times = Array.from(
+    new Set<number>(
+      rows.flatMap((s) =>
+        s.data.points
+          .filter((p: any) => p.value != null && Number.isFinite(Number(p.at)))
+          .map((p: any) => Number(p.at)),
+      ),
+    ),
+  )
+    .sort((a, b) => b - a)
+    .slice(0, 50);
+  const lookup = rows.map(
+    (s) => new Map<number, unknown>(s.data.points.map((p: any) => [Number(p.at), p.value])),
+  );
+  return (
+    <details className="ui-chart-table mt-2">
+      <summary>Xem bảng số liệu</summary>
+      <div className="max-h-64 overflow-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr>
+              <th className="text-left">Thời điểm</th>
+              {rows.map((s, i) => (
+                <th key={i} className="text-right">{s.label || s.data.metric}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {times.map((at) => (
+              <tr key={at}>
+                <td className="font-mono">
+                  {new Date(at).toLocaleString("vi-VN", { timeZone: "Asia/Bangkok" })}
+                </td>
+                {lookup.map((m, i) => (
+                  <td key={i} className="text-right font-mono tabular-nums">
+                    {formatChartValue(m.get(at), unit)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
   );
 }
 export function IncidentChart({
@@ -282,6 +344,7 @@ export function IncidentChart({
   data: any;
   onBucket: (at: number) => void;
 }) {
+  const theme = useChartTheme();
   const rows = data?.data?.buckets || [];
   return (
     <ChartPanel
@@ -295,9 +358,10 @@ export function IncidentChart({
           onEvents={{ click: (p: any) => onBucket(rows[p.dataIndex].at) }}
           option={{
             animation: false,
-            color: ["#94a3b8", "#d97706", "#dc2626"],
-            tooltip: { renderMode: "richText", trigger: "axis" },
-            legend: { top: 10 },
+            color: [theme.missing, theme.warn, theme.crit],
+            textStyle: { fontFamily: "Inter, sans-serif", fontSize: 12, color: theme.text },
+            tooltip: { renderMode: "richText", trigger: "axis", backgroundColor: theme.tooltipBg, borderWidth: 0, textStyle: { color: theme.tooltipText, fontSize: 12 } },
+            legend: { top: 10, textStyle: { color: theme.text, fontSize: 12 } },
             grid: { left: 35, right: 10, top: 50, bottom: 40 },
             xAxis: {
               type: "category",
@@ -309,12 +373,12 @@ export function IncidentChart({
                   hour: "2-digit",
                 }),
               ),
-              axisLabel: { color: "#64748b" },
+              axisLabel: { color: theme.muted },
             },
             yAxis: {
               type: "value",
               minInterval: 1,
-              splitLine: { lineStyle: { color: "#f1f5f9" } },
+              splitLine: { lineStyle: { color: theme.grid } },
             },
             series: ["info", "warning", "critical"].map((k, i) => ({
               name: ["Thông tin", "Cảnh báo", "Nghiêm trọng"][i],
@@ -325,7 +389,7 @@ export function IncidentChart({
           }}
         />
       ) : (
-        <div className="flex h-[280px] items-center justify-center text-sm text-slate-500">
+        <div className="flex h-[280px] items-center justify-center text-sm text-ink-500">
           {data?.error || "Đang tải lịch sử sự cố"}
         </div>
       )}
@@ -333,6 +397,7 @@ export function IncidentChart({
   );
 }
 export function AvailabilityChart({ series }: { series: any[] }) {
+  const theme = useChartTheme();
   const rows = series.filter((s) => s?.data?.points?.length).slice(0, 8);
   const times = Array.from(
     new Set<number>(rows.flatMap((s) => s.data.points.map((p: any) => p.at))),
@@ -368,20 +433,20 @@ export function AvailabilityChart({ series }: { series: any[] }) {
                   timeZone: "Asia/Bangkok",
                 }),
               ),
-              axisLabel: { color: "#64748b" },
+              axisLabel: { color: theme.muted },
             },
             yAxis: {
               type: "category",
               data: rows.map((s) => s.data.name),
-              axisLabel: { width: 135, overflow: "truncate", color: "#64748b" },
+              axisLabel: { width: 135, overflow: "truncate", color: theme.muted },
             },
             visualMap: {
               show: false,
               type: "piecewise",
               pieces: [
-                { value: -1, color: "#cbd5e1" },
-                { value: 0, color: "#dc2626" },
-                { value: 1, color: "#16a34a" },
+                { value: -1, color: theme.missing },
+                { value: 0, color: theme.crit },
+                { value: 1, color: theme.ok },
               ],
             },
             dataZoom: [{ type: "slider", height: 16, bottom: 5 }],
@@ -389,13 +454,13 @@ export function AvailabilityChart({ series }: { series: any[] }) {
               {
                 type: "heatmap",
                 data: cells,
-                itemStyle: { borderWidth: 1, borderColor: "#fff" },
+                itemStyle: { borderWidth: 1, borderColor: theme.surface },
               },
             ],
           }}
         />
       ) : (
-        <p className="flex min-h-[280px] items-center justify-center text-center text-sm text-slate-500">
+        <p className="flex min-h-[280px] items-center justify-center text-center text-sm text-ink-500">
           Chưa có lịch sử khả dụng
         </p>
       )}
@@ -408,7 +473,7 @@ export function HistorySparkline({ data }: { data: any }) {
     data?.data?.points || [];
   const valid = points.filter((p) => p.value !== null);
   if (valid.length < 2)
-    return <span className="text-[10px] text-slate-400">Chưa có lịch sử</span>;
+    return <span className="text-xs text-ink-500">Chưa có lịch sử</span>;
   const first = points[0].at,
     last = points[points.length - 1].at,
     min = Math.min(...valid.map((p) => p.value!)),
@@ -437,7 +502,7 @@ export function HistorySparkline({ data }: { data: any }) {
     >
       <title>{`${data.data.source || "Nguồn giám sát"} · ${data.data.aggregation || "mẫu gốc"} · ${new Date(last).toLocaleString("vi-VN", { timeZone: "Asia/Bangkok" })}${data.quality === "stale" || data.data.quality === "stale" ? " · cũ" : ""}`}</title>
       {segments.map((d, i) => (
-        <path key={i} d={d} fill="none" stroke="#2563eb" strokeWidth="1.5" />
+        <path key={i} d={d} fill="none" stroke="var(--series-1)" strokeWidth="1.5" />
       ))}
     </svg>
   );

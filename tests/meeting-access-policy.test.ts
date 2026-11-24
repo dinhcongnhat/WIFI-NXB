@@ -10,7 +10,8 @@ const eligibleObservation={
 describe('managed meeting access enforcement policy',()=>{
   it('revokes only a live authorized guest on the managed meeting WLAN without completed attendance',()=>{
     expect(shouldRevokeMeetingGuestAccess(eligibleObservation)).toBe(true);
-    expect(shouldRevokeMeetingGuestAccess({...eligibleObservation,attendanceStatus:'ALERT_ABSENT'})).toBe(true);
+    // Policy 16/11 15:29: an absence warning is attendance state, not an Internet block.
+    expect(shouldRevokeMeetingGuestAccess({...eligibleObservation,attendanceStatus:'ALERT_ABSENT'})).toBe(false);
   });
 
   it('does not revoke registered attendees, non-meeting networks, stale or ambiguous evidence',()=>{

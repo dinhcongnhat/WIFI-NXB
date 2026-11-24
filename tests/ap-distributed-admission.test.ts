@@ -17,3 +17,8 @@ it('stops a full global queue within its deadline',async()=>{
  vi.useFakeTimers();const evaluate=vi.fn().mockResolvedValue(0);const task=acquireDistributedApWork('ap','interactive','write',100,evaluate).catch(error=>error.message);
  await vi.advanceTimersByTimeAsync(101);expect(await task).toContain('queue deadline');
 });
+it('passes the configured limits to the Redis admission script',async()=>{
+ const evaluate=vi.fn().mockResolvedValue(1);
+ const release=await acquireDistributedApWork('ap','interactive','read',1000,evaluate,{active:24,background:4,readsPerAp:4});
+ expect(evaluate.mock.calls[0].slice(7)).toEqual(['interactive','read',24,4,4]);await release();
+});

@@ -1,6 +1,7 @@
 import {resolveSsidPortalDefaults,type SsidPortalDefaults} from './ssid-portal-defaults';
 import {assertPortalOriginReady} from './portal-origin-readiness';
 import {createHash, randomUUID} from 'node:crypto';
+import {isGatewaySsid} from './hotspot-gateway';
 import {isIP} from 'node:net';
 import {Prisma} from '@prisma/client';
 import {prisma} from '@/lib/prisma';
@@ -25,6 +26,8 @@ export async function createPortalSsid(input:{body:Record<string,any>;client:Uni
  if(!portal||portal.enabled!==true)throw new CampaignHotspotError('Chọn một mẫu website đã xuất bản',400);
  const name=typeof body.name==='string'?body.name.trim():'';
  if(!name||Buffer.byteLength(name,'utf8')>32||/[\u0000-\u001f\u007f]/.test(name))throw new CampaignHotspotError('Tên SSID phải có độ dài từ 1 đến 32 byte',400);
+ // MikroTik Hotspot SSIDs are gated by the router; a UniFi guest portal on top would double-gate them.
+ if(isGatewaySsid(name))throw new CampaignHotspotError('SSID này đang chạy qua MikroTik Hotspot; không bật UniFi Portal cho SSID này.',400);
  if((body.security!==undefined&&body.security!=='open')||body.wpa3Transition===true||['passphrase','password','x_passphrase','wpaPsk','radius_secret'].some(k=>!!body[k]))throw new CampaignHotspotError('Portal website yêu cầu mạng mở, không đặt mật khẩu',400);
  for(const key of ['hideSsid','vlanEnabled','isolateClients','enabled','isGuest'] as const)if(body[key]!==undefined&&typeof body[key]!=='boolean')throw new CampaignHotspotError('Cấu hình bật/tắt SSID không hợp lệ',400);
  if(body.vlanEnabled===true&&(!Number.isInteger(body.vlanId)||body.vlanId<1||body.vlanId>4094))throw new CampaignHotspotError('VLAN phải là số nguyên từ 1 đến 4094',400);

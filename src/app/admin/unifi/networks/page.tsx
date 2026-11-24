@@ -23,6 +23,7 @@ import {
   MoreVertical,
   Zap,
 } from "lucide-react";
+import { PageHeader } from '@/components/ui/operations';
 
 interface UnifiNetwork {
   _id: string;
@@ -317,18 +318,15 @@ export default function UnifiNetworksPage() {
   return (
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Mạng</h1>
-          <p className="text-slate-500 text-sm mt-1">
-            Quản lý networks & VLANs
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader
+        eyebrow="UniFi · Mạng"
+        title="Mạng"
+        description="Mạng LAN, VLAN và mạng khách."
+        actions={<><div className="flex items-center gap-3">
           <button
             onClick={fetchData}
             disabled={loading}
-            className="flex items-center gap-2 px-4 py-2 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors text-sm"
+            className="ui-btn"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             Làm mới
@@ -336,14 +334,14 @@ export default function UnifiNetworksPage() {
           {activeTab === "networks" && (
             <button
               onClick={() => setCreateModal(true)}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm"
+              className="ui-btn ui-btn-primary"
             >
               <Plus className="w-4 h-4" />
               Tạo Network
             </button>
           )}
-        </div>
-      </div>
+        </div></>}
+      />
 
       {/* Tabs */}
       <div className="flex gap-4 mb-6">
@@ -593,7 +591,7 @@ export default function UnifiNetworksPage() {
               <p className="text-slate-500 mb-4">Tạo network mới để bắt đầu</p>
               <button
                 onClick={() => setCreateModal(true)}
-                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+                className="ui-btn ui-btn-primary"
               >
                 Tạo Network
               </button>
@@ -855,7 +853,7 @@ export default function UnifiNetworksPage() {
                 <button
                   onClick={handleCreateNetwork}
                   disabled={!formData.name}
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
+                  className="ui-btn ui-btn-primary"
                 >
                   Tạo
                 </button>
@@ -1050,7 +1048,7 @@ export default function UnifiNetworksPage() {
                 <button
                   onClick={handleUpdateNetwork}
                   disabled={!formData.name}
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
+                  className="ui-btn ui-btn-primary"
                 >
                   Lưu
                 </button>

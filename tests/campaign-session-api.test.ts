@@ -36,3 +36,23 @@ it('preserves a saved work-session toggle for legacy clients that only send minu
  await PUT(req('PUT',{sessionMinutes:30}),context);
  expect(m.upsert.mock.calls[0][0].create.value).toMatchObject({workSessionEnabled:true,workSessionEnabledAt:123});
 });
+it('returns the stored work-session state so the dialog opens with "Phiên làm việc" checked',async()=>{
+ m.find.mockResolvedValue({value:{version:1,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:1793748943870}});
+ const data=(await(await GET(req(),context)).json()).data;
+ expect(data).toMatchObject({workSessionEnabled:true,sessionMinutes:240,resetTimes:['00:59','13:30']});
+ expect(data.workResetMode).toBeUndefined();
+});
+it('saves the once-a-day (00:59) Reset schedule, keeps it on later saves, and switches back',async()=>{
+ const enabledAt=1793748943870;
+ m.find.mockResolvedValue({value:{version:1,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:enabledAt}});
+ expect((await PUT(req('PUT',{sessionMinutes:240,workSessionEnabled:true,workResetMode:'nightly'}),context)).status).toBe(200);
+ const nightly=m.upsert.mock.calls[0][0].create.value;
+ expect(nightly).toEqual({version:1,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:enabledAt,workResetMode:'nightly'});
+ m.find.mockResolvedValue({value:nightly});
+ expect((await(await GET(req(),context)).json()).data.workResetMode).toBe('nightly');
+ await PUT(req('PUT',{sessionMinutes:240,workSessionEnabled:true}),context);
+ expect(m.upsert.mock.calls[1][0].create.value.workResetMode).toBe('nightly');
+ await PUT(req('PUT',{sessionMinutes:240,workSessionEnabled:true,workResetMode:'twice'}),context);
+ expect(m.upsert.mock.calls[2][0].create.value.workResetMode).toBeUndefined();
+});
+it('rejects an unknown Reset schedule',async()=>{expect((await PUT(req('PUT',{sessionMinutes:240,workResetMode:'weekly'}),context)).status).toBe(400);expect(m.upsert).not.toHaveBeenCalled();});

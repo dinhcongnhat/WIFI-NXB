@@ -20,6 +20,7 @@ import {
   ToggleRight,
   ChevronDown,
 } from 'lucide-react';
+import { PageHeader } from '@/components/ui/operations';
 
 interface FirewallRule {
   _id: string;
@@ -187,16 +188,15 @@ export default function UnifiFirewallPage() {
   return (
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Firewall</h1>
-          <p className="text-slate-500 text-sm mt-1">Quản lý rules & port forwards</p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader
+        eyebrow="UniFi · Bảo mật"
+        title="Tường lửa"
+        description="Luật tường lửa và nhóm địa chỉ trên UniFi."
+        actions={<><div className="flex items-center gap-3">
           <button
             onClick={fetchData}
             disabled={loading}
-            className="flex items-center gap-2 px-4 py-2 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors text-sm"
+            className="ui-btn"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Làm mới
@@ -204,14 +204,14 @@ export default function UnifiFirewallPage() {
           {activeTab === 'rules' && (
             <button
               onClick={() => setCreateModal(true)}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm"
+              className="ui-btn ui-btn-primary"
             >
               <Plus className="w-4 h-4" />
               Tạo Rule
             </button>
           )}
-        </div>
-      </div>
+        </div></>}
+      />
 
       {/* Tabs */}
       <div className="flex gap-4 mb-6">
@@ -545,7 +545,7 @@ export default function UnifiFirewallPage() {
                 <button
                   onClick={handleCreateFirewallRule}
                   disabled={!fwFormData.name}
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
+                  className="ui-btn ui-btn-primary"
                 >
                   Tạo Rule
                 </button>

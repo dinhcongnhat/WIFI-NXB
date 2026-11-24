@@ -18,7 +18,6 @@ import {
   Download,
   Wifi,
   Cpu,
-  ShieldAlert,
   Filter,
   CheckCircle2,
   XCircle,
@@ -38,6 +37,9 @@ import { eventDataState } from "./presentation-state";
 import { trafficSeries } from "./chart-format";
 import { DeviceIcon } from "@/components/network/DeviceIcon";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { KpiTile, PageHeader, StatusPill } from "@/components/ui/operations";
+import { qualityLabel, qualityTone } from "@/lib/ui/status-labels";
+import { HealthStrip, GaugeRow, PortalApiPanel, TopList, sourceFailures, DEVICE_KINDS } from "./sections/OverviewHealth";
 
 type Target = {
   id: string;
@@ -64,43 +66,7 @@ type Connection = {
 };
 
 function Quality({ value }: { value: string }) {
-  const isOk = value === "fresh" || value === "online" || value === "connected";
-  const isErr = value === "offline" || value === "unavailable" || value === "failed";
-  return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-        isOk
-          ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20"
-          : isErr
-            ? "bg-rose-50 text-rose-700 ring-1 ring-rose-600/20"
-            : "bg-amber-50 text-amber-800 ring-1 ring-amber-600/20"
-      }`}
-    >
-      <span
-        className={`h-1.5 w-1.5 rounded-full ${
-          isOk ? "bg-emerald-500" : isErr ? "bg-rose-500" : "bg-amber-500"
-        }`}
-      />
-      {(
-        {
-          fresh: "Mẫu mới",
-          online: "Trực tuyến",
-          offline: "Ngoại tuyến",
-          connected: "Đã kết nối",
-          failed: "Lỗi kết nối",
-          stale: "Dữ liệu cũ",
-          missing: "Thiếu dữ liệu",
-          unavailable: "Tạm gián đoạn",
-          "source-unavailable": "Nguồn gián đoạn",
-          degraded: "Dữ liệu dự phòng",
-          loading: "Đang tải",
-          unknown: "Chưa rõ",
-        } as Record<string, string>
-      )[value] ||
-        value ||
-        "Thiếu"}
-    </span>
-  );
+  return <StatusPill tone={qualityTone(value)}>{qualityLabel(value)}</StatusPill>;
 }
 
 function useMonitorPolling(
@@ -329,7 +295,13 @@ export default function MonitorDashboard() {
     [api, filters, refresh, auth.token],
   );
 
-  const targets: Target[] = overview?.targets || [];
+  const showRetired = params.get("includeRetired") === "1";
+  const fetchedTargets: Target[] = overview?.targets || [];
+  // Retired rows only arrive when "Hiện thiết bị đã gỡ" is on; keep them out of counts and charts.
+  const targets = useMemo(
+    () => fetchedTargets.filter((t) => t.status !== "retired"),
+    [fetchedTargets],
+  );
   const allTargetsList: Target[] = overview?.allTargets || overview?.targets || [];
   const connections: Connection[] = overview?.connections || [];
   const sitesList: string[] = overview?.sites || [];
@@ -579,7 +551,7 @@ export default function MonitorDashboard() {
     offline: targets.filter(
       (t) => t.status === "offline",
     ).length,
-    total: targets.length,
+    total: targets.filter((t) => DEVICE_KINDS.includes(t.kind) || ["host", "service", "process"].includes(t.kind)).length,
     apCount: targets.filter((t) => t.kind === "ap").length,
     routerCount: targets.filter((t) => t.kind === "router" || t.kind === "gateway").length,
     totalClients: targets.reduce((sum, t) => {
@@ -589,7 +561,7 @@ export default function MonitorDashboard() {
   };
 
   const filteredDevicesTab = useMemo(() => {
-    return targets.filter((t) => {
+    return (showRetired ? fetchedTargets : targets).filter((t) => {
       if (deviceKindFilter === "router" && !["router", "gateway"].includes(t.kind))
         return false;
       if (deviceKindFilter === "ap" && t.kind !== "ap") return false;
@@ -607,44 +579,29 @@ export default function MonitorDashboard() {
       }
       return true;
     });
-  }, [targets, deviceKindFilter, deviceSearchText]);
+  }, [targets, fetchedTargets, showRetired, deviceKindFilter, deviceSearchText]);
 
 
 
   return (
     <div ref={dashboardRef} className={`monitoring-dashboard ${fullscreen.active ? "is-fullscreen" : ""} space-y-4 pb-8 text-slate-800`}>
-      {/* HEADER */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-600">
-            <Activity size={15} /> VẬN HÀNH HẠ TẦNG
-          </div>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
-            Giám sát Hệ thống & Bất thường
-          </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Theo dõi thiết bị, lưu lượng mạng, tài nguyên và lịch sử sự cố theo phạm vi đã chọn
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => void fullscreen.toggle()} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" aria-label={fullscreen.active ? "Thoát toàn màn hình" : "Toàn màn hình"}>
-            {fullscreen.active ? <Minimize2 size={16} /> : <Expand size={16} />}
-            {fullscreen.active ? "Thoát toàn màn hình" : "Toàn màn hình"}
-          </button>
-          <div className="hidden sm:flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            Chu kỳ cập nhật 30 giây
-          </div>
-          <button
-            onClick={() => setRefresh((v) => v + 1)}
-            disabled={busy}
-            className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 active:scale-[0.98] transition-all disabled:opacity-50"
-          >
-            <RefreshCw size={15} className={busy ? "animate-spin" : ""} />
-            Làm mới dữ liệu
-          </button>
-        </div>
-      </header>
+      <PageHeader
+        eyebrow="Vận hành · Hạ tầng"
+        title="Giám sát hệ thống"
+        description="Thiết bị, API portal và tài nguyên trong phạm vi đã chọn."
+        actions={
+          <>
+            <button type="button" onClick={() => void fullscreen.toggle()} className="ui-btn" aria-label={fullscreen.active ? "Thoát toàn màn hình" : "Toàn màn hình"}>
+              {fullscreen.active ? <Minimize2 /> : <Expand />}
+              {fullscreen.active ? "Thoát toàn màn hình" : "Toàn màn hình"}
+            </button>
+            <button type="button" onClick={() => setRefresh((v) => v + 1)} disabled={busy} className="ui-btn ui-btn-primary">
+              <RefreshCw className={busy ? "animate-spin" : ""} />
+              Làm mới
+            </button>
+          </>
+        }
+      />
 
       {/* ERROR ALERT IF ANY */}
       {error && (
@@ -659,45 +616,17 @@ export default function MonitorDashboard() {
         </div>
       )}
 
-      {/* SYSTEM TELEMETRY RESILIENCE STATUS BANNER */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600 ring-1 ring-blue-500/20">
-              <Activity size={20} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-slate-900">
-                  Nguồn dữ liệu giám sát
-                </span>
-                <Quality value={overview?.collector?.quality || "unknown"} />
-              </div>
-              <p className="text-xs text-slate-500">
-                {statusCounts.online}/{statusCounts.total} đối tượng có trạng thái trực tuyến
-                {overview?.collector?.at
-                  ? ` · Cập nhật lúc ${new Date(overview.collector.at).toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok" })}`
-                  : ""}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            {connections.map((connection) => (
-              <div key={connection.id} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                <span className="font-medium text-slate-700">{connection.name}</span>
-                <Quality value={connection.status || "unknown"} />
-              </div>
-            ))}
-            {!connections.length && <span>Chưa có kết nối trong phạm vi này</span>}
-
-          </div>
-        </div>
-      </div>
+      <HealthStrip
+        connections={connections}
+        collector={overview?.collector}
+        openEvents={eventState.available ? currentEvents.length : 0}
+        eventsAvailable={eventState.available}
+        failures={sourceFailures(targets, connections)}
+      />
 
       {/* TABS NAVIGATION */}
       <nav
-        className="flex gap-2 overflow-x-auto border-b border-slate-200/80 pb-px"
+        className="flex gap-1 overflow-x-auto border-b border-line"
         aria-label="Các mục giám sát"
       >
         {[
@@ -714,22 +643,20 @@ export default function MonitorDashboard() {
               key={item.key}
               aria-current={isActive ? "page" : undefined}
               onClick={() => update("tab", item.key)}
-              className={`flex items-center gap-2 whitespace-nowrap border-b-2 px-4 py-3 text-sm font-semibold transition-all ${
+              className={`-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm transition-colors ${
                 isActive
-                  ? "border-blue-600 text-blue-600 bg-blue-50/40 rounded-t-lg"
-                  : "border-transparent text-slate-500 hover:text-slate-900 hover:border-slate-300"
+                  ? "border-[var(--accent)] font-semibold text-[var(--accent-strong)]"
+                  : "border-transparent font-medium text-ink-500 hover:text-ink-900"
               }`}
             >
               <Icon size={16} />
               <span>{item.label}</span>
               {item.badge !== undefined && (
                 <span
-                  className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                  className={`rounded px-1.5 text-xs font-semibold ${
                     item.alert
-                      ? "bg-rose-100 text-rose-700 animate-pulse"
-                      : isActive
-                        ? "bg-blue-100 text-blue-700"
-                        : "bg-slate-100 text-slate-600"
+                      ? "bg-[var(--warn-soft)] text-[var(--warn-text)]"
+                      : "bg-[var(--surface-2)] text-ink-700"
                   }`}
                 >
                   {item.badge}
@@ -741,7 +668,7 @@ export default function MonitorDashboard() {
       </nav>
 
       {/* FILTER BAR - FULL API LINKED DROPDOWNS */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <div className="ui-panel p-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
           {/* Time range selector */}
           <div>
@@ -760,11 +687,11 @@ export default function MonitorDashboard() {
                   update("time", e.target.value);
                 }
               }}
-              className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-100"
+              className="h-9 w-full rounded-md border border-[var(--line-strong)] bg-surface px-3 text-sm text-ink-900"
             >
               <option value="1h">1 giờ qua</option>
               <option value="6h">6 giờ qua</option>
-              <option value="24h">24 giờ qua (Mặc định)</option>
+              <option value="24h">24 giờ qua</option>
               <option value="7d">7 ngày qua</option>
               <option value="30d">30 ngày qua</option>
               <option value="custom">Tùy chọn mốc thời gian...</option>
@@ -782,7 +709,7 @@ export default function MonitorDashboard() {
               onChange={(e) => {
                 update("connectionId", e.target.value);
               }}
-              className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-100"
+              className="h-9 w-full rounded-md border border-[var(--line-strong)] bg-surface px-3 text-sm text-ink-900"
             >
               <option value="">Tất cả Router & Kết nối ({connections.length})</option>
               {connections.map((c) => (
@@ -804,7 +731,7 @@ export default function MonitorDashboard() {
               onChange={(e) => {
                 update("siteId", e.target.value);
               }}
-              className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-100"
+              className="h-9 w-full rounded-md border border-[var(--line-strong)] bg-surface px-3 text-sm text-ink-900"
             >
               <option value="">Tất cả Site</option>
               {sitesList.map((site) => (
@@ -824,7 +751,7 @@ export default function MonitorDashboard() {
               aria-label="Lọc thiết bị"
               value={selectedDeviceId}
               onChange={(e) => update("deviceId", e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-100"
+              className="h-9 w-full rounded-md border border-[var(--line-strong)] bg-surface px-3 text-sm text-ink-900"
             >
               <option value="">Tất cả thiết bị ({availableDevices.length})</option>
               {availableDevices.map((d) => (
@@ -906,112 +833,13 @@ export default function MonitorDashboard() {
       {/* ========================================================================= */}
       {tab === "overview" && (
         <div className="space-y-6">
-          {/* 4 HIGH-END KPI CARDS */}
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {/* Card 1: SLA Availability */}
-            <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-white p-6">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Khả dụng SLA 30 ngày
-                </span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-                  <CheckCircle2 size={16} />
-                </span>
-              </div>
-              <div className="mt-3 flex items-baseline gap-2">
-                <span className="text-3xl font-extrabold tracking-tight text-slate-900 font-mono">
-                  {sla?.percent != null ? `${sla.percent.toFixed(2)}%` : "—"}
-                </span>
-                <span className="text-xs text-slate-500">{sla?.percent != null ? "Theo mẫu khả dụng" : "Chưa có dữ liệu"}</span>
-              </div>
-              <p className="mt-2 text-xs text-slate-500 truncate">
-                {selectedTarget?.name || "Chưa chọn đối tượng"} · {statusCounts.online} nút trực tuyến
-              </p>
-            </div>
+          <GaugeRow
+            targets={targets}
+            sla={sla?.percent ?? null}
+            clients={targets.some((t) => typeof t.metadata?.metrics?.["clients.count"] === "number") ? statusCounts.totalClients : null}
+          />
 
-            {/* Card 2: Online Devices */}
-            <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-white p-6">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Thiết bị trực tuyến
-                </span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-                  <Wifi size={16} />
-                </span>
-              </div>
-              <div className="mt-3 flex items-baseline gap-2">
-                <span className="text-3xl font-extrabold tracking-tight text-slate-900 font-mono">
-                  {statusCounts.online}
-                </span>
-                <span className="text-sm font-medium text-slate-500 font-mono">
-                  / {statusCounts.total} Nút
-                </span>
-                <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  {statusCounts.total ? `${Math.round(statusCounts.online / statusCounts.total * 100)}% trực tuyến` : "Chưa có đối tượng"}
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-slate-500">
-                {statusCounts.routerCount} router · {statusCounts.apCount} điểm truy cập
-              </p>
-            </div>
-
-            {/* Card 3: WiFi Clients */}
-            <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-white p-6">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Khách WiFi kết nối
-                </span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-                  <Radio size={16} />
-                </span>
-              </div>
-              <div className="mt-3 flex items-baseline gap-2">
-                <span className="text-3xl font-extrabold tracking-tight text-slate-900 font-mono">
-                  {targets.some((t) => typeof t.metadata?.metrics?.["clients.count"] === "number") ? statusCounts.totalClients : "—"}
-                </span>
-                <span className="text-xs font-medium text-blue-600">Khách đang truy cập</span>
-              </div>
-              <p className="mt-2 text-xs text-slate-500 truncate">
-                Đồng bộ từ Hotspot MikroTik & UniFi Clients
-              </p>
-            </div>
-
-            {/* Card 4: Anomalies & Alerts */}
-            <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-white p-6">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Bất thường & Cảnh báo
-                </span>
-                <span
-                  className={`flex h-7 w-7 items-center justify-center rounded-lg ${
-                    !eventState.available
-                      ? "bg-slate-100 text-slate-500"
-                      : currentEvents.length > 0
-                      ? "bg-amber-50 text-amber-600"
-                      : "bg-emerald-50 text-emerald-600"
-                  }`}
-                >
-                  <ShieldAlert size={16} />
-                </span>
-              </div>
-              <div className="mt-3 flex items-baseline gap-2">
-                <span className="text-3xl font-extrabold tracking-tight text-slate-900 font-mono">
-                  {eventState.available ? currentEvents.length : "—"}
-                </span>
-                <span
-                  className={`text-xs font-semibold ${
-                    !eventState.available ? "text-slate-500" : currentEvents.length > 0 ? "text-amber-600" : "text-emerald-600"
-                  }`}
-                >
-                  {!eventState.available ? eventState.label : currentEvents.length > 0 ? "Cần lưu ý" : "Không có sự cố được trả về"}
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-slate-500">
-                {eventState.available ? `${currentEvents.filter((e) => Number(e.severity) >= 4).length} mức cao · Sự cố trong phạm vi đã chọn` : "Trạng thái sự cố chưa xác định"}
-              </p>
-            </div>
-          </div>
+          <PortalApiPanel targets={targets} />
 
           {/* ANOMALY STATUS BAR */}
           {!eventState.available ? (
@@ -1040,7 +868,7 @@ export default function MonitorDashboard() {
                   >
                     <div>
                       <p className="font-medium text-slate-900">{event.name}</p>
-                      <p className="text-slate-500 text-[11px] mt-0.5">
+                      <p className="text-slate-500 text-xs mt-0.5">
                         Thiết bị: {(event.hosts || []).map((h: any) => h.name).join(", ") || "Hệ thống"}
                       </p>
                     </div>
@@ -1069,10 +897,10 @@ export default function MonitorDashboard() {
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                Lịch sử Tài nguyên & Lưu lượng Mạng
+                Lịch sử tài nguyên và lưu lượng
               </h2>
               <p className="text-xs text-slate-500">
-                Lịch sử theo đối tượng đã chọn; RX là nhận và TX là gửi tại giao diện thiết bị
+                RX: nhận, TX: gửi tại cổng của thiết bị đã chọn.
               </p>
             </div>
             <div className="flex min-w-0 items-center gap-2">
@@ -1155,60 +983,9 @@ export default function MonitorDashboard() {
 
           {/* TOP 5 RANKINGS */}
           <div className="grid gap-5 xl:grid-cols-3">
-            {["cpu.percent", "memory.percent", "clients.count"].map(
-              (key, i) => (
-                <section
-                  key={key}
-                  className="rounded-xl border border-slate-200 bg-white p-5"
-                >
-                  <h3 className="text-sm font-bold text-slate-900">
-                    {
-                      ["Top 5 Tải CPU cao nhất", "Top 5 Sử dụng RAM", "Top 5 AP Đông Khách Nhất"][
-                        i
-                      ]
-                    }
-                  </h3>
-                  <div className="mt-3 divide-y divide-slate-100">
-                    {targets
-                      .filter(
-                        (t) =>
-                          t.status !== "source-unavailable" &&
-                          (i !== 2 || t.kind === "ap") &&
-                          typeof t.metadata?.metrics?.[key] === "number",
-                      )
-                      .sort(
-                        (a, b) =>
-                          b.metadata.metrics[key] - a.metadata.metrics[key],
-                      )
-                      .slice(0, 5)
-                      .map((t) => (
-                        <button
-                          key={t.id}
-                          onClick={() => setSelected(t.id)}
-                          className="flex w-full items-center justify-between py-2.5 text-left text-xs transition-colors hover:bg-slate-50/80 rounded-lg px-2"
-                        >
-                          <DeviceIcon device={t} size={22} />
-                          <span className="min-w-0 flex-1 px-2.5 font-medium text-slate-800 truncate">
-                            {t.name}
-                            <small className="block text-[10px] text-slate-400 font-mono">
-                              {t.metadata?.ip || t.metadata?.model || "Device"}
-                            </small>
-                          </span>
-                          <span className="font-mono font-semibold text-slate-900">
-                            {t.metadata.metrics[key].toLocaleString("vi-VN", {
-                              maximumFractionDigits: 1,
-                            })}
-                            {i < 2 ? "%" : " khách"}
-                          </span>
-                        </button>
-                      ))}
-                  </div>
-                  <p className="mt-3 text-[11px] text-slate-400">
-                    Đo lường thời gian thực từ collector
-                  </p>
-                </section>
-              ),
-            )}
+            <TopList title="Tải CPU cao nhất" targets={targets} metric="cpu.percent" unit="%" onPick={setSelected} />
+            <TopList title="RAM sử dụng cao nhất" targets={targets} metric="memory.percent" unit="%" onPick={setSelected} />
+            <TopList title="AP đông khách nhất" targets={targets} metric="clients.count" unit="" filter={(t) => t.kind === "ap"} onPick={setSelected} />
           </div>
         </div>
       )}
@@ -1218,44 +995,19 @@ export default function MonitorDashboard() {
       {/* ========================================================================= */}
       {tab === "devices" && (
         <div className="space-y-6">
-          {/* FLEET COUNTERS */}
-          <div className="grid gap-4 sm:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                Tổng Thiết Bị
-              </span>
-              <div className="mt-2 text-2xl font-bold font-mono text-slate-900">
-                {targets.length}
-              </div>
-              <p className="mt-1 text-xs text-slate-500">Toàn bộ hạ tầng mạng</p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                Router MikroTik Core
-              </span>
-              <div className="mt-2 text-2xl font-bold font-mono text-blue-600">
-                {targets.filter((t) => ["router", "gateway"].includes(t.kind)).length}
-              </div>
-              <p className="mt-1 text-xs text-slate-500">Router / gateway trong phạm vi</p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                Access Point UniFi
-              </span>
-              <div className="mt-2 text-2xl font-bold font-mono text-blue-600">
-                {targets.filter((t) => t.kind === "ap").length}
-              </div>
-              <p className="mt-1 text-xs text-slate-500">Điểm truy cập trong phạm vi</p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                Đang Hoạt Động
-              </span>
-              <div className="mt-2 text-2xl font-bold font-mono text-emerald-600">
-                {statusCounts.online}
-              </div>
-              <p className="mt-1 text-xs text-slate-500">Trạng thái do nguồn cung cấp</p>
-            </div>
+          <div className="ui-grid-auto" aria-label="Thống kê thiết bị">
+            <KpiTile label="Tổng thiết bị" value={targets.length} sub="Toàn bộ hạ tầng mạng" />
+            <KpiTile
+              label="Router MikroTik"
+              value={targets.filter((t) => ["router", "gateway"].includes(t.kind)).length}
+              sub="Router / gateway trong phạm vi"
+            />
+            <KpiTile
+              label="Điểm truy cập UniFi"
+              value={targets.filter((t) => t.kind === "ap").length}
+              sub="AP trong phạm vi"
+            />
+            <KpiTile tone="ok" label="Đang hoạt động" value={statusCounts.online} sub="Trạng thái do nguồn cung cấp" />
           </div>
 
           {/* FILTER CONTROLS FOR DEVICES */}
@@ -1282,6 +1034,14 @@ export default function MonitorDashboard() {
                 </button>
               ))}
             </div>
+            <label className="inline-flex items-center gap-2 text-sm text-slate-600">
+              <input
+                type="checkbox"
+                checked={showRetired}
+                onChange={(e) => update("includeRetired", e.target.checked ? "1" : "")}
+              />
+              Hiện thiết bị đã gỡ
+            </label>
             <div className="relative min-w-60">
               <Search
                 size={14}
@@ -1330,7 +1090,7 @@ export default function MonitorDashboard() {
                         <h4 className="font-semibold text-slate-900 text-base group-hover:text-blue-600 transition-colors">
                           {t.name}
                         </h4>
-                        <span className="inline-block font-mono text-[11px] text-slate-500">
+                        <span className="inline-block font-mono text-xs text-slate-500">
                           {t.metadata?.ip || t.metadata?.model || t.kind}
                         </span>
                       </div>
@@ -1340,7 +1100,7 @@ export default function MonitorDashboard() {
 
                   <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3 text-xs">
                     <div>
-                      <span className="text-slate-400 text-[11px]">Tải CPU</span>
+                      <span className="text-slate-400 text-xs">Tải CPU</span>
                       <div className="mt-1 flex items-center gap-2 font-mono font-medium text-slate-800">
                         <span>{typeof cpu === "number" ? `${cpu.toFixed(1)}%` : "—"}</span>
                         {typeof cpu === "number" && (
@@ -1355,7 +1115,7 @@ export default function MonitorDashboard() {
                     </div>
 
                     <div>
-                      <span className="text-slate-400 text-[11px]">Bộ nhớ RAM</span>
+                      <span className="text-slate-400 text-xs">Bộ nhớ RAM</span>
                       <div className="mt-1 flex items-center gap-2 font-mono font-medium text-slate-800">
                         <span>{typeof mem === "number" ? `${mem.toFixed(1)}%` : "—"}</span>
                         {typeof mem === "number" && (
@@ -1370,14 +1130,14 @@ export default function MonitorDashboard() {
                     </div>
 
                     <div>
-                      <span className="text-slate-400 text-[11px]">Khách kết nối</span>
+                      <span className="text-slate-400 text-xs">Khách kết nối</span>
                       <p className="mt-0.5 font-mono font-medium text-slate-800">
                         {typeof clients === "number" ? `${clients} khách` : "—"}
                       </p>
                     </div>
 
                     <div>
-                      <span className="text-slate-400 text-[11px]">Thời gian chạy</span>
+                      <span className="text-slate-400 text-xs">Thời gian chạy</span>
                       <p className="mt-0.5 font-mono font-medium text-slate-800">
                         {typeof uptime === "number"
                           ? `${Math.floor(uptime / 3600)} giờ`
@@ -1386,7 +1146,7 @@ export default function MonitorDashboard() {
                     </div>
                   </div>
 
-                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-[11px] text-slate-400">
+                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-400">
                     <span>Nguồn: {t.metadata?.provider || t.metadata?.source || "Chưa rõ"}</span>
                     <span className="text-blue-600 font-medium group-hover:underline flex items-center gap-0.5">
                       Xem chi tiết <ChevronRight size={12} />
@@ -1690,7 +1450,7 @@ export default function MonitorDashboard() {
 
           <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="p-3">Thời gian</th>
                   <th className="p-3">Nguồn</th>
@@ -1716,7 +1476,7 @@ export default function MonitorDashboard() {
                       </td>
                       <td className="p-3">
                         <span
-                          className={`rounded-full px-2 py-0.5 font-semibold text-[10px] ${
+                          className={`rounded-full px-2 py-0.5 font-semibold text-xs ${
                             isErr
                               ? "bg-rose-100 text-rose-800"
                               : isWarn
@@ -1727,7 +1487,7 @@ export default function MonitorDashboard() {
                           {row.severity}
                         </span>
                       </td>
-                      <td className="max-w-xl break-words p-3 font-mono text-[11px] text-slate-800">
+                      <td className="max-w-xl break-words p-3 font-mono text-xs text-slate-800">
                         {row.message}
                       </td>
                     </tr>
@@ -1910,7 +1670,7 @@ function DeviceDetails({
             {Array.isArray(metadata[group.key]) && metadata[group.key].length ? (
               <div className="overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
+                  <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-500">
                     <tr>
                       {group.columns.map(([key, label]) => (
                         <th className="p-2.5" key={key}>
@@ -1923,7 +1683,7 @@ function DeviceDetails({
                     {metadata[group.key].slice(0, 100).map((row: any, i: number) => (
                       <tr key={i} className="hover:bg-slate-50/50">
                         {group.columns.map(([key]) => (
-                          <td className="p-2.5 font-mono text-[11px]" key={key}>
+                          <td className="p-2.5 font-mono text-xs" key={key}>
                             {typeof row[key] === "boolean"
                               ? row[key]
                                 ? "🟢 Có"

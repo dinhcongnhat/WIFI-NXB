@@ -1,4 +1,5 @@
 import {assignCampaignSessionRedirect} from './campaign-redirect-assignment';
+import {isGatewaySsid} from './hotspot-gateway';
 import {readUnifiPortalAssociation} from './unifi-portal-association';
 import {reconnectUniFiGuest,resetUniFiGuestWithPulse} from './unifi-guest-reconnect';
 import {clearUniFiGuestCache} from './unifi-guest-cache';
@@ -14,6 +15,10 @@ import { CampaignHotspotError, GuestClientPendingError, GuestPortalChangedError,
 
 import {authorizeTimedGuest} from './campaign-sessions';
 import {measurePortalAuthorization,withPortalAuthorizationTiming} from './portal-authorization-timing';
+import {cacheableControllerRead,freezeShared,invalidateControllerReads,readControllerCached} from './controller-read-cache';
+import {registerSharedCacheReset} from './shared-cache-registry';
+/** Operational kill switch: UNIFI_CONTROLLER_READ_CACHE=false restores per-request reads. */
+const controllerReadCacheEnabled=()=>process.env.UNIFI_CONTROLLER_READ_CACHE!=='false';
 
 export { CampaignHotspotError } from './campaign-hotspot-policy';
 export function configuredHotspotSites(connection: ResolvedConnection): string[] {
@@ -29,11 +34,21 @@ export function hotspotClient(connection: ResolvedConnection, site: string, requ
   // Authentication state is never cached here: only the controller login handshake.
   const siteRequest=client.siteRequest.bind(client);
   let ready:Promise<unknown>|undefined;
-  const preparedSiteRequest:typeof client.siteRequest=async(...args)=>{
+  const send:typeof client.siteRequest=async(...args)=>{
     ready??=measurePortalAuthorization('controllerLogin',()=>client.login());
     await ready;
     requestSignal?.throwIfAborted();
     return siteRequest(...args);
+  };
+  // Configuration reads are shared briefly across concurrent portal requests;
+  // a write through this client invalidates them. Station/grant reads stay live.
+  const cacheScope=[connection.id,connection.baseUrl,connection.username||'',site].join('|');
+  const preparedSiteRequest:typeof client.siteRequest=async(path,method,body)=>{
+    if(controllerReadCacheEnabled()&&cacheableControllerRead(path,method))return readControllerCached(cacheScope,path,()=>send(path,method,body));
+    if(method!==undefined&&method.toUpperCase()!=='GET'){
+      try{return await send(path,method,body);}finally{invalidateControllerReads(cacheScope);}
+    }
+    return send(path,method,body);
   };
   // A temporary block must not arrive after its durable release deadline.
   // Give the whole mutation (including re-login) its own bounded client;
@@ -61,9 +76,25 @@ export async function hotspotPortalReady(client: UnifiClient): Promise<boolean> 
   const settings = controllerRows(await client.siteRequest('get/setting')).filter(row => row.key === 'guest_access');
   return settings.length === 1 && settings[0].portal_enabled === true && settings[0].auth === 'custom' && settings[0].custom_ip === expected;
 }
-export async function effectiveHotspotCampaigns(now = new Date()) {
+/** Every portal, CAPPORT and worker call reloaded all campaigns with their published
+ * layouts (~1 s per query in a 30-request burst). Share one load for 2 s; callers
+ * passing an explicit time (tests, audits) always read fresh. */
+const campaignsShareMs=()=>{const v=Number(process.env.UNIFI_CAMPAIGN_SHARE_MS);return Number.isInteger(v)&&v>=0&&v<=10000?v:2000;};
+let sharedCampaigns:{at:number;value:Promise<Awaited<ReturnType<typeof loadEffectiveHotspotCampaigns>>>}|undefined;
+registerSharedCacheReset(()=>{sharedCampaigns=undefined;});
+export function effectiveHotspotCampaigns(now?: Date) {
+  const window=campaignsShareMs();
+  if(now||!window||!controllerReadCacheEnabled())return loadEffectiveHotspotCampaigns(now??new Date());
+  if(sharedCampaigns&&Date.now()-sharedCampaigns.at<window)return sharedCampaigns.value;
+  const entry={at:Date.now(),value:loadEffectiveHotspotCampaigns(new Date()).then(freezeShared)};
+  sharedCampaigns=entry;
+  entry.value.catch(()=>{if(sharedCampaigns===entry)sharedCampaigns=undefined;});
+  return entry.value;
+}
+async function loadEffectiveHotspotCampaigns(now: Date) {
   const [campaigns,meetings]=await Promise.all([prisma.campaign.findMany({ where: { active: true, startTime: { lte: now }, endTime: { gt: now }, template: { publishedRevisionId: { not: null } } }, include: { template: { include: { publishedRevision: true } } } }),readEffectiveMeetingCampaigns(prisma,now)]);
-  return withMeetingCampaigns(campaigns,meetings);
+  // SSIDs enforced by the MikroTik Hotspot gateway must never be adopted as UniFi guest WLANs.
+  return withMeetingCampaigns(campaigns,meetings).filter(c=>!isGatewaySsid(c.ssid));
 }
 export function isUnifiPortalRequest(portalSessionId: unknown, site: string): boolean {
   return !!site || !!readPortalSessionId(portalSessionId)?.unifiSite;

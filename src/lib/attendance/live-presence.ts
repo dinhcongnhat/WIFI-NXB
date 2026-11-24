@@ -1,6 +1,7 @@
 import {resolveConnection} from '@/lib/network/connections';
 import {hotspotClient,controllerRows} from '@/lib/network/campaign-hotspot';
 import {readManagedApAttendanceStations} from '@/lib/network/ap-ssh';
+import {isGatewaySsid} from '@/lib/network/hotspot-gateway';
 import {observedClients,normalizedMac,onlineAccessPoint} from './observations';
 
 /** AP association across either room AP overrides lagging Controller client informs. */
@@ -17,7 +18,7 @@ export async function readRoomAttendancePresence(input:{site:string;ssid:string;
   const ap=matches[0];
   const rows=await readManagedApAttendanceStations({connectionId:connection.id,site:input.site,apMac:mac,host:ap.ip||ap.ipAddress,
    username:String(mgmt[0].x_ssh_username??mgmt[0].ssh_username??''),password:String(mgmt[0].x_ssh_password??mgmt[0].ssh_password??''),
-   requirePinned:true,deadlineMs:6000,ssid:input.ssid,controllerVaps:ap.vap_table});
+   requirePinned:true,deadlineMs:6000,ssid:input.ssid,controllerVaps:ap.vap_table,gateway:isGatewaySsid(input.ssid)});
   healthyAps.add(mac);return rows;
  }));
  const direct=reads.flatMap(r=>r.status==='fulfilled'?r.value:[]);

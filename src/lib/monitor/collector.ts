@@ -17,6 +17,7 @@ import {
 import { drainLogs, enqueueLog, redactLog } from "./logs";
 import { runRetention } from "./retention";
 import { tailSyslog } from "./syslog";
+import { collectPortalAccess } from "./portal-access";
 import { zabbix } from "./zabbix";
 export interface Observation {
   key: string;
@@ -159,8 +160,9 @@ export async function saveObservation(
 }
 async function markSourceFailure(connectionId: string, error: unknown) {
   // Keep the last observation to render stale values; source failure is separate from device offline.
+  const reason = String(redactLog(error instanceof Error ? error.message : "Unavailable")).slice(0, 160);
   const targets = await prisma.monitoringTarget.findMany({
-    where: { connectionId },
+    where: { connectionId, status: { not: "retired" } },
   });
   for (const target of targets)
     await prisma.monitoringTarget.update({
@@ -169,18 +171,44 @@ async function markSourceFailure(connectionId: string, error: unknown) {
         status: "source-unavailable",
         metadata: {
           ...(target.metadata as any),
-          sourceError: "Connection collection failed",
+          sourceError: reason || "Connection collection failed",
           sourceFailedAt: new Date().toISOString(),
         },
       },
     });
-  await enqueueLog({
-    source: "collector",
-    severity: "error",
-    message: "Network source collection failed",
-    connectionId,
-    metadata: { error },
+  // One log per failing source every 15 minutes; the dashboard shows the live reason.
+  if ((await redis.set(`monitor:source-failure:${connectionId}`, "1", "EX", 900, "NX")) === "OK")
+    await enqueueLog({
+      source: "collector",
+      severity: "error",
+      message: "Network source collection failed",
+      connectionId,
+      metadata: { error, reason },
+    });
+}
+/** Targets unseen for MONITOR_RETIRE_DAYS stop counting and their Zabbix hosts are disabled. */
+async function retireStaleTargets(assertLease: () => void) {
+  if ((await redis.set("monitor:retire:gate", "1", "EX", 3600, "NX")) !== "OK") return;
+  const days = Math.max(1, Number(process.env.MONITOR_RETIRE_DAYS || 7));
+  const cutoff = new Date(Date.now() - days * 86_400_000);
+  const stale = await prisma.monitoringTarget.findMany({
+    where: {
+      status: { not: "retired" },
+      NOT: { key: { startsWith: "external." } },
+      OR: [{ lastSeenAt: { lt: cutoff } }, { lastSeenAt: null, createdAt: { lt: cutoff } }],
+    },
   });
+  for (const target of stale) {
+    assertLease();
+    if (target.zabbixHostId && process.env.ZABBIX_API_URL && process.env.ZABBIX_API_TOKEN)
+      await zabbix.disableHost(target.zabbixHostId).catch(() => undefined);
+    await prisma.monitoringTarget.update({
+      where: { id: target.id },
+      data: { status: "retired", metadata: { ...(target.metadata as any), retiredAt: new Date().toISOString() } },
+    });
+  }
+  if (stale.length)
+    await enqueueLog({ source: "collector", severity: "info", message: `Retired ${stale.length} monitoring targets not seen for ${days} days` });
 }
 async function collectConnection(
   id: string,
@@ -539,6 +567,13 @@ export async function collectOnce() {
         process.env.MONITOR_BACKEND_URL ||
           "http://127.0.0.1:3001/api/monitor/health",
       ],
+      ...(process.env.PORTAL_PUBLIC_URL
+        ? [[
+            "portal-public",
+            "Portal công khai",
+            `${process.env.PORTAL_PUBLIC_URL.replace(/\/$/, "")}/api/monitor/health`,
+          ]]
+        : []),
       [
         "minio",
         "MinIO",
@@ -589,6 +624,17 @@ export async function collectOnce() {
       if (!syslog.available) errors.push("Syslog not configured or missing");
     } catch {
       errors.push("Log ingest failed");
+    }
+    try {
+      const access = await collectPortalAccess((observation) => saveObservation(observation, assertLease));
+      if (!access.available) errors.push("Portal access log not mounted");
+    } catch {
+      errors.push("Portal access collection failed");
+    }
+    try {
+      await retireStaleTargets(assertLease);
+    } catch {
+      errors.push("Target retirement failed");
     }
     if (process.env.ZABBIX_API_URL && process.env.ZABBIX_API_TOKEN && zabbixVersion && !zabbixVersion.includes('unavailable')) {
       const external = await prisma.monitoringTarget.findMany({

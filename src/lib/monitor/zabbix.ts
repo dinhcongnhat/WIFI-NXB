@@ -162,6 +162,9 @@ export class ZabbixClient {
       hosts = [{ hostid: result.hostids[0] }];
     }
     const hostid = hosts[0].hostid;
+    // A retired target that reports again is re-enabled so its pushes are accepted.
+    if (String(hosts[0].status ?? "0") === "1")
+      await this.call("host.update", { hostid, status: 0 });
     let items = await this.items(hostid);
     for (const metric of Object.keys(metrics))
       if (!items.some((i) => i.key_ === metric)) {
@@ -409,6 +412,17 @@ export class ZabbixClient {
       ['worker.failed.count','WiFi worker reports failures','>0',3],
       ['worker.blocked.count','WiFi worker reports blocked work','>0',2],
     ];
+    // Portal API service levels (window metrics from the Caddy access log) and service probes.
+    const env=(name:string,fallback:number)=>{const v=Number(process.env[name]);return Number.isFinite(v)&&v>0?v:fallback;};
+    const p95Key=metricKeys['http.latency.p95.ms']||'http.latency.p95.ms',errKey=metricKeys['http.5xx.percent']||'http.5xx.percent',rpmKey=metricKeys['http.rpm']||'http.rpm',respKey=metricKeys['response.ms']||'response.ms';
+    if(items.some(i=>i.key_===p95Key)){
+      specs.push({description:`API p95 above ${env('MONITOR_API_P95_WARN_MS',2000)} ms for 5 minutes`,expression:`min(/${host}/${p95Key},5m)>${env('MONITOR_API_P95_WARN_MS',2000)}`,priority:2});
+      specs.push({description:`API p95 above ${env('MONITOR_API_P95_CRIT_MS',5000)} ms for 5 minutes`,expression:`min(/${host}/${p95Key},5m)>${env('MONITOR_API_P95_CRIT_MS',5000)}`,priority:4});
+    }
+    if(items.some(i=>i.key_===errKey)&&items.some(i=>i.key_===rpmKey))
+      specs.push({description:`API 5xx above ${env('MONITOR_API_5XX_PERCENT',5)}% for 5 minutes`,expression:`avg(/${host}/${errKey},5m)>${env('MONITOR_API_5XX_PERCENT',5)} and avg(/${host}/${rpmKey},5m)>=5`,priority:4});
+    if(items.some(i=>i.key_===respKey))
+      specs.push({description:`Service response above ${env('MONITOR_SERVICE_RESPONSE_MS',1000)} ms for 5 minutes`,expression:`avg(/${host}/${respKey},5m)>${env('MONITOR_SERVICE_RESPONSE_MS',1000)}`,priority:2});
     for(const [metric,description,condition,priority] of operationalSpecs){
       const key=metricKeys[metric]||metric;
       if(items.some(i=>i.key_===key))specs.push({description,expression:`last(/${host}/${key})${condition}`,priority});
@@ -429,6 +443,10 @@ export class ZabbixClient {
           priority: spec.priority,
         });
     }
+  }
+  /** Disabling the host silences its nodata/offline triggers for a retired target. */
+  async disableHost(hostid: string) {
+    await this.call("host.update", { hostid, status: 1 });
   }
   async history(
     item: ZabbixItem,

@@ -2,6 +2,7 @@
 import {useEffect,useState,type FormEvent} from 'react';
 import {useAuth} from '@/components/auth/AuthProvider';
 import {api} from '@/lib/api';
+import { PageHeader } from '@/components/ui/operations';
 export default function SecurityPage(){
  const {token,canOperate}=useAuth();
  const [status,setStatus]=useState<{available:boolean;enabled:boolean}|null>(null),[password,setPassword]=useState(''),[code,setCode]=useState(''),[setup,setSetup]=useState<{secret:string;uri:string}|null>(null),[codes,setCodes]=useState<string[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -14,7 +15,7 @@ export default function SecurityPage(){
   }catch(cause){setError(cause instanceof Error?cause.message:'Không thể cập nhật MFA.');}finally{setBusy(false);}
  }
  if(!canOperate)return <p>Tài khoản không có quyền thiết lập MFA.</p>;
- return <section className="admin-page"><h1>Xác thực hai bước</h1><p>Bảo vệ đăng nhập bằng ứng dụng xác thực. Mỗi mã chỉ dùng một lần.</p>
+ return <section className="admin-page"><PageHeader eyebrow="Bảo mật" title="Xác thực hai bước" description="Bảo vệ đăng nhập bằng ứng dụng xác thực. Mỗi mã chỉ dùng một lần."/>
  {error&&<p role="alert" className="admin-error">{error}</p>}
  {codes.length>0?<div><h2>Lưu mã khôi phục</h2><p>Các mã này chỉ xuất hiện một lần. Lưu ở nơi an toàn; mỗi mã chỉ sử dụng được một lần.</p><ul>{codes.map(value=><li key={value}><code>{value}</code></li>)}</ul><button type="button" className="admin-button" onClick={()=>window.location.reload()}>Đã lưu, hoàn tất</button></div>:status?<>
  <p>{status.enabled?'MFA đang bật.':'MFA chưa bật.'}</p>

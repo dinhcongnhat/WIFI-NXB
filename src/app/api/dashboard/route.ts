@@ -1,5 +1,6 @@
 export const dynamic = 'force-dynamic';
 import { withPermission } from '@/lib/api-access';
+import { vietnamHour } from '@/lib/vietnam-time';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
@@ -88,7 +89,7 @@ async function handleGET(req: NextRequest) {
         day.newUsers.add(log.mac || '');
       }
 
-      const hour = log.loginTime.getHours();
+      const hour = vietnamHour(log.loginTime);
       hourlyMap.set(hour, (hourlyMap.get(hour) || 0) + 1);
 
       if (log.campaignId) {

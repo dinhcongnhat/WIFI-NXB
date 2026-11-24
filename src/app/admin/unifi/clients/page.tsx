@@ -36,6 +36,7 @@ import {
   Info,
 } from 'lucide-react';
 import { formatBytes, formatUptime, getSignalColor } from '@/lib/network/format';
+import { PageHeader } from '@/components/ui/operations';
 
 interface UnifiClient {
   _id: string;
@@ -256,29 +257,21 @@ export default function UnifiClientsPage() {
       </AnimatePresence>
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Thiết bị khách</h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-700">
-              {clients.length} thiết bị
-            </span>
-          </div>
-          <p className="text-slate-500 text-sm mt-1">
-            Quản lý và điều khiển trực tiếp client đang kết nối qua UniFi Controller
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader
+        eyebrow="UniFi · Người dùng"
+        title="Thiết bị khách"
+        description={`${clients.length} thiết bị đang kết nối · điều khiển trực tiếp qua UniFi Controller.`}
+        actions={<><div className="flex items-center gap-3">
           <button
             onClick={fetchClients}
             disabled={loading}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg  transition-all text-sm font-medium disabled:opacity-50"
+            className="ui-btn ui-btn-primary"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Làm mới
           </button>
-        </div>
-      </div>
+        </div></>}
+      />
 
       {/* Filter Bar */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 mb-6 ">
@@ -399,11 +392,11 @@ export default function UnifiClientsPage() {
                         </div>
                         <div>
                           <div className="flex items-center gap-2">
-                            <p className="text-[15px] font-semibold text-slate-900 leading-tight">
+                            <p className="text-base font-semibold text-slate-900 leading-tight">
                               {client.name || client.hostname || 'Thiết bị không rõ'}
                             </p>
                             {client.name && (
-                              <span className="text-[11px] px-1.5 py-0.2 bg-slate-100 text-slate-500 rounded">
+                              <span className="text-xs px-1.5 py-0.2 bg-slate-100 text-slate-500 rounded">
                                 {client.hostname}
                               </span>
                             )}
@@ -417,7 +410,7 @@ export default function UnifiClientsPage() {
 
                     <td className="px-5 py-4">
                       <p className="font-mono text-xs font-semibold text-slate-700">{client.ip || '-'}</p>
-                      <p className="font-mono text-[11px] text-slate-500 mt-0.5">{client.mac}</p>
+                      <p className="font-mono text-xs text-slate-500 mt-0.5">{client.mac}</p>
                     </td>
 
                     <td className="px-5 py-4">
@@ -432,7 +425,7 @@ export default function UnifiClientsPage() {
                           </span>
                         )}
                         {client.isGuest && (
-                          <span className="inline-flex px-1.5 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                          <span className="inline-flex px-1.5 py-0.5 rounded text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
                             Guest
                           </span>
                         )}
@@ -443,7 +436,7 @@ export default function UnifiClientsPage() {
                       {client.ssid ? (
                         <div>
                           <p className="text-xs font-medium text-slate-800">{client.ssid}</p>
-                          <p className="text-[11px] text-blue-600 mt-0.5 font-medium">
+                          <p className="text-xs text-blue-600 mt-0.5 font-medium">
                             {client.apName || client.apMac || '-'}
                           </p>
                         </div>
@@ -458,7 +451,7 @@ export default function UnifiClientsPage() {
                           <div className="flex items-center gap-2">
                             <Signal className={`w-3.5 h-3.5 ${sig.color}`} />
                             <span className="text-xs font-semibold text-slate-800">{client.signal} dBm</span>
-                            <span className={`text-[11px] font-medium ${sig.color}`}>({sig.text})</span>
+                            <span className={`text-xs font-medium ${sig.color}`}>({sig.text})</span>
                           </div>
                           <div className="w-20 h-1.5 bg-slate-100 rounded-full overflow-hidden">
                             <div
@@ -611,16 +604,16 @@ export default function UnifiClientsPage() {
                           {selectedClient.name || selectedClient.hostname || 'Thiết bị khách'}
                         </h2>
                         {selectedClient.isBlocked ? (
-                          <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-100 text-rose-700">
+                          <span className="px-2 py-0.5 rounded text-xs font-bold bg-rose-100 text-rose-700">
                             BLOCKED
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-700">
+                          <span className="px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-700">
                             KHÔNG BỊ CHẶN
                           </span>
                         )}
                         {selectedClient.isGuest && (
-                          <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-blue-700">
+                          <span className="px-2 py-0.5 rounded text-xs font-bold bg-blue-100 text-blue-700">
                             GUEST
                           </span>
                         )}
@@ -748,7 +741,7 @@ export default function UnifiClientsPage() {
                         <span className="text-xl font-bold text-slate-900">
                           {selectedClient.satisfaction !== undefined ? `${selectedClient.satisfaction}%` : 'Chưa có dữ liệu'}
                         </span>
-                        <p className="text-[11px] text-slate-500 mt-1">Chỉ số do Controller cung cấp</p>
+                        <p className="text-xs text-slate-500 mt-1">Chỉ số do Controller cung cấp</p>
                       </div>
 
                       <div className="p-3 bg-slate-50 rounded-lg">
@@ -778,13 +771,13 @@ export default function UnifiClientsPage() {
                       <div>
                         <span className="text-slate-500 block mb-0.5">Access Point liên kết</span>
                         <p className="font-bold text-slate-800 text-sm">{selectedClient.apName || '-'}</p>
-                        <p className="font-mono text-slate-500 text-[11px]">{selectedClient.apMac}</p>
+                        <p className="font-mono text-slate-500 text-xs">{selectedClient.apMac}</p>
                       </div>
 
                       <div>
                         <span className="text-slate-500 block mb-0.5">Tên mạng (SSID)</span>
                         <p className="font-bold text-slate-800 text-sm">{selectedClient.ssid || '-'}</p>
-                        <p className="font-mono text-slate-500 text-[11px]">{selectedClient.bssid || '-'}</p>
+                        <p className="font-mono text-slate-500 text-xs">{selectedClient.bssid || '-'}</p>
                       </div>
 
                       <div className="pt-2">
@@ -907,7 +900,7 @@ export default function UnifiClientsPage() {
                     placeholder="VD: iPhone Giám Đốc, Laptop Kế Toán..."
                     className="w-full px-3.5 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   />
-                  <p className="text-[11px] text-slate-500 mt-1">
+                  <p className="text-xs text-slate-500 mt-1">
                     Tên này sẽ hiển thị thay thế cho hostname trong Controller
                   </p>
                 </div>
@@ -935,7 +928,7 @@ export default function UnifiClientsPage() {
                   <button
                     onClick={handleSaveEdit}
                     disabled={isSavingEdit}
-                    className="flex items-center gap-2 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold  transition-all disabled:opacity-50"
+                    className="ui-btn ui-btn-primary"
                   >
                     {isSavingEdit && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
                     Lưu vào Controller

@@ -13,7 +13,7 @@ vi.mock('@/lib/mikrotik',()=>({MikrotikClient:class {rawGet=mocks.rawGet;}}));
 vi.mock('@/lib/network/ap-ssh',()=>({readManagedApSnapshot:mocks.snapshot}));
 vi.mock('../src/lib/network/campaign-reset-policy',()=>({campaignResetEpoch:mocks.resetEpoch,campaignResetKey:(id:string)=>'campaignHotspot:reset:'+id}));
 vi.mock('../src/lib/network/unifi-exempt-store',()=>({readDeviceExemption:mocks.exemption}));
-import {readCapportEvidence,capportState} from '../src/lib/network/capport';
+import {readCapportEvidence,capportState,readRouterLeases} from '../src/lib/network/capport';
 const now=Date.UTC(2026,10,5,3),source='192.168.2.100',mac='02:11:22:33:44:55',apMac='02:aa:bb:cc:dd:ee';
 let rows:Record<string,any[]>;let settings:Record<string,any>;let lease:any[];
 const sessionKey='campaignHotspot:session:u1:default:'+mac;
@@ -42,6 +42,42 @@ beforeEach(()=>{
 });
 afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs();});
 describe('CAPPORT fresh production evidence',()=>{
+ it('never guesses the meeting-room AP for a brand-new arrival unknown to the controller and hint index',async()=>{
+  // 17/11/2026: NXBST-2026 arrivals on other floors were probed on T11-2 and stayed pending.
+  const roomAp='a4:f8:ff:32:b4:b7';
+  rows['stat/sta']=[];rows['stat/guest']=[];delete settings[sessionKey];
+  rows['rest/wlanconf']=[{_id:'w1',name:'WIFI PHÒNG HỌP',ssid:'WIFI PHÒNG HỌP',enabled:true,security:'open',is_guest:true},{_id:'w2',name:'NXBST-2026',ssid:'NXBST-2026',enabled:true,security:'open',is_guest:true}];
+  rows['stat/device']=[{type:'uap',state:1,mac:roomAp,ip:'192.168.0.28',vap_table:[{wlanconf_id:'w1',essid:'WIFI PHÒNG HỌP',is_guest:true,bssid:'a6:f8:ff:12:b4:b9'}]}];
+  settings['unifi:ap-host:u1:default:'+roomAp]={version:1,sha256:'a'.repeat(64)};
+  mocks.hints.mockResolvedValue([]);
+  await expect(readCapportEvidence(source)).rejects.toThrow();
+  expect(mocks.snapshot).not.toHaveBeenCalled();
+ });
+ it('still refuses an arrival the meeting AP does not see',async()=>{
+  const roomAp='a4:f8:ff:32:b4:b7';
+  rows['stat/sta']=[];rows['stat/guest']=[];delete settings[sessionKey];
+  rows['rest/wlanconf']=[{_id:'w1',name:'WIFI PHÒNG HỌP',ssid:'WIFI PHÒNG HỌP',enabled:true,security:'open',is_guest:true}];
+  rows['stat/device']=[{type:'uap',state:1,mac:roomAp,ip:'192.168.0.28',vap_table:[]}];
+  settings['unifi:ap-host:u1:default:'+roomAp]={version:1,sha256:'a'.repeat(64)};
+  mocks.hints.mockResolvedValue([]);
+  mocks.snapshot.mockResolvedValue({mac:roomAp,guestAuthorizedMacs:[],vap_table:[{wlanconf_id:'w1',essid:'WIFI PHÒNG HỌP',up:true,state:'RUN',sta_table:[]}]});
+  await expect(readCapportEvidence(source)).rejects.toThrow();
+ });
+ it('shares one router DHCP table read across a burst of CAPPORT requests',async()=>{
+  for(let i=0;i<5;i++)expect(capportState(await readCapportEvidence(source),now).captive).toBe(false);
+  expect(mocks.rawGet).toHaveBeenCalledTimes(1);
+  vi.setSystemTime(now+2001);await readCapportEvidence(source);
+  expect(mocks.rawGet).toHaveBeenCalledTimes(2);
+  // Concurrent callers share one in-flight read; a failure is not retained.
+  vi.setSystemTime(now+5000);
+  const load=vi.fn(async()=>lease);
+  const shared=await Promise.all(Array.from({length:10},()=>readRouterLeases('r1',load)));
+  expect(load).toHaveBeenCalledTimes(1);expect(shared.every(v=>v===lease)).toBe(true);
+  vi.setSystemTime(now+8000);
+  const failing=vi.fn().mockRejectedValueOnce(new Error('router busy')).mockResolvedValue(lease);
+  await expect(readRouterLeases('r1',failing)).rejects.toThrow('router busy');
+  await expect(readRouterLeases('r1',failing)).resolves.toBe(lease);
+ });
  it('keeps repeated expired-session polling read-only without revoking, reconnecting or renewing',async()=>{
   settings[sessionKey].state='revoked';settings[sessionKey].expiresAt=now-1000;
   rows['stat/sta'][0].authorized=false;rows['stat/guest']=[];

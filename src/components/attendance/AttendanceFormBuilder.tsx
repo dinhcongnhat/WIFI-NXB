@@ -234,7 +234,7 @@ export default function AttendanceFormBuilder({
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-600">Danh sách các trường biểu mẫu:</span>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-xs text-slate-400">
                 Kéo hoặc bấm nút mũi tên để đổi thứ tự hiển thị
               </span>
             </div>
@@ -263,18 +263,18 @@ export default function AttendanceFormBuilder({
                         <div className="flex items-center gap-2">
                           <p className="text-sm font-bold text-slate-800 truncate">{field.label}</p>
                           {field.required && (
-                            <span className="text-[10px] font-bold text-rose-600 bg-rose-50 px-1.5 py-0.2 rounded">
+                            <span className="text-xs font-bold text-rose-600 bg-rose-50 px-1.5 py-0.2 rounded">
                               Bắt buộc
                             </span>
                           )}
                           {field.isDisplayName && (
-                            <span className="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <span className="text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full flex items-center gap-1">
                               <Sparkles className="w-2.5 h-2.5" />
                               Tên hiển thị
                             </span>
                           )}
                           {field.isIdentifier && (
-                            <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <span className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full flex items-center gap-1">
                               <Hash className="w-2.5 h-2.5" />
                               Mã định danh duy nhất
                             </span>
@@ -453,7 +453,7 @@ export default function AttendanceFormBuilder({
 
             <div className="rounded-2xl bg-white p-6 space-y-4 text-slate-800 shadow-sm border border-slate-100">
               <div className="text-center pb-2 border-b border-slate-100">
-                <span className="rounded-full px-2.5 py-0.5 text-[10px] uppercase tracking-wider font-bold bg-blue-50 text-blue-700 border border-blue-100">
+                <span className="rounded-full px-2.5 py-0.5 text-xs uppercase tracking-wider font-bold bg-blue-50 text-blue-700 border border-blue-100">
                   WiFi Hội nghị
                 </span>
                 <h3 className="text-lg font-black text-slate-900 mt-1.5">{dialogTitle}</h3>
@@ -499,7 +499,7 @@ export default function AttendanceFormBuilder({
                 ))}
 
                 {/* Device Verified Note */}
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center gap-2 text-[11px] text-slate-500">
+                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center gap-2 text-xs text-slate-500">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
                   <span>Thiết bị đã kết nối: <strong>iPhone (AA:BB:CC:11:22:33)</strong></span>
                 </div>

@@ -1,7 +1,8 @@
 import {createHash} from 'node:crypto';
 import type {UnifiClient} from '@/lib/unifi';
 import {controllerRows,readHotspotWlans} from '@/lib/network/campaign-hotspot';
-import {MEETING_ROOM_APS,MEETING_SUPPRESSED_APS} from './meeting-settings';
+import {MEETING_ROOM_APS,MEETING_SUPPRESSED_APS,MEETING_ROOM_SSID} from './meeting-settings';
+import {isGatewaySsid} from '@/lib/network/hotspot-gateway';
 import {MeetingWifiPendingError,type RoomWifiAdapter,type RoomWifiSnapshot,type MeetingWifiOwnership} from './meeting-wifi-policy';
 type Row=Record<string,any>;
 const normal=(v:unknown)=>String(v??'').trim().toLowerCase();
@@ -27,7 +28,7 @@ export function createUnifiMeetingWifiAdapter({client,site,meetingWlanId,dailyWl
  const canRecover=(current:RoomWifiSnapshot,before:RoomWifiSnapshot,applied:RoomWifiSnapshot)=>same(current.wlanIds,before.wlanIds)&&same(current.wlanIds,applied.wlanIds)&&['meeting','daily'].every(k=>same(current[k],before[k])||same(current[k],applied[k]));
  const verifyRadio=async(id:string,macs:readonly string[],present:boolean)=>{
   const devices=controllerRows(await client.siteRequest('stat/device'));
-  for(const mac of macs){const matches=devices.filter(d=>normal(d.mac)===mac),device=matches[0];if(matches.length!==1||device.state!==1||!Array.isArray(device.vap_table)||(!Number.isFinite(device.last_seen)||Number(device.last_seen)*1000<Date.now()-120000||Number(device.last_seen)*1000>Date.now()+5000))throw new MeetingWifiPendingError('Đang chờ AP trực tuyến báo lại cấu hình WiFi.');const vaps=device.vap_table.filter((v:Row)=>(v.wlanconf_id??v.id)===id);const running=vaps.some((v:Row)=>v.up===true&&v.state==='RUN'&&(id!==meetingWlanId||v.is_guest===true));if(present?!running:vaps.some((v:Row)=>v.up!==false||v.state==='RUN'))throw new MeetingWifiPendingError('Đang chờ AP nhận cấu hình WiFi phòng họp.');}
+  for(const mac of macs){const matches=devices.filter(d=>normal(d.mac)===mac),device=matches[0];if(matches.length!==1||device.state!==1||!Array.isArray(device.vap_table)||(!Number.isFinite(device.last_seen)||Number(device.last_seen)*1000<Date.now()-120000||Number(device.last_seen)*1000>Date.now()+5000))throw new MeetingWifiPendingError('Đang chờ AP trực tuyến báo lại cấu hình WiFi.');const vaps=device.vap_table.filter((v:Row)=>(v.wlanconf_id??v.id)===id);const running=vaps.some((v:Row)=>v.up===true&&v.state==='RUN'&&(id!==meetingWlanId||(isGatewaySsid(MEETING_ROOM_SSID)?v.is_guest!==true:v.is_guest===true)));if(present?!running:vaps.some((v:Row)=>v.up!==false||v.state==='RUN'))throw new MeetingWifiPendingError('Đang chờ AP nhận cấu hình WiFi phòng họp.');}
  };
  const groupFor=async(kind:keyof typeof names,desired:string[])=>{
   let groups=list(await client.rawRequest(path));const matches=groups.filter(g=>g.name===names[kind]);if(matches.length>1)throw Error('Trùng nhóm AP do hệ thống quản lý.');let group:Row|undefined=matches[0];

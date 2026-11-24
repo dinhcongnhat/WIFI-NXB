@@ -33,6 +33,7 @@ import type {
   MikrotikIpBinding,
 } from '@/types/mikrotik';
 import { formatBytes } from '@/lib/network/format';
+import { PageHeader } from '@/components/ui/operations';
 
 interface HotspotResponse {
   profiles: MikrotikHotspotProfile[];
@@ -304,24 +305,21 @@ export default function MikrotikHotspotPage() {
       </AnimatePresence>
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">MikroTik Hotspot</h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Quản lý phiên đăng nhập WiFi Marketing, IP Bindings (Bypass / Chặn) và tài khoản Hotspot RouterOS
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader
+        eyebrow="MikroTik · Truy cập khách"
+        title="Hotspot"
+        description="Phiên đang hoạt động, tài khoản và hồ sơ Hotspot."
+        actions={<><div className="flex items-center gap-3">
           <button
             onClick={() => void fetchData()}
             disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
+            className="ui-btn ui-btn-primary"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Làm mới
           </button>
-        </div>
-      </div>
+        </div></>}
+      />
 
       {error && (
         <div className="p-4 rounded-xl border border-red-200 bg-red-50 text-red-700 text-sm">
@@ -346,7 +344,7 @@ export default function MikrotikHotspotPage() {
               }}
               className={`px-4 py-2 text-xs font-bold rounded-lg transition-all ${
                 activeTab === tab.id
-                  ? 'bg-emerald-600 text-white shadow-sm'
+                  ? 'bg-blue-600 text-white shadow-sm'
                   : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
               }`}
             >
@@ -362,7 +360,7 @@ export default function MikrotikHotspotPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Tìm kiếm user, IP, MAC..."
-            className="w-56 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="w-56 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
       </div>
@@ -402,7 +400,7 @@ export default function MikrotikHotspotPage() {
                     <td className="px-4 py-3 text-slate-800 font-semibold">{item.address}</td>
                     <td className="px-4 py-3 text-slate-500">{item.macAddress}</td>
                     <td className="px-4 py-3 font-sans">
-                      <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-xs font-bold">
                         {item.loginBy || 'http-chap'}
                       </span>
                     </td>
@@ -448,7 +446,7 @@ export default function MikrotikHotspotPage() {
             </div>
             <button
               onClick={() => setAddBindingModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm"
+              className="ui-btn ui-btn-primary"
             >
               <Plus size={14} /> Thêm IP Binding
             </button>
@@ -473,7 +471,7 @@ export default function MikrotikHotspotPage() {
                     <td className="px-5 py-3.5 text-slate-700">{item.address || 'Bất kỳ (Any)'}</td>
                     <td className="px-5 py-3.5 font-sans">
                       <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${
                           item.type === 'bypassed'
                             ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                             : item.type === 'blocked'
@@ -522,7 +520,7 @@ export default function MikrotikHotspotPage() {
             </div>
             <button
               onClick={() => setAddUserModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm"
+              className="ui-btn ui-btn-primary"
             >
               <Plus size={14} /> Tạo Hotspot User
             </button>
@@ -551,7 +549,7 @@ export default function MikrotikHotspotPage() {
                       <button
                         onClick={() => toggleUser(item)}
                         disabled={actionLoading === item.id}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold transition-all ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold transition-all ${
                           item.disabled ? 'bg-slate-200 text-slate-600' : 'bg-emerald-100 text-emerald-800'
                         }`}
                       >
@@ -561,7 +559,7 @@ export default function MikrotikHotspotPage() {
                     </td>
                     <td className="px-4 py-3 font-bold text-slate-900">{item.name}</td>
                     <td className="px-4 py-3">
-                      <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold font-mono text-[11px]">
+                      <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold font-mono text-xs">
                         {item.profile || 'default'}
                       </span>
                     </td>
@@ -662,7 +660,7 @@ export default function MikrotikHotspotPage() {
                     value={userForm.name}
                     onChange={(e) => setUserForm({ ...userForm, name: e.target.value })}
                     placeholder="VD: guest01, vip_guest..."
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-semibold focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-semibold focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -673,7 +671,7 @@ export default function MikrotikHotspotPage() {
                     value={userForm.password}
                     onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
                     placeholder="Nhập mật khẩu (để trống nếu không cần)"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -682,7 +680,7 @@ export default function MikrotikHotspotPage() {
                   <select
                     value={userForm.profile}
                     onChange={(e) => setUserForm({ ...userForm, profile: e.target.value })}
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500"
                   >
                     <option value="default">default</option>
                     {data.userProfiles.map((p) => (
@@ -700,7 +698,7 @@ export default function MikrotikHotspotPage() {
                     value={userForm.comment}
                     onChange={(e) => setUserForm({ ...userForm, comment: e.target.value })}
                     placeholder="VD: Khách hội nghị"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -714,7 +712,7 @@ export default function MikrotikHotspotPage() {
                   <button
                     onClick={handleAddUser}
                     disabled={actionLoading === 'add-user'}
-                    className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm"
+                    className="ui-btn ui-btn-primary"
                   >
                     Tạo tài khoản
                   </button>
@@ -755,7 +753,7 @@ export default function MikrotikHotspotPage() {
                   <select
                     value={bindingForm.type}
                     onChange={(e) => setBindingForm({ ...bindingForm, type: e.target.value })}
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500 font-semibold"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 font-semibold"
                   >
                     <option value="bypassed">bypassed (Bỏ qua trang đăng nhập / Tự do vào mạng)</option>
                     <option value="blocked">blocked (Chặn thiết bị không cho vào mạng)</option>
@@ -770,7 +768,7 @@ export default function MikrotikHotspotPage() {
                     value={bindingForm.macAddress}
                     onChange={(e) => setBindingForm({ ...bindingForm, macAddress: e.target.value })}
                     placeholder="VD: 78:8A:20:F0:E8:4F"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -781,7 +779,7 @@ export default function MikrotikHotspotPage() {
                     value={bindingForm.address}
                     onChange={(e) => setBindingForm({ ...bindingForm, address: e.target.value })}
                     placeholder="VD: 192.168.1.150"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -792,7 +790,7 @@ export default function MikrotikHotspotPage() {
                     value={bindingForm.comment}
                     onChange={(e) => setBindingForm({ ...bindingForm, comment: e.target.value })}
                     placeholder="VD: VIP - Máy sếp không cần xem quảng cáo"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -806,7 +804,7 @@ export default function MikrotikHotspotPage() {
                   <button
                     onClick={handleAddBinding}
                     disabled={actionLoading === 'add-binding'}
-                    className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm"
+                    className="ui-btn ui-btn-primary"
                   >
                     Thêm Binding
                   </button>

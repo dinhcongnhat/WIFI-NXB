@@ -20,6 +20,7 @@ import type {
   MikrotikSystemResource,
 } from "@/types/mikrotik";
 import { formatBytes } from "@/lib/network/format";
+import { PageHeader } from "@/components/ui/operations";
 
 interface SystemResponse {
   resource: MikrotikSystemResource | null;
@@ -176,35 +177,33 @@ export default function MikrotikManagePage() {
 
   return (
     <div className={styles.page}>
-      <header className={styles.header}>
-        <div>
-          <span className={styles.eyebrow}>MikroTik / RouterOS</span>
-          <h1>Quản lý thiết bị</h1>
-          <p>
-            Thông tin phần cứng, tài nguyên và nhật ký từ thiết bị đang chọn.
-          </p>
-        </div>
-        <div className={styles.actions}>
-          <button
-            onClick={() => void fetchSystemData()}
-            disabled={loading}
-            className={styles.button}
-          >
-            <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
-            Làm mới
-          </button>
-          {canOperate && (
+      <PageHeader
+        eyebrow="MikroTik / RouterOS"
+        title="Quản lý thiết bị"
+        description="Thông tin phần cứng, tài nguyên và nhật ký từ thiết bị đang chọn."
+        actions={
+          <>
             <button
-              disabled={loading || !data || actionLoading}
-              onClick={() => setRebootModal(true)}
-              className={`${styles.button} ${styles.danger}`}
+              onClick={() => void fetchSystemData()}
+              disabled={loading}
+              className="ui-btn"
             >
-              <Power size={14} />
-              Khởi động lại thiết bị
+              <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+              Làm mới
             </button>
-          )}
-        </div>
-      </header>
+            {canOperate && (
+              <button
+                disabled={loading || !data || actionLoading}
+                onClick={() => setRebootModal(true)}
+                className="ui-btn ui-btn-danger"
+              >
+                <Power size={16} />
+                Khởi động lại thiết bị
+              </button>
+            )}
+          </>
+        }
+      />
       {toastMsg && (
         <p
           role={toastMsg.type === "error" ? "alert" : "status"}
@@ -391,8 +390,7 @@ export default function MikrotikManagePage() {
               </h2>
             </div>
             <p className="mb-5 text-sm leading-relaxed text-slate-500">
-              Lệnh được gửi trực tiếp đến RouterOS. Thiết bị và các kết nối đi
-              qua thiết bị có thể bị gián đoạn trong khi khởi động lại.
+              Router khởi động lại ngay; mọi kết nối đi qua router sẽ gián đoạn vài phút.
             </p>
             <div className="flex justify-end gap-2">
               <button

@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 vi.mock('@/lib/network/campaign-hotspot',async importOriginal=>({...await importOriginal<typeof import('@/lib/network/campaign-hotspot')>(),inspectUnifiPortal:mocks.inspect}));
-vi.mock('@/lib/network/portal-source',()=>({assertPortalRequestSource:mocks.source}));
+vi.mock('@/lib/network/portal-source',()=>({assertPortalRequestSource:mocks.source,resolveSealedRequestSource:()=>null}));
 vi.mock('@/lib/prisma', () => ({ prisma: mocks.db }));
 vi.mock('@/lib/auth', () => ({ authenticateRequest: mocks.auth }));
 vi.mock('@/lib/redis', () => ({ redis:{get:vi.fn(async(key:string)=>mocks.skipStore.get(key)||null),set:vi.fn(async(key:string,value:string)=>{mocks.skipStore.set(key,value);return 'OK';})}, isVideoWatched: mocks.watched, setVideoWatched: mocks.setWatched }));
@@ -43,7 +43,7 @@ beforeEach(() => {
   mocks.skipStore.clear();
   mocks.source.mockReset().mockResolvedValue(null);
   mocks.inspect.mockReset().mockResolvedValue({liveVerified:true});
-  mocks.db.systemSetting=undefined;
+  mocks.db.systemSetting={findUnique:vi.fn(async()=>null),findMany:vi.fn(async()=>[]),upsert:vi.fn(async()=>({}))};
   mocks.watched.mockReset();
   mocks.auth.mockReturnValue({ id: 'admin', username: 'admin' });
   mocks.db.admin.findUnique.mockResolvedValue({id:'admin',username:'admin',role:'ADMIN',disabled:false});

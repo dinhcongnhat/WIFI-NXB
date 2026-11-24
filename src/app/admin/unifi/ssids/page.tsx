@@ -24,6 +24,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { getSecurityTypeLabel } from "@/lib/network/format";
+import { PageHeader } from '@/components/ui/operations';
 
 interface UnifiSsid {
   _id: string;
@@ -132,7 +133,7 @@ function SsidModal({
             type="button"
             onClick={onSubmit}
             disabled={submitDisabled || loading}
-            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 font-medium text-sm"
+            className="ui-btn ui-btn-primary"
           >
             {loading && (
               <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -442,29 +443,28 @@ export default function UnifiSsidsPage() {
   return (
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">SSID / WiFi</h1>
-          <p className="text-slate-500 text-sm mt-1">Quản lý mạng WiFi</p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader
+        eyebrow="UniFi · WiFi"
+        title="SSID / WiFi"
+        description="Mạng không dây đang phát và cấu hình bảo mật."
+        actions={<><div className="flex items-center gap-3">
           <button
             onClick={fetchSsids}
             disabled={loading}
-            className="flex items-center gap-2 px-4 py-2 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors text-sm"
+            className="ui-btn"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             Làm mới
           </button>
           <button
             onClick={() => setCreateModal(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm"
+            className="ui-btn ui-btn-primary"
           >
             <Plus className="w-4 h-4" />
             Tạo SSID mới
           </button>
-        </div>
-      </div>
+        </div></>}
+      />
 
       {/* Stats */}
       <div className="grid grid-cols-4 gap-4 mb-6">
@@ -745,7 +745,7 @@ export default function UnifiSsidsPage() {
           <p className="text-slate-500 mb-4">Tạo SSID mới để bắt đầu</p>
           <button
             onClick={() => setCreateModal(true)}
-            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+            className="ui-btn ui-btn-primary"
           >
             Tạo SSID mới
           </button>
@@ -1008,7 +1008,7 @@ export default function UnifiSsidsPage() {
                     }
                     className="w-full px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
-                    <option value="disabled">Disabled</option>
+                    <option value="disabled">Tắt</option>
                     <option value="allow">
                       Allow (chỉ cho phép MAC trong danh sách)
                     </option>
@@ -1333,7 +1333,7 @@ export default function UnifiSsidsPage() {
                     }
                     className="w-full px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
-                    <option value="disabled">Disabled</option>
+                    <option value="disabled">Tắt</option>
                     <option value="allow">
                       Allow (chỉ cho phép MAC trong danh sách)
                     </option>

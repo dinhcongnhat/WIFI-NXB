@@ -2,10 +2,12 @@
 
 import {
   useEffect,
+  useRef,
   useState,
   type ReactNode,
   type HTMLAttributes,
 } from "react";
+import type { Tone } from "@/lib/ui/status-labels";
 
 export type OperationalStatus = "online" | "offline" | "warning" | "unknown";
 const statusLabel = {
@@ -154,7 +156,7 @@ export function StatTile({
     <Card className="min-w-0 p-5">
       <p className="text-xs font-medium text-ink-500">{label}</p>
       <div className="mt-3 flex items-end justify-between gap-2">
-        <strong className="text-[28px] font-semibold leading-tight tracking-tight text-ink-900 tabular-nums">
+        <strong className="text-[32px] font-semibold leading-tight tracking-tight text-ink-900 tabular-nums">
           {value ?? "—"}
         </strong>
         {sparkline}
@@ -300,5 +302,247 @@ export function DataTable<T>({
         </tbody>
       </table>
     </div>
+  );
+}
+
+
+/* ---------------------------------------------------------------------------
+   Bảng điều hành primitives. Styling lives in globals.css (.ui-*) so light and
+   dark themes come from the same tokens.
+   ------------------------------------------------------------------------- */
+
+export function PageHeader({
+  eyebrow,
+  title,
+  description,
+  actions,
+}: {
+  eyebrow?: string;
+  title: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <header className="ui-page-header">
+      <div>
+        {eyebrow && <div className="ui-eyebrow">{eyebrow}</div>}
+        <h1>{title}</h1>
+        {description && <p>{description}</p>}
+      </div>
+      {actions && <div className="ui-actions">{actions}</div>}
+    </header>
+  );
+}
+
+export function Panel({
+  title,
+  description,
+  actions,
+  children,
+  bodyClassName = "ui-panel-body",
+  className = "",
+  ...props
+}: Omit<HTMLAttributes<HTMLElement>, "title"> & {
+  title?: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  bodyClassName?: string;
+}) {
+  return (
+    <section className={`ui-panel ${className}`} {...props}>
+      {(title || actions) && (
+        <div className="ui-panel-head">
+          <div className="min-w-0">
+            {title && <h2>{title}</h2>}
+            {description && <p>{description}</p>}
+          </div>
+          {actions && <div className="ui-actions">{actions}</div>}
+        </div>
+      )}
+      <div className={bodyClassName}>{children}</div>
+    </section>
+  );
+}
+
+export function StatusPill({
+  tone = "neutral",
+  children,
+  icon,
+}: {
+  tone?: Tone;
+  children: ReactNode;
+  icon?: ReactNode;
+}) {
+  return (
+    <span className="ui-pill" data-tone={tone}>
+      {icon ?? <span className="ui-dot" data-tone={tone} aria-hidden="true" />}
+      {children}
+    </span>
+  );
+}
+
+/** Live freshness stamp: "● Nguồn · 10:42:15 · 5 giây trước". */
+export function FreshnessStamp({
+  source,
+  at,
+  staleAfter = 60,
+  detail,
+  tone,
+}: {
+  source: string;
+  at?: string | number | null;
+  staleAfter?: number;
+  detail?: string;
+  tone?: Tone;
+}) {
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const time = at == null ? NaN : new Date(at).getTime();
+  const seconds =
+    now != null && Number.isFinite(time)
+      ? Math.max(0, Math.floor((now - time) / 1000))
+      : null;
+  const resolved: Tone =
+    tone ??
+    (!Number.isFinite(time)
+      ? "neutral"
+      : seconds != null && seconds > staleAfter
+        ? "warn"
+        : "ok");
+  return (
+    <span className="ui-stamp" data-tone={resolved}>
+      <span className="ui-dot" data-tone={resolved} aria-hidden="true" />
+      {source}
+      {Number.isFinite(time) ? (
+        <>
+          {" · "}
+          <time dateTime={new Date(time).toISOString()}>
+            {new Date(time).toLocaleTimeString("vi-VN", {
+              timeZone: "Asia/Bangkok",
+              hour12: false,
+            })}
+          </time>
+          {seconds != null &&
+            ` · ${seconds < 60 ? `${seconds} giây` : seconds < 3600 ? `${Math.floor(seconds / 60)} phút` : `${Math.floor(seconds / 3600)} giờ`} trước`}
+        </>
+      ) : (
+        " · chưa có mẫu"
+      )}
+      {detail && ` · ${detail}`}
+    </span>
+  );
+}
+
+export function Banner({
+  tone = "neutral",
+  icon,
+  children,
+  action,
+  role,
+}: {
+  tone?: Tone;
+  icon?: ReactNode;
+  children: ReactNode;
+  action?: ReactNode;
+  role?: "status" | "alert";
+}) {
+  return (
+    <div className="ui-banner" data-tone={tone} role={role}>
+      {icon}
+      <div className="min-w-0 flex-1">{children}</div>
+      {action}
+    </div>
+  );
+}
+
+/** One-line hint; longer explanation stays behind "Chi tiết". */
+export function Hint({ children, details }: { children: ReactNode; details?: ReactNode }) {
+  if (!details) return <p className="ui-hint">{children}</p>;
+  return (
+    <details className="ui-hint">
+      <summary>
+        <span className="text-ink-500 font-normal">{children}</span>
+        <span className="ml-1">Chi tiết</span>
+      </summary>
+      <span className="ui-hint-body">{details}</span>
+    </details>
+  );
+}
+
+export function KpiTile({
+  label,
+  value,
+  unit,
+  sub,
+  tone,
+  sparkline,
+  pressed,
+  onClick,
+}: {
+  label: ReactNode;
+  value: ReactNode;
+  unit?: ReactNode;
+  sub?: ReactNode;
+  tone?: Tone;
+  sparkline?: ReactNode;
+  pressed?: boolean;
+  onClick?: () => void;
+}) {
+  const content = (
+    <>
+      <span className="ui-kpi-label">
+        {tone && <span className="ui-dot" data-tone={tone} aria-hidden="true" />}
+        {label}
+      </span>
+      <span className="ui-kpi-row">
+        <span className="ui-kpi-value">
+          {value ?? "—"}
+          {unit && <small>{unit}</small>}
+        </span>
+        {sparkline}
+      </span>
+      {sub && <span className="ui-kpi-sub">{sub}</span>}
+    </>
+  );
+  return onClick ? (
+    <button type="button" className="ui-kpi" aria-pressed={pressed} onClick={onClick}>
+      {content}
+    </button>
+  ) : (
+    <div className="ui-kpi">{content}</div>
+  );
+}
+
+/** Primary actions; pinned to the bottom of the screen on phones. */
+export function ActionBar({ children }: { children: ReactNode }) {
+  return <div className="ui-action-bar">{children}</div>;
+}
+
+/** "⋯" menu for secondary actions; closes on outside click, Escape or choosing an item. */
+export function OverflowMenu({ label = "Thao tác khác", children }: { label?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (event: Event) => {
+      const menu = ref.current;
+      if (!menu?.open) return;
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !menu.contains(event.target as Node)) menu.open = false;
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", close); };
+  }, []);
+  return (
+    <details ref={ref} className="ui-menu">
+      <summary className="ui-btn ui-icon-btn" role="button" aria-haspopup="menu" aria-label={label} title={label}>
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+      </summary>
+      <div className="ui-menu-list" role="menu" onClick={(event) => { if ((event.target as HTMLElement).closest("button,a")) ref.current?.removeAttribute("open"); }}>
+        {children}
+      </div>
+    </details>
   );
 }

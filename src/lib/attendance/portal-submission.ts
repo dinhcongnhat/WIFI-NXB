@@ -50,7 +50,7 @@ export function signedAttendanceContext(body: Record<string, unknown>) {
     if (typeof body[key] !== 'string' || (key === 'apMac' ? cleanMac(body[key]) : (body[key] as string).trim()) !== expected) throw new AttendanceSubmissionError(400, 'Thông tin mạng WiFi đã thay đổi. Vui lòng mở lại trang đăng nhập.');
   }
   if (body.device !== undefined && parseDevice(body.device) !== signed.device) throw new AttendanceSubmissionError(400, 'Invalid portal device');
-  return { sessionId: signed.attendanceSessionId, ssid: signed.ssid, apMac: signed.apMac, unifiSite: signed.unifiSite, mac: signed.mac, device: signed.device };
+  return { sessionId: signed.attendanceSessionId, ssid: signed.ssid, apMac: signed.apMac, unifiSite: signed.unifiSite, mac: signed.mac, device: signed.device, ...(signed.gateway ? { gateway: signed.gateway } : {}) };
 }
 
 /** Validate only the active session's configured fields; never persist unknown keys. */

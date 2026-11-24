@@ -24,6 +24,7 @@ import {
   RotateCcw,
   Clock,
 } from 'lucide-react';
+import { PageHeader } from '@/components/ui/operations';
 
 interface Campaign {
   id: string;
@@ -348,19 +349,18 @@ export default function CampaignsPage() {
 
   return (
     <div className="animate-fade-in">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Chiến dịch</h1>
-          <p className="text-slate-500 text-sm mt-1">Quản lý chiến dịch WiFi marketing</p>
-        </div>
-        <AdminMutationLink
+      <PageHeader
+        eyebrow="Điều hành · Truyền thông"
+        title="Chiến dịch"
+        description="Chiến dịch WiFi Marketing, SSID và mẫu hiển thị."
+        actions={<><AdminMutationLink
           href="/admin/campaigns/new"
-          className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors text-sm font-medium shadow-sm"
+          className="ui-btn ui-btn-primary"
         >
           <Plus className="w-4 h-4" />
           Tạo chiến dịch
-        </AdminMutationLink>
-      </div>
+        </AdminMutationLink></>}
+      />
 
       <div className="bg-white rounded-xl border border-slate-200">
         <div className="p-4 border-b border-slate-100">
@@ -387,7 +387,7 @@ export default function CampaignsPage() {
             <p className="text-slate-500 text-sm mb-6">Tạo chiến dịch và gán vào SSID</p>
             <AdminMutationLink
               href="/admin/campaigns/new"
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors text-sm font-medium"
+              className="ui-btn ui-btn-primary"
             >
               <Plus className="w-4 h-4" />
               Tạo chiến dịch
@@ -424,7 +424,7 @@ export default function CampaignsPage() {
                       <div className="flex items-center gap-2">
                         <span className="text-sm text-slate-600 whitespace-nowrap">{c.template?.name}</span>
                         {c.template?.status !== 'published' && (
-                          <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-600 whitespace-nowrap">
+                          <span className="inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded bg-amber-50 text-amber-600 whitespace-nowrap">
                             Nháp
                           </span>
                         )}
@@ -438,7 +438,7 @@ export default function CampaignsPage() {
                     </td>
                     <td className="px-5 py-3">
                       <span
-                        className={`inline-flex px-2 py-0.5 text-[11px] font-semibold rounded-md whitespace-nowrap ${
+                        className={`inline-flex px-2 py-0.5 text-xs font-semibold rounded-md whitespace-nowrap ${
                           isActive(c)
                             ? 'bg-emerald-50 text-emerald-700'
                             : c.active
@@ -524,14 +524,13 @@ export default function CampaignsPage() {
               </div>
             </div>
             <p id="reset-wifi-description" className="text-sm text-slate-600 mb-6 leading-relaxed">
-              Thu hồi quyền guest cũ, ngắt thiết bị trong SSID chiến dịch và yêu cầu xác thực lại qua portal. Thiết bị miễn xác thực cũng phải bấm Kết nối lại một lần sau Reset.
-              Các SSID khác không bị ảnh hưởng.
+              Ngắt mọi thiết bị trong SSID này và yêu cầu xác thực lại qua portal. Thiết bị miễn xác thực cũng phải bấm Kết nối lại. SSID khác không bị ảnh hưởng.
             </p>
             <div className="flex gap-3">
               <button
                 onClick={() => setResetTarget(null)}
                 disabled={resetLoading}
-                className="flex-1 px-4 py-2.5 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
+                className="ui-btn flex-1"
               >
                 Hủy
               </button>

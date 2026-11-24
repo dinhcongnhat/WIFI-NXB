@@ -17,7 +17,10 @@ import { authorizeUnifiPortal, CampaignHotspotError, isUnifiPortalRequest } from
 import {GuestClientPendingError,GuestAuthorizationPendingError,GuestPortalChangedError} from '@/lib/network/campaign-hotspot-policy';
 import {changedPortalResponse,portalConnectionFailure,portalConnectionPending,refreshedPortalUrl} from '@/lib/network/portal-connection-pending';
 import { wifiConnectionSuccess } from '@/lib/network/portal-success';
-import {assertPortalRequestSource} from '@/lib/network/portal-source';
+import {assertPortalRequestSource,resolveSealedRequestSource} from '@/lib/network/portal-source';
+import {gatewayForIp,gatewayGrantWindow,resolveHotspotHost} from '@/lib/network/hotspot-gateway';
+import {grantGatewaySession} from '@/lib/network/hotspot-gateway-sessions';
+import {assertManagedMeetingAdmission} from '@/lib/attendance/meeting-admission';
 import {createPortalRequestTiming} from '@/lib/portal-request-timing';
 import {GET as grantStatus} from './status/route';
 import {wakePortalGrantWorker} from '@/lib/network/portal-grant-worker';
@@ -65,15 +68,19 @@ export async function GET(req: NextRequest) {
       return '';
     };
 
-    const mac = pickFirst('mac', 'MAC', 'mac-address', 'macaddress', 'client-mac');
-    const ip = pickFirst('ip', 'IP', 'ip-address', 'client-ip');
-    const ssid = pickFirst('ssid', 'SSID', 'ssid-name');
+    // MikroTik Hotspot gateway: the router's host table, not the URL, names the device.
+    const gatewayIp = resolveSealedRequestSource(req);
+    const gateway = gatewayForIp(gatewayIp);
+    const gatewayMac = gateway ? await timing.measure('source',()=>resolveHotspotHost(gatewayIp!,gateway)) : '';
+    const mac = gateway ? gatewayMac : pickFirst('mac', 'MAC', 'mac-address', 'macaddress', 'client-mac');
+    const ip = gateway ? gatewayIp! : pickFirst('ip', 'IP', 'ip-address', 'client-ip');
+    const ssid = gateway ? gateway.ssid : pickFirst('ssid', 'SSID', 'ssid-name');
     const phone = pickFirst('phone');
     const trial = pickFirst('trial', 'link-trial', 'linktrial');
     const linkLogin = pickFirst('link-login', 'link-login-only', 'linklogin', 'linkLogin');
     const campaignId = pickFirst('campaignId', 'campaign-id');
     const portalSessionId = pickFirst('portalSessionId', 'sessionId')||req.headers.get('x-portal-session')||'';
-    const unifiSite = pickFirst('unifiSite', 'site');
+    const unifiSite = gateway ? '' : pickFirst('unifiSite', 'site');
     const unifiRequest = isUnifiPortalRequest(portalSessionId, unifiSite);
     if (unifiRequest && (!portalSessionId || !mac)) throw new CampaignHotspotError('Signed UniFi portal session required');
     const requestSourceIp=unifiRequest?await timing.measure('source',()=>assertPortalRequestSource(req,mac)):null;
@@ -86,7 +93,7 @@ export async function GET(req: NextRequest) {
 
     if (!portalSessionId && !ssid) return portalConnectionFailure(req,403,'Hãy mở lại trang WiFi để bắt đầu phiên xác thực mới.');
     const device = pickFirst('device') ? parseDevice(pickFirst('device')) : undefined;
-    const runtime = await timing.measure('context',()=>resolvePortalAccess(prisma, { ssid, mac, device, unifiSite, apMac: pickFirst('apMac', 'ap-mac', 'ap'), campaignId }, portalSessionId));
+    const runtime = await timing.measure('context',()=>resolvePortalAccess(prisma, { ssid, mac, device, unifiSite, apMac: pickFirst('apMac', 'ap-mac', 'ap'), campaignId, ...(gateway?{gateway:gateway.server}:{}) }, portalSessionId));
     if (!runtime){const fresh=unifiRequest?refreshedPortalUrl(portalSessionId):null;if(fresh&&req.headers.get('accept')?.includes('application/json'))return NextResponse.json({success:false,code:'PORTAL_SESSION_REFRESH',portalUrl:fresh},{status:409});if(fresh)return new NextResponse(null,{status:303,headers:{Location:fresh,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});return portalConnectionFailure(req,400,'Phiên xác thực đã hết hạn. Hãy mở lại trang WiFi.');}
     if(unifiRequest)auditMac=cleanMac(mac)||undefined;
     if (!runtime.effectiveTemplateId) return portalConnectionFailure(req,403,'WiFi này chưa có mẫu được xuất bản. Vui lòng liên hệ quản trị viên.');
@@ -100,6 +107,22 @@ export async function GET(req: NextRequest) {
     }
     if (runtime.attendanceSession && !runtime.isAlreadyRegistered && !runtime.isGuest && (runtime.strictMeetingAttendanceRequired || hasPublishedGate(runtime.layout, 'attendance_gate', runtime.device) && !(await hasAttendanceGuestSkip(runtime.portalSessionId)))) {
       return portalConnectionFailure(req,403,'Bạn cần hoàn tất điểm danh trước khi kết nối. Hãy mở lại trang WiFi.');
+    }
+
+    if(gateway){
+      if(!campaign)return portalConnectionFailure(req,403,'WiFi này chưa có chiến dịch đang chạy.');
+      auditMac=cleanMac(mac)||undefined;
+      if(readPortalSessionId(portalSessionId)?.gateway!==gateway.server)return portalConnectionFailure(req,403,'Hãy mở lại trang WiFi để bắt đầu phiên xác thực mới.');
+      // Same final fence as the UniFi grant: meeting WiFi needs a registration or an admitted guest.
+      await assertManagedMeetingAdmission({campaignId:campaign.id,site:'default',ssid,mac,apMac:'',gateway:true});
+      const {minutes,expiresAt}=await timing.measure('context',()=>gatewayGrantWindow(campaign,mac));
+      await timing.measure('authorization',()=>grantGatewaySession({campaignId:campaign.id,network:gateway,mac,ip,minutes,expiresAt,resetEpoch:readPortalSessionId(portalSessionId)?.resetEpoch}));
+      await Promise.allSettled([
+        prisma.wifiUser.upsert({where:{mac},update:{ip,phone:phone||undefined},create:{mac,ip,phone}}),
+        ...(!isMeetingCampaignId(campaign.id)?[prisma.log.create({data:{mac,campaignId:campaign.id,phone,metadata:{ip,ssid,method:'mikrotik-hotspot',server:gateway.server,minutes}}})]:[]),
+      ]);
+      console.info('[portal-connect]',{outcome:'authorized',gateway:gateway.server,mac:auditMac,minutes,durationMs:Date.now()-startedAt});
+      return wifiConnectionSuccess(normalizeRedirectUrl(campaign.redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL),req);
     }
 
     const countdownRequest=pickFirst('countdown')==='true';

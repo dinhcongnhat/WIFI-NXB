@@ -63,7 +63,7 @@ for (const width of [1280, 1440, 1920]) {
     await page.evaluate(() => document.fonts.ready);
     await expect(
       page.getByRole("heading", { name: "Tổng quan", exact: true }),
-    ).toHaveCSS("font-size", "28px");
+    ).toHaveCSS("font-size", "24px");
     await expect(page.locator(".admin-brand-link small")).toHaveCSS(
       "font-size",
       "12px",

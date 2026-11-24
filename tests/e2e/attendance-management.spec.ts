@@ -108,7 +108,7 @@ test('viewer receives live updates without creating monitor ticks or mutation co
 });
 test('Excel export sends the current bearer token and downloads through an authenticated request',async({page})=>{
  await setup(page);let auth='';await page.route('**/api/attendance/sessions/oct/export',route=>{auth=route.request().headers().authorization;return route.fulfill({contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',body:Buffer.from('xlsx')});});
- await page.goto('/admin/attendance/oct');const downloadPromise=page.waitForEvent('download');
+ await page.goto('/admin/attendance/oct');await page.getByRole('button',{name:'Thao tác khác',exact:true}).click();const downloadPromise=page.waitForEvent('download');
  await page.getByRole('button',{name:'Xuất báo cáo Excel',exact:true}).click();const download=await downloadPromise;
  expect(download.suggestedFilename()).toBe('diem-danh-oct.xlsx');expect(auth).toMatch(/^Bearer /);
 });

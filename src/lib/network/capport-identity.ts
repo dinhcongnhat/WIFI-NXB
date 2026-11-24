@@ -6,7 +6,7 @@ export type CapportEnvironment=Record<string,string|undefined>;
 const unavailable=()=>new Error('CAPPORT unavailable');
 const ipv4Number=(ip:string)=>ip.split('.').reduce((n,v)=>n*256+Number(v),0);
 function privateIp(ip:string):boolean{return isIP(ip)===4&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);}
-function cidrContains(cidr:string,ip:string):boolean{
+export function cidrContains(cidr:string,ip:string):boolean{
  const [network,bits,...extra]=cidr.split('/');const prefix=Number(bits);
  if(extra.length||!privateIp(network)||bits===undefined||!/^\d+$/.test(bits)||prefix<8||prefix>32)throw unavailable();
  const size=2**(32-prefix),start=ipv4Number(network);
@@ -36,12 +36,16 @@ export function uniqueCapportStation(stations:Record<string,unknown>[],source:st
  return station;
 }
 /** Prefer actual bound identity over a static reservation's configured address. */
+/** CAPPORT_DHCP_SERVER may list several servers (e.g. "dhcp-lan,dhcp-meeting" for the meeting VLAN). */
+export function allowedDhcpServers(server?:string):string[]{return (server??'').split(',').map(v=>v.trim()).filter(Boolean);}
+export const leaseServer=(l:Record<string,unknown>)=>l['active-server']||l.server;
 export function verifyCapportLease(leases:unknown,source:string,mac:string,server?:string):void{
  if(!Array.isArray(leases)||leases.some(l=>!l||typeof l!=='object'))throw unavailable();
  const address=(l:Record<string,unknown>)=>l['active-address']||l.address;
  const matches=leases.filter(l=>address(l)===source);
  if(matches.length!==1)throw unavailable();
- const lease=matches[0],actualMac=normalizeMac(lease['active-mac-address']||lease['mac-address']);
- if(lease.status!=='bound'||lease.disabled===true||lease.disabled==='true'||lease.blocked===true||lease.blocked==='true'||actualMac!==normalizeMac(mac)||(server&&(lease['active-server']||lease.server)!==server))throw unavailable();
- if(leases.filter(l=>l.status==='bound'&&normalizeMac(l['active-mac-address']||l['mac-address'])===actualMac).length!==1)throw unavailable();
+ const lease=matches[0],actualMac=normalizeMac(lease['active-mac-address']||lease['mac-address']),servers=allowedDhcpServers(server);
+ if(lease.status!=='bound'||lease.disabled===true||lease.disabled==='true'||lease.blocked===true||lease.blocked==='true'||actualMac!==normalizeMac(mac)||(servers.length&&!servers.includes(String(leaseServer(lease)))))throw unavailable();
+ // A device that moved VLAN keeps its old lease on the other server until it expires; uniqueness is per server.
+ if(leases.filter(l=>l.status==='bound'&&leaseServer(l)===leaseServer(lease)&&normalizeMac(l['active-mac-address']||l['mac-address'])===actualMac).length!==1)throw unavailable();
 }

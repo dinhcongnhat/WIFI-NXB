@@ -22,6 +22,12 @@ export function startAppLogCapture() {
   if(state.monitorLogCapture)return;state.monitorLogCapture=true;
   for(const level of ['warn','error'] as const){const original=console[level].bind(console);console[level]=(...args:unknown[])=>{original(...args.map(v=>redactLog(v)));void enqueueLog({source:process.env.APP_SERVER_MODE||'application',severity:level==='warn'?'warning':'error',message:args.map(v=>v instanceof Error?redactLog(v.message):typeof v==='string'?redactLog(v):JSON.stringify(redactLog(v))).join(' '),metadata:{args}});};}
 }
+// Counters cover one sampling window (30 s) and reset after each snapshot, so Zabbix receives
+// request rate, error count and latency for that window rather than lifetime totals.
 const requests={count:0,errors:0,totalMs:0,maxMs:0};
 export function recordApiRequest(durationMs:number,status:number){requests.count++;if(status>=500)requests.errors++;requests.totalMs+=durationMs;requests.maxMs=Math.max(requests.maxMs,durationMs);}
-export function getRequestMetrics(){return {'http.requests.count':requests.count,'http.errors.count':requests.errors,'http.latency.mean.ms':requests.count?requests.totalMs/requests.count:undefined,'http.latency.max.ms':requests.count?requests.maxMs:undefined};}
+export function getRequestMetrics(){
+  const metrics={'http.requests.count':requests.count,'http.errors.count':requests.errors,'http.latency.mean.ms':requests.count?requests.totalMs/requests.count:undefined,'http.latency.max.ms':requests.count?requests.maxMs:undefined};
+  requests.count=0;requests.errors=0;requests.totalMs=0;requests.maxMs=0;
+  return metrics;
+}

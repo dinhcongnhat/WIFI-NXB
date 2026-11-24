@@ -47,13 +47,14 @@ describe('managed meeting portal campaign', () => {
     expect(readPortalSessionId(runtime.portalSessionId)).toMatchObject({ campaignId: syntheticId, attendanceSessionId: meeting.id, templateId: published.id, revisionId: 'meeting-revision', ssid: meeting.ssid });
     expect((await resolvePortalRuntime(mocks.db as any, context, now)).portalSessionId).toBe(runtime.portalSessionId);
   });
-  it('requires a fresh attendance submission again after the absence threshold is crossed', async () => {
+  // Policy 16/11 15:29: returning attendees keep admission after an absence warning.
+  it('keeps admission for a registered attendee after the absence threshold is crossed', async () => {
     mocks.db.attendanceRegistration.findFirst.mockResolvedValue({ id: 'reg-1', status: 'ALERT_ABSENT' });
 
     const runtime = await resolvePortalRuntime(mocks.db as any, context, now);
 
     expect(runtime.attendanceSession?.id).toBe(meeting.id);
-    expect(runtime.isAlreadyRegistered).toBe(false);
+    expect(runtime.isAlreadyRegistered).toBe(true);
   });
   it('keeps the same meeting portal outside target APs without enrolling attendance', async () => {
     const runtime = await resolvePortalRuntime(mocks.db as any, { ...context, apMac: '11:22:33:44:55:66' }, now);

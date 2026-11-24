@@ -129,10 +129,7 @@ test("desktop navigation, live statistics and refresh failures preserve useful d
               "16px",
               "20px",
               "24px",
-              "28px",
-              "30px",
-              "36px",
-              "48px",
+              "32px",
             ].includes(getComputedStyle(element).fontSize)
           );
         })
@@ -242,7 +239,7 @@ test("admin style normalization preserves embedded portal typography and colors"
   await expect(portalHeading).toHaveCSS("border-radius", "22px");
   await expect(
     page.getByRole("heading", { name: "Tổng quan", exact: true }),
-  ).toHaveCSS("font-size", "28px");
+  ).toHaveCSS("font-size", "24px");
   const device = page.locator(".select-none .shadow-2xl");
   await expect(device).toHaveCSS("box-shadow", "rgb(0, 0, 0) 0px 4px 12px 0px");
   await expect(device).toHaveCSS(

@@ -9,10 +9,18 @@ import {configuredHotspotSites,controllerRows,effectiveHotspotCampaigns,hotspotC
 import {CampaignHotspotError,hotspotOwnershipKey,matchCampaign,normalizeMac,parseHotspotOwnership,validMac} from './campaign-hotspot-policy';
 import {CampaignSessionPolicy,nextWorkSessionBoundary,readSessionPolicyConfig,sessionPolicyKey,SESSION_PREFIX} from './campaign-session-policy';
 import {CampaignGuestSession,expireTimedGuest,parseGuestSession,saveGuestSession,sessionKey,withGuestLease} from './campaign-sessions';
+import {isGatewaySsid} from './hotspot-gateway';
+import {resetGatewayCampaign} from './hotspot-gateway-sessions';
 /** Queue durable revocation intents for one managed campaign; no site-wide reset command. */
 export async function queueCampaignDisconnect(campaignId:string,options:{forceReauth?:boolean;workSessionBoundary?:number;workSessionAdopt?:{enabledAt:number;deadline:number};assertLease?:()=>Promise<void>}={}):Promise<{queued:number;notQueued?:number}> {
  if(process.env.CAMPAIGN_HOTSPOT_ENABLED!=='true')throw new CampaignHotspotError('Tự động quản lý phiên UniFi chưa được bật.',503);
  const campaign=await prisma.campaign.findUnique({where:{id:campaignId}});if(!campaign)throw new CampaignHotspotError('Không tìm thấy chiến dịch.',404);
+ // MikroTik Hotspot SSID: revoke on the router directly; no UniFi WLAN ownership involved.
+ if(isGatewaySsid(campaign.ssid)){
+  if(options.workSessionBoundary!==undefined||options.workSessionAdopt)return {queued:0,notQueued:0};
+  const result=await resetGatewayCampaign(campaignId,{forceReauth:!!options.forceReauth});
+  return options.forceReauth?{queued:result.revoked,notQueued:result.failed}:{queued:result.revoked};
+ }
  const connection=await resolveConnection('UNIFI');const sites=configuredHotspotSites(connection);const site=campaign.unifiSite||sites[0];
  if(!sites.includes(site))throw new CampaignHotspotError('Site chiến dịch không được quản lý.');
  const client=hotspotClient(connection,site);
@@ -65,6 +73,8 @@ export async function queueCampaignDisconnect(campaignId:string,options:{forceRe
 
 /** Reset is serialized per campaign; each native revoke/kick still uses the shared MAC lease. */
 export async function resetCampaignWifi(campaignId:string):Promise<{queued:number;revoked:number;waiting:number;skipped:number;failed:number;notQueued:number}>{
+ const target=await prisma.campaign.findUnique({where:{id:campaignId},select:{ssid:true}});
+ if(target&&isGatewaySsid(target.ssid)){const r=await resetGatewayCampaign(campaignId,{forceReauth:true});return {queued:r.queued,revoked:r.revoked,waiting:0,skipped:0,failed:r.failed,notQueued:0};}
  return withGuestLease('campaign-reset:'+campaignResetKey(campaignId),async check=>{
   const {queued,notQueued=0}=await queueCampaignDisconnect(campaignId,{forceReauth:true,assertLease:check});
   const connection=await resolveConnection('UNIFI');const sites=configuredHotspotSites(connection);
@@ -84,6 +94,8 @@ export async function resetWorkSessionCampaign(campaignId:string,policy:Campaign
   const latest=readSessionPolicyConfig((await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(campaignId)}}))?.value);
   if(!latest.workSessionEnabled||latest.workSessionEnabledAt!==policy.workSessionEnabledAt)return {queued:0,notQueued:0};
   const campaign=await prisma.campaign.findUnique({where:{id:campaignId}});if(!campaign||!campaign.active||campaign.startTime.getTime()>Date.now()||campaign.endTime.getTime()<=Date.now())return {queued:0,notQueued:0};
+  // Gateway sessions carry the boundary in their ledger expiresAt; the gateway worker revokes them.
+  if(isGatewaySsid(campaign.ssid))return {queued:0,notQueued:0};
   const adoptKey='campaignHotspot:workSessionAdopt:'+campaignId;
   const adoption=await prisma.systemSetting.findUnique({where:{key:adoptKey}});
   if(!rollingWorkResetEnabled()&&(adoption?.value as {enabledAt?:number})?.enabledAt!==policy.workSessionEnabledAt){

@@ -16,7 +16,9 @@ import {resolvePortalFallbackUrl} from '@/lib/redirect-url';
 import { GuestClientPendingError } from '@/lib/network/campaign-hotspot-policy';
 import {resumeTimedGuest} from '@/lib/network/campaign-session-roaming';
 import {readUnifiPortalAssociation} from '@/lib/network/unifi-portal-association';
-import {assertPortalRequestSource} from '@/lib/network/portal-source';
+import {assertPortalRequestSource,resolveSealedRequestSource} from '@/lib/network/portal-source';
+import {gatewayForIp,readHotspotSession,resolveHotspotHost} from '@/lib/network/hotspot-gateway';
+import {resumeGatewaySession} from '@/lib/network/hotspot-gateway-sessions';
 import {createPortalRequestTiming} from '@/lib/portal-request-timing';
 
 export const dynamic = 'force-dynamic';
@@ -26,13 +28,17 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const pickFirst = (...keys: string[]) => keys.map(key => searchParams.get(key)?.trim()).find(Boolean) || '';
-    const ssid = pickFirst('ssid', 'SSID', 'ssid-name', 'called-station-id');
-    const mac = pickFirst('mac', 'MAC', 'mac-address', 'macaddress', 'client-mac');
-    const ip = pickFirst('ip', 'IP', 'ip-address', 'client-ip');
-    let apMac = pickFirst('apMac', 'ap-mac', 'ap', 'AP');
-    const unifiSite = pickFirst('unifiSite', 'site');
+    // MikroTik Hotspot gateway: identity comes from the sealed source IP and the
+    // router's host table only; URL parameters are ignored for these networks.
+    const gatewayIp = resolveSealedRequestSource(req);
+    const gateway = gatewayForIp(gatewayIp);
+    const ssid = gateway ? gateway.ssid : pickFirst('ssid', 'SSID', 'ssid-name', 'called-station-id');
+    const mac = gateway ? await timing.measure('source',()=>resolveHotspotHost(gatewayIp!,gateway)) : pickFirst('mac', 'MAC', 'mac-address', 'macaddress', 'client-mac');
+    const ip = gateway ? gatewayIp! : pickFirst('ip', 'IP', 'ip-address', 'client-ip');
+    let apMac = gateway ? '' : pickFirst('apMac', 'ap-mac', 'ap', 'AP');
+    const unifiSite = gateway ? '' : pickFirst('unifiSite', 'site');
     if(unifiSite)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
-    const templateId = unifiSite ? '' : pickFirst('templateId', 'template_id', 'template', 'id');
+    const templateId = unifiSite || gateway ? '' : pickFirst('templateId', 'template_id', 'template', 'id');
     const unifi = unifiSite ? await timing.measure('context',()=>inspectUnifiPortal({ mac, ssid, apMac, unifiSite },true,true)) : null;
     if(unifi)apMac=unifi.resolvedApMac||apMac;
     if(unifi?.liveVerified)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
@@ -43,9 +49,15 @@ export async function GET(req: NextRequest) {
       apMac,
       templateId: templateId || undefined,
       campaignId: unifi?.campaign.id,
-      unifiSite: pickFirst('unifiSite', 'site'),
+      unifiSite,
       device: parseDevice(searchParams.get('device')),
+      ...(gateway ? { gateway: gateway.server } : {}),
     }));
+    if(gateway&&!runtime.attendanceSession&&runtime.campaign){
+      // Already authorized on the router: reopening the portal goes straight on.
+      const active=await readHotspotSession(ip,gateway).catch(()=>null)??(await resumeGatewaySession(ip,gateway).catch(()=>false)?await readHotspotSession(ip,gateway).catch(()=>null):null);
+      if(active?.mac===mac)return NextResponse.json({success:true,data:{bypass:true,redirectUrl:normalizeRedirectUrl(runtime.campaign.redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)}},{headers:{'Cache-Control':'no-store'}});
+    }
 
     if(unifi?.liveVerified && !runtime.strictMeetingAttendanceRequired && await readDeviceExemption({connectionId:unifi.connectionId,site:unifiSite,mac}) && !await isGuestResetRequired({connectionId:unifi.connectionId,site:unifiSite,mac})){
       await timing.measure('authorization',()=>authorizeTimedGuest({campaignId:unifi.campaign.id,connectionId:unifi.connectionId,site:unifiSite,wlanId:unifi.wlan._id,ssid,mac,apMac},unifi.client,new Date(unifi.campaign.endTime),async()=>validGuestClient({mac,ssid,apMac,unifiSite},controllerRows(await unifi.client.siteRequest('stat/sta')),unifiSite),true));
@@ -77,7 +89,7 @@ export async function GET(req: NextRequest) {
       ssid,
       apMac,
       device: runtime.device,
-      unifiSite: pickFirst('unifiSite', 'site'),
+      unifiSite,
       'link-login': pickFirst('link-login', 'linklogin', 'link_login', 'linkLogin'),
       'link-login-only': pickFirst('link-login-only', 'linkLoginOnly'),
       'link-orig': pickFirst('link-orig', 'linkorig', 'link_orig', 'linkOrig'),

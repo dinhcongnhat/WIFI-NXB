@@ -1,6 +1,12 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {encryptCredentials,decryptCredentials} from './secrets';
 import {normalizeMac,validMac,CampaignHotspotError} from './campaign-hotspot-policy';
+/** A device that stays off every candidate AP has left. After ~90s of backoff
+ * the attempt sleeps as DEVICE_AWAY: its consent is kept, but no AP or switch
+ * reads are spent on it until the worker sees the MAC associated again (or the
+ * consent deadline passes). The returning visitor does not click again. */
+export const ASSOCIATION_RETRY_LIMIT=8;
+export const DEVICE_AWAY='DEVICE_AWAY';
 export type GrantState='accepted'|'resolving'|'granting'|'confirming'|'ready'|'retryable'|'expired'|'denied';
 export interface GrantContext {mac:string;ssid:string;apMac:string;unifiSite:string;campaignId:string;resetEpoch?:string;device:string;attendanceSessionId:string;templateId:string;revisionId:string}
 type Db={portalGrantAttempt:{upsert:(args:any)=>Promise<any>;findUnique:(args:any)=>Promise<any>;updateMany:(args:any)=>Promise<{count:number}>}};
@@ -15,8 +21,8 @@ export async function acceptPortalGrant(db:Db,input:{token:string;context:GrantC
  }
  // Only a new explicit, validated click may rebind a changed DHCP address or
  // recheck a completed attempt after roaming. Status polling cannot write.
- if(row.sourceIp!==input.sourceIp||(row.state==='ready'&&now.getTime()-new Date(row.updatedAt??row.acceptedAt).getTime()>5000)){
-  await db.portalGrantAttempt.updateMany({where:{id:row.id,revision:row.revision,leaseUntil:null},data:{sourceIp:input.sourceIp,state:'accepted',retryAt:now,revision:{increment:1}}});
+ if(row.sourceIp!==input.sourceIp||row.errorCode===DEVICE_AWAY||(row.state==='ready'&&now.getTime()-new Date(row.updatedAt??row.acceptedAt).getTime()>5000)){
+  await db.portalGrantAttempt.updateMany({where:{id:row.id,revision:row.revision,leaseUntil:null},data:{sourceIp:input.sourceIp,state:'accepted',retryAt:now,retries:0,errorCode:null,revision:{increment:1}}});
   row=await db.portalGrantAttempt.findUnique({where:{id:row.id}});
  }
  return row;
@@ -56,7 +62,8 @@ export async function processPortalGrantAttempt(db:Db,id:string,deps:GrantProces
   const diagnostic=String((error as any)?.diagnosticCode||''),dhcpTransient=/^DHCP_/.test(diagnostic);
   const status=Number((error as any)?.status),policyChanged=(error as any)?.constructor?.name==='GuestPortalChangedError',denied=policyChanged||status>=400&&status<500&&status!==408&&status!==409&&status!==429&&!dhcpTransient;
   const code=diagnostic|| (policyChanged?'PORTAL_SESSION_REFRESH':status===403?'SOURCE_OR_POLICY_CHANGED':status===409?'ASSOCIATION_PENDING':status===408?'AP_TIMEOUT':'GRANT_UNAVAILABLE');
-  timings.outcome=code;await update({state:denied?'denied':'retryable',errorCode:code,retries:{increment:1},retryAt:new Date(now.getTime()+Math.min(15000,1000*2**Math.min(row.retries,4))),leaseUntil:null});
+  const departed=!denied&&code==='ASSOCIATION_PENDING'&&row.retries+1>=ASSOCIATION_RETRY_LIMIT;
+  timings.outcome=departed?DEVICE_AWAY:code;await update({state:denied?'denied':'retryable',errorCode:departed?DEVICE_AWAY:code,retries:{increment:1},retryAt:new Date(now.getTime()+Math.min(15000,1000*2**Math.min(row.retries,4))),leaseUntil:null});
  }finally{deps.record?.({...timings,queuedMs:Math.max(0,now.getTime()-new Date(row.acceptedAt).getTime()),totalMs:Math.round(performance.now()-started)});}
 }
 

@@ -1,3 +1,4 @@
+import { formatVietnamDateTime } from '@/lib/vietnam-time';
 import {readMeetingWifiStatus} from '@/lib/attendance/meeting-wifi-status-reader';
 import {readMeetingSettings,writeMeetingSettings,meetingSettingsInput,enforceManagedMeetingScope,rememberFallbackMeetingSettings,type MeetingSettings} from '@/lib/attendance/meeting-settings';
 import { withPermission } from '@/lib/api-access';
@@ -96,6 +97,11 @@ async function handlePATCH(req: NextRequest, { params: routeParams }: { params: 
         }
         if (closingTime <= data.startTime) {
           throw new AttendanceInputError('Thời gian kết thúc phải lớn hơn thời gian bắt đầu.', 400);
+        }
+        // Ending fixes the data up to this instant; a future time (e.g. 11:30 picked as
+        // 11:30 PM) would extend absence accounting into hours that have not happened.
+        if (closingTime.getTime() > now.getTime() + 5 * 60000) {
+          throw new AttendanceInputError(`Thời gian kết thúc không được sau thời điểm hiện tại (${formatVietnamDateTime(now)}, giờ Việt Nam).`, 400);
         }
         data.endTime = closingTime;
       } else {
@@ -250,7 +256,7 @@ async function handlePATCH(req: NextRequest, { params: routeParams }: { params: 
             type: ending ? 'SESSION_END' : 'SYSTEM_SYNC',
             message: ending
               ? hasExplicitEndTime
-                ? `Buổi họp đã kết thúc và xác minh chốt dữ liệu đến ${closingTime.toLocaleString('vi-VN')}.`
+                ? `Buổi họp đã kết thúc và xác minh chốt dữ liệu đến ${formatVietnamDateTime(closingTime)}.`
                 : 'Buổi họp đã kết thúc và chốt dữ liệu báo cáo.'
               : 'Đã tắt điểm danh và chốt các khoảng hiện diện đang mở.',
             details: ending ? { endedAt: closingTime.toISOString(), retroactiveVerification: hasExplicitEndTime } : {},

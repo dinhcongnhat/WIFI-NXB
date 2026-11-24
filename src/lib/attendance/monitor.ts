@@ -1,4 +1,5 @@
 import {hasMeetingGuestAdmission} from './meeting-guests';
+import {isGatewaySsid} from '@/lib/network/hotspot-gateway';
 import {continuousAbsenceStart} from './absence-continuity';
 import {readRoomAttendancePresence} from './live-presence';
 import {readMeetingSettings, getActiveBreak, MEETING_ROOM_SSID} from './meeting-settings';
@@ -173,7 +174,8 @@ async function monitorCycle():Promise<TickResult> {
       continue;
     }
     const settings=initialSettings.get(candidate.id);
-    if(settings?.manageRoomWifi&&settings.attendanceEnabled&&candidate.ssid===MEETING_ROOM_SSID
+    // MikroTik Hotspot meeting SSIDs are enforced by the gateway session worker instead.
+    if(settings?.manageRoomWifi&&settings.attendanceEnabled&&candidate.ssid===MEETING_ROOM_SSID&&!isGatewaySsid(candidate.ssid)
       &&candidate.wlanConfId&&targets.length>0&&now>=candidate.startTime&&now<candidate.endTime
       &&source.healthy&&targets.every(mac=>online.has(mac))){
       try{

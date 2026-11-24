@@ -3,7 +3,7 @@ import {NextRequest,NextResponse} from 'next/server';
 import {prisma} from '@/lib/prisma';
 import {getIdentity,withPermission} from '@/lib/api-access';
 import {CampaignHotspotError} from '@/lib/network/campaign-hotspot-policy';
-import {workSessionResetTimes,readSessionPolicyConfig,sessionPolicyKey,validateSessionMinutes,validateWorkSessionEnabled} from '@/lib/network/campaign-session-policy';
+import {workSessionResetTimes,readSessionPolicyConfig,sessionPolicyKey,validateSessionMinutes,validateWorkResetMode,validateWorkSessionEnabled} from '@/lib/network/campaign-session-policy';
 import {queueCampaignDisconnect} from '@/lib/network/campaign-session-management';
 export const dynamic='force-dynamic';
 type Context={params:Promise<{id:string}>};
@@ -16,9 +16,9 @@ export const GET=withPermission('read',async(_req:NextRequest,{params: routePara
 export const PUT=withPermission('operate',async(req:NextRequest,{params: routeParams}:Context)=>{
   const params = await routeParams;
  try{
-  const body=await req.json().catch(()=>null);const minutes=validateSessionMinutes(body?.sessionMinutes);const requestedMode=body?.workSessionEnabled===undefined?undefined:validateWorkSessionEnabled(body.workSessionEnabled);const key=sessionPolicyKey(params.id);await existing(params.id);const actor=await getIdentity(req);
+  const body=await req.json().catch(()=>null);const minutes=validateSessionMinutes(body?.sessionMinutes);const requestedMode=body?.workSessionEnabled===undefined?undefined:validateWorkSessionEnabled(body.workSessionEnabled);const requestedReset=body?.workResetMode===undefined?undefined:validateWorkResetMode(body.workResetMode);const key=sessionPolicyKey(params.id);await existing(params.id);const actor=await getIdentity(req);
   const value=await prisma.$transaction(async tx=>{
-   const before=await tx.systemSetting.findUnique({where:{key}});const previous=readSessionPolicyConfig(before?.value);const workSessionEnabled=requestedMode??previous.workSessionEnabled;const value={version:1,sessionMinutes:minutes,workSessionEnabled,...(workSessionEnabled?{workSessionEnabledAt:previous.workSessionEnabled?previous.workSessionEnabledAt!:Date.now()}:{})};
+   const before=await tx.systemSetting.findUnique({where:{key}});const previous=readSessionPolicyConfig(before?.value);const workSessionEnabled=requestedMode??previous.workSessionEnabled;const workResetMode=requestedReset??previous.workResetMode??'twice';const value={version:1,sessionMinutes:minutes,workSessionEnabled,...(workSessionEnabled?{workSessionEnabledAt:previous.workSessionEnabled?previous.workSessionEnabledAt!:Date.now()}:{}),...(workResetMode==='nightly'?{workResetMode}:{})};
    await tx.systemSetting.upsert({where:{key},create:{key,value},update:{value}});
    await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.username,action:'campaign.session-policy.update',deviceId:params.id,before:(before?.value??Prisma.JsonNull) as Prisma.InputJsonValue,after:value,status:'verified'}});return value;
   });

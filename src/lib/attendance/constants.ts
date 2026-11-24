@@ -1,3 +1,4 @@
+import { isoToVietnamInput, vietnamInputToIso } from '@/lib/vietnam-time';
 import { FormFieldDefinition, AttendanceRegistrationStatus } from '@/types/attendance';
 
 export const DEFAULT_WARNING_THRESHOLD_MINUTES = 15;
@@ -118,14 +119,10 @@ export function detectDeviceVendor(mac: string): string {
 }
 
 // datetime-local is interpreted in the browser's timezone; the API receives ISO UTC.
+/** datetime-local values are Vietnam time (UTC+7), independent of the browser's zone. */
 export function localDateTimeToIso(value: string): string {
-  const date = new Date(value);
-  if (!value || !Number.isFinite(date.getTime())) throw new Error('Thời gian không hợp lệ.');
-  return date.toISOString();
+  return vietnamInputToIso(value);
 }
 export function isoToLocalDateTime(value: string): string {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return '';
-  const pad = (part: number) => String(part).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return isoToVietnamInput(value);
 }

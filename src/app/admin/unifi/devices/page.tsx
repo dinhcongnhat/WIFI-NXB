@@ -25,6 +25,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { formatBytes, formatUptime } from "@/lib/network/format";
+import { PageHeader } from "@/components/ui/operations";
 
 interface UnifiDevice {
   _id: string;
@@ -344,21 +345,17 @@ export default function UnifiDevicesPage() {
         )}
       </AnimatePresence>
 
-      <header className={styles.header}>
-        <div>
-          <span className={styles.eyebrow}>UniFi Network / Devices</span>
-          <h1>Thiết bị UniFi</h1>
-          <p>Theo dõi phần cứng và kết nối từ UniFi Controller.</p>
-        </div>
-        <button
-          onClick={fetchDevices}
-          disabled={loading}
-          className={styles.button}
-        >
-          <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
-          Làm mới
-        </button>
-      </header>
+      <PageHeader
+        eyebrow="UniFi Network"
+        title="Thiết bị UniFi"
+        description="Theo dõi phần cứng và kết nối từ UniFi Controller."
+        actions={
+          <button onClick={fetchDevices} disabled={loading} className="ui-btn">
+            <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+            Làm mới
+          </button>
+        }
+      />
       <div className={styles.stats} aria-label="Thống kê thiết bị UniFi">
         <div className={styles.stat}>
           <span>Tổng thiết bị</span>
@@ -704,7 +701,7 @@ export default function UnifiDevicesPage() {
                           {selectedDevice.name}
                         </h2>
                         <span
-                          className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                          className={`px-2 py-0.5 rounded text-xs font-bold ${
                             selectedDevice.status === "online" ||
                             selectedDevice.status === "connected"
                               ? "bg-emerald-100 text-emerald-700"
@@ -794,7 +791,7 @@ export default function UnifiDevicesPage() {
                         setRenameModal({ open: true, device: selectedDevice });
                         setNewName(selectedDevice.name || "");
                       }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold  transition-all"
+                      className="ui-btn ui-btn-sm"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
                       Đổi tên thiết bị
@@ -1101,7 +1098,7 @@ export default function UnifiDevicesPage() {
                                   {port.name ? `(${port.name})` : ""}
                                 </span>
                                 <span
-                                  className={`px-2 py-0.5 text-[11px] font-bold rounded-full ${
+                                  className={`px-2 py-0.5 text-xs font-bold rounded-full ${
                                     port.up
                                       ? "bg-emerald-100 text-emerald-700"
                                       : "bg-slate-200 text-slate-500"
@@ -1159,7 +1156,7 @@ export default function UnifiDevicesPage() {
                               <p className="font-mono text-xs text-slate-500 mt-0.5">
                                 BSSID: {vap.bssid}
                               </p>
-                              <span className="text-[11px] font-semibold px-2 py-0.5 bg-blue-100 text-blue-700 rounded mt-1 inline-block">
+                              <span className="text-xs font-semibold px-2 py-0.5 bg-blue-100 text-blue-700 rounded mt-1 inline-block">
                                 Radio:{" "}
                                 {vap.radio === "na"
                                   ? "5 GHz"
@@ -1259,7 +1256,7 @@ export default function UnifiDevicesPage() {
                     placeholder="VD: AP10.1, AP_HoiTruong..."
                     className="w-full px-3.5 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent font-medium"
                   />
-                  <p className="text-[11px] text-slate-500 mt-1">
+                  <p className="text-xs text-slate-500 mt-1">
                     Tên này sẽ được cập nhật trực tiếp vào UniFi Controller
                   </p>
                 </div>
@@ -1276,7 +1273,7 @@ export default function UnifiDevicesPage() {
                   <button
                     onClick={handleRenameSubmit}
                     disabled={isRenaming || !newName.trim()}
-                    className="flex items-center gap-2 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold  transition-all disabled:opacity-50"
+                    className="ui-btn ui-btn-primary"
                   >
                     {isRenaming && (
                       <RefreshCw className="w-3.5 h-3.5 animate-spin" />

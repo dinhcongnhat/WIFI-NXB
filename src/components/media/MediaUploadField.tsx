@@ -119,7 +119,7 @@ export function MediaUploadField({
       <p className="text-xs font-semibold text-slate-800">{label}</p>
       <MediaPreview src={local || value} type={local && file?.type.startsWith('video/') ? 'video' : undefined} />
       {local && (
-        <p className="text-[11px] text-slate-500">
+        <p className="text-xs text-slate-500">
           Xem trước cục bộ · lựa chọn cũ được giữ lại cho đến khi tải xong.
         </p>
       )}
@@ -183,7 +183,7 @@ export function MediaUploadField({
 
       {(showUrlInput || alwaysShowUrlInput) && (
         <div className="p-2.5 bg-blue-50/70 rounded-xl border border-blue-200 space-y-2">
-          <label htmlFor={customUrlId} className="text-[11px] font-semibold text-blue-900 block">
+          <label htmlFor={customUrlId} className="text-xs font-semibold text-blue-900 block">
             Đường dẫn ảnh hoặc video
           </label>
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -215,7 +215,7 @@ export function MediaUploadField({
               Áp dụng
             </button>
           </div>
-          <p className="text-[10px] text-blue-700">
+          <p className="text-xs text-blue-700">
             Hỗ trợ link ảnh trực tiếp từ internet (https://...) hoặc đường dẫn từ thư viện hệ thống.
           </p>
         </div>
@@ -223,7 +223,7 @@ export function MediaUploadField({
       {progress !== null && (
         <div role="status" className="space-y-1 pt-1">
           <progress max={100} value={progress} className="w-full h-1.5 accent-blue-600 rounded" />
-          <div className="flex justify-between text-[11px] text-slate-500">
+          <div className="flex justify-between text-xs text-slate-500">
             <span>{progress === 100 ? 'Đang xác thực file…' : `Đang tải lên ${progress}%`}</span>
             <button
               type="button"

@@ -410,7 +410,7 @@ test("monitoring retains stale history, filters logs, and shows missing sources 
   });
   await page.goto("/admin/monitor");
   await expect(
-    page.getByRole("heading", { name: "Giám sát Hệ thống & Bất thường", exact: true }),
+    page.getByRole("heading", { name: "Giám sát hệ thống", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("Nguồn dữ liệu giám sát", { exact: true }).locator("..").getByText("Dữ liệu cũ", { exact: true }),

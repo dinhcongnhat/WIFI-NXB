@@ -7,6 +7,7 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { api } from '@/lib/api';
 import toast from 'react-hot-toast';
 import { ArrowLeft, Save, Edit3 } from 'lucide-react';
+import { PageHeader } from '@/components/ui/operations';
 
 interface Template {
   id: string;
@@ -72,24 +73,18 @@ export default function TemplateSettingsPage() {
 
   return (
     <div className="animate-fade-in max-w-2xl">
-      <div className="flex items-center gap-3 mb-6">
-        <Link
-          href="/admin/templates"
-          className="p-2 rounded-lg hover:bg-slate-100 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5 text-slate-600" />
-        </Link>
-        <div className="flex-1">
-          <h1 className="text-2xl font-bold text-slate-900">Cài đặt mẫu</h1>
-          <p className="text-slate-500 text-sm mt-1">Quản lý cấu hình mẫu giao diện</p>
-        </div>
-        <button type="button" onClick={()=>router.push(`/admin/templates/${id}/builder`)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors text-sm font-medium"
-        >
-          <Edit3 className="w-4 h-4" />
-          Mở thiết kế
-        </button>
-      </div>
+      <Link href="/admin/templates" className="mb-3 inline-flex items-center gap-1.5 text-sm text-ink-500 hover:text-ink-900"><ArrowLeft className="h-4 w-4" />Danh sách mẫu</Link>
+      <PageHeader
+        eyebrow="Mẫu giao diện"
+        title="Cài đặt mẫu"
+        description="Quản lý cấu hình mẫu giao diện"
+        actions={
+          <button type="button" onClick={()=>router.push(`/admin/templates/${id}/builder`)} className="ui-btn ui-btn-primary">
+            <Edit3 className="w-4 h-4" />
+            Mở thiết kế
+          </button>
+        }
+      />
 
       <form onSubmit={handleSubmit} className="bg-white rounded-xl border border-slate-200 p-6 space-y-6">
         <fieldset disabled={!canOperate} className="min-w-0 space-y-6">

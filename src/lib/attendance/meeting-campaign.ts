@@ -64,7 +64,7 @@ export function createMeetingCampaign<T extends { id: string; publishedRevision?
     createdAt: new Date(meeting.createdAt || meeting.startTime), updatedAt: new Date(meeting.updatedAt || meeting.startTime),
     redirectUrl: normalizeRedirectUrl(linked?.redirectUrl) || fallbackRedirect,
     redirectPolicy: linked?.redirectPolicy ?? null,
-    meetingSessionId: meeting.id, sourceCampaignId: meeting.campaignId || null,
+    meetingSessionId: meeting.id, sourceCampaignId: meeting.campaignId || (sameNetwork ? linked?.id ?? null : null),
   };
 }
 /** Only the explicit linked network is shadowed; unrelated overlaps stay ambiguous. */

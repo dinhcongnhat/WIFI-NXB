@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { formatVietnamTime } from '@/lib/vietnam-time';
 import { detectDeviceVendor } from '@/lib/attendance/constants';
 import { broadcastSessionUpdate } from '@/lib/attendance/monitor';
 import { FormFieldDefinition } from '@/types/attendance';
 import { cleanMac, PortalContextError, resolveAttendanceSession, resolvePortalAccess } from '@/lib/attendance/runtime';
-import { assertPortalRequestSource } from '@/lib/network/portal-source';
+import { assertPortalRequestSource, resolveSealedRequestSource } from '@/lib/network/portal-source';
+import { gatewayForIp, resolveHotspotHost } from '@/lib/network/hotspot-gateway';
 import { inspectUnifiPortal } from '@/lib/network/campaign-hotspot';
 import { CampaignHotspotError } from '@/lib/network/campaign-hotspot-policy';
 import { AttendanceSubmissionError as SubmissionError, readAttendanceBody, signedAttendanceContext, validateAttendanceAnswers } from '@/lib/attendance/portal-submission';
@@ -31,7 +33,12 @@ export async function POST(req: NextRequest) {
     const body = await readAttendanceBody(req);
     const context = signedAttendanceContext(body);
     const normMac = context.mac;
-    const ip = await assertPortalRequestSource(req, normMac);
+    // MikroTik Hotspot networks: the router's host table for the sealed source IP
+    // must name this MAC on the signed hotspot server (the room VLAN is the location proof).
+    const gatewayIp = context.gateway ? resolveSealedRequestSource(req) : null;
+    const gateway = context.gateway ? gatewayForIp(gatewayIp) : null;
+    if (context.gateway && (!gateway || gateway.server !== context.gateway || await resolveHotspotHost(gatewayIp!, gateway) !== normMac)) throw new SubmissionError(403, 'Không xác minh được kết nối WiFi. Vui lòng mở lại trang đăng nhập.');
+    const ip = context.gateway ? gatewayIp : await assertPortalRequestSource(req, normMac);
     const { trial, linkLogin } = body;
     let answers: Record<string, string | boolean | string[]> = {};
     // Resolve an ID to lock, then recheck network/time/status after that lock is held.
@@ -162,7 +169,7 @@ export async function POST(req: NextRequest) {
       if (!existing) {
         await tx.attendanceInterval.create({ data: { registrationId: registration.id, joinedAt: effectiveJoinTime, apMac: cleanMac(context.apMac) || null, status: 'PRESENT' } });
         await tx.attendanceUnregisteredClient.deleteMany({ where: { sessionId: session.id, mac: normMac } });
-        await tx.attendanceLog.create({ data: { sessionId: session.id, registrationId: registration.id, type: 'REGISTER', message: isPreStart ? `${displayName} (${identityValue}) đã điểm danh sớm từ thiết bị ${normMac}; hệ thống sẽ bắt đầu tính giờ lúc ${sessionStart.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}.` : `${displayName} (${identityValue}) đã hoàn tất biểu mẫu điểm danh từ thiết bị ${normMac}.`, details: { ip: ip || null, deviceVendor, isPreStart, officialStartTime: effectiveJoinTime.toISOString() }, createdAt: now } });
+        await tx.attendanceLog.create({ data: { sessionId: session.id, registrationId: registration.id, type: 'REGISTER', message: isPreStart ? `${displayName} (${identityValue}) đã điểm danh sớm từ thiết bị ${normMac}; hệ thống sẽ bắt đầu tính giờ lúc ${formatVietnamTime(sessionStart)}.` : `${displayName} (${identityValue}) đã hoàn tất biểu mẫu điểm danh từ thiết bị ${normMac}.`, details: { ip: ip || null, deviceVendor, isPreStart, officialStartTime: effectiveJoinTime.toISOString() }, createdAt: now } });
       } else if (previousStatus !== 'PRESENT') {
         const openIntervals =
           (await (tx.attendanceInterval as any).findMany?.({ where: { registrationId: registration.id, leftAt: null } })) ||

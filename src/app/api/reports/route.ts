@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { vietnamHour } from '@/lib/vietnam-time';
 import { prisma } from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
 
@@ -120,7 +121,7 @@ export async function GET(req: NextRequest) {
 
     for (const log of logsInRange) {
       const dateKey = log.loginTime.toISOString().slice(0, 10);
-      const hour = log.loginTime.getHours();
+      const hour = vietnamHour(log.loginTime);
 
       // Daily
       const dayEntry = dailyMap.get(dateKey);

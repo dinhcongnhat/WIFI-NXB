@@ -12,6 +12,8 @@ export async function register() {
       startAttendanceWorker(3000);
       const {startMeetingWifiWorker}=await import('@/lib/attendance/meeting-wifi-worker');
       startMeetingWifiWorker(5000);
+      const {startMeetingApBalancer}=await import('@/lib/attendance/meeting-ap-balancer');
+      startMeetingApBalancer(20000);
       const { startMonitorCollectorWorker } = await import('@/lib/monitor/worker');
       startMonitorCollectorWorker(30000);
       const { startCampaignHotspotWorker } = await import('@/lib/network/campaign-hotspot-worker');
@@ -33,6 +35,8 @@ export async function register() {
       startCampaignPrewarmWorker(2000);
       const {startUnifiExemptWorker}=await import('@/lib/network/unifi-exempt-worker');
       startUnifiExemptWorker(3000);
+      const {startGatewaySessionWorker}=await import('@/lib/network/hotspot-gateway-sessions');
+      startGatewaySessionWorker(5000);
     }
   }
 }

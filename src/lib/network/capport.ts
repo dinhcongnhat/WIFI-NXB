@@ -1,3 +1,4 @@
+import {registerSharedCacheReset} from './shared-cache-registry';
 import {rollingWorkResetEnabled} from './campaign-session-policy';
 import type {CampaignGuestSession,CampaignSessionScope} from './campaign-sessions';
 import {type CampaignSessionPolicy,previousWorkSessionBoundary,workSessionDeadline,readSessionPolicyConfig,sessionPolicyKey,SESSION_PREFIX} from './campaign-session-policy';
@@ -6,6 +7,7 @@ import {readAssociationHints} from './unifi-association-hints';
 import {stationFromApSnapshot,readUnifiPortalAssociation,PORTAL_AP_DEADLINE_MS} from './unifi-portal-association';
 import {CAPPORT_ORIGIN,resolveCapportSource,uniqueCapportStation,verifyCapportLease,type CapportEnvironment} from './capport-identity';
 import {meetingAttendanceComplete} from '@/lib/attendance/meeting-access-policy';
+import {gatewayForIp,isHotspotHostBypassed,readHotspotSession} from './hotspot-gateway';
 export interface CapportEvidence {
  scope:CampaignSessionScope;campaignEnd:number;controllerAuthorized:boolean;apAuthorized:boolean;
  session:(CampaignGuestSession & {roamingResetEpoch?:string;roamingPending?:boolean})|null;
@@ -42,6 +44,26 @@ async function settled<const T extends readonly unknown[]>(values:T):Promise<{[K
  return results.map(r=>(r as PromiseFulfilledResult<unknown>).value) as {[K in keyof T]:Awaited<T[K]>};
 }
 const unavailable=()=>new Error('CAPPORT unavailable');
+/** A new arrival needs a few seconds before the controller lists it. Measured
+ * 17/11/2026: with a 3.5 s budget iPhones received 503, probed HTTP but did NOT
+ * open the login sheet ("No Internet"); a later 200 opened it at once. iOS with
+ * DHCP option 114 relies on this answer, so wait for real evidence (~9 s max). */
+export const CAPPORT_ARRIVAL_BUDGET_MS=9000;
+/** Upper bound for any CAPPORT answer, including a single slow evidence read. */
+export const CAPPORT_RESPONSE_BUDGET_MS=9500;
+/** One DHCP table read serves every concurrent CAPPORT request for 2s. */
+const LEASE_CACHE_MS=2000;
+const leaseReads=new Map<string,{at:number;value:Promise<unknown>}>();
+export function readRouterLeases(routerId:string,load:()=>Promise<unknown>):Promise<unknown>{
+ const current=leaseReads.get(routerId);
+ if(current&&Date.now()-current.at<LEASE_CACHE_MS)return current.value;
+ const entry={at:Date.now(),value:load()};
+ leaseReads.set(routerId,entry);
+ entry.value.catch(()=>{if(leaseReads.get(routerId)===entry)leaseReads.delete(routerId);});
+ return entry.value;
+}
+export function clearCapportLeaseCache():void{leaseReads.clear();}
+registerSharedCacheReset(clearCapportLeaseCache);
 // DHCP is authoritative for a bound MAC/IP. An AP's telemetry can learn the IP
 // after the radio associates; a different nonempty IP remains a real conflict.
 const pendingCachedIp=(ip:unknown)=>ip===undefined||ip===null||ip===''||ip==='0.0.0.0';
@@ -63,7 +85,7 @@ export async function readCapportEvidence(source:string):Promise<CapportEvidence
  const routerClient=new MikrotikClient({host:router.baseUrl,username:router.username||'',password:router.credentials.password||'',timeoutMs:5000,allowInsecure:router.config.allowInsecure===true});
  const [siteEvidence,leases]=await settled([
   settled(sites.map(async site=>{const client=hotspot.hotspotClient(connection,site,requestSignal);const [stations,devices,settings,wlans]=await settled([client.siteRequest('stat/sta').then(hotspot.controllerRows),client.siteRequest('stat/device').then(hotspot.controllerRows),client.siteRequest('get/setting').then(hotspot.controllerRows),hotspot.readHotspotWlans(client)]);return {site,client,stations,devices,settings,wlans};})),
-  routerClient.rawGet('/ip/dhcp-server/lease')]);checkpoint();
+  readRouterLeases(router.id,()=>routerClient.rawGet('/ip/dhcp-server/lease'))]);checkpoint();
  if(siteEvidence.some(site=>site.devices.some(d=>d.ip===source)))throw unavailable();
  let station:Record<string,unknown>;
  let discoveredOwner:(typeof siteEvidence)[number]|undefined,discoveredApStation:Record<string,unknown>|undefined;
@@ -94,6 +116,9 @@ export async function readCapportEvidence(source:string):Promise<CapportEvidence
   // AP is not its current location: use the fleet index ONLY to select where to
   // obtain fresh, pinned radio evidence for this bound DHCP identity.
   const locations=await settled(siteEvidence.map(async owner=>({owner,hints:await readAssociationHints(connection.id,owner.site,leaseMac)})));checkpoint();
+  // A brand-new arrival (no stat/sta row, no hint) is NOT guessed onto any AP:
+  // a wrong guess sent every NXBST-2026 arrival to the meeting AP (17/11/2026).
+  // The arrival budget retries until the controller lists the station.
   const scopes=locations.flatMap(({owner,hints})=>Array.from(new Set(hints.map(h=>JSON.stringify([h.ssid,h.wlanId])))).map(key=>({owner,hint:hints.find(h=>JSON.stringify([h.ssid,h.wlanId])===key)!})));
   if(scopes.length>1)throw error;
   if(scopes.length===1){
@@ -202,23 +227,58 @@ export async function readCapportEvidence(source:string):Promise<CapportEvidence
  await unchanged();
  return {...evidence,scope,apAuthorized:apStation.authorized===true};
 }
-export async function handleCapportRequest(request:Request,options:{env?:CapportEnvironment;readEvidence?:(source:string)=>Promise<CapportEvidence>;now?:()=>number}={}):Promise<Response>{
+/** Any ordinary (non-gateway) campaign still enforced by the UniFi guest portal? */
+async function unifiGuestCampaignsActive():Promise<boolean>{
+ try{const {effectiveHotspotCampaigns}=await import('./campaign-hotspot');return (await effectiveHotspotCampaigns()).length>0;}
+ catch{return true;} // unknown -> keep the full UniFi evidence path
+}
+export async function handleCapportRequest(request:Request,options:{env?:CapportEnvironment;readEvidence?:(source:string)=>Promise<CapportEvidence>;now?:()=>number;unifiGuestActive?:()=>Promise<boolean>}={}):Promise<Response>{
  const headers={'Content-Type':'application/captive+json','Cache-Control':'private, no-store, no-cache, max-age=0, must-revalidate',Pragma:'no-cache',Expires:'0','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
  try{
-  const source=resolveCapportSource(request,options.env??process.env);
+  const env=options.env??process.env;
+  // MikroTik Hotspot gateway networks: the router is the enforcement point, so its
+  // active table alone answers. One REST read; no controller, AP or retry loop.
+  const gateway=gatewayForIp(request.headers.get('x-capport-client-ip'),env);
+  if(gateway){
+   const gatewaySource=resolveCapportSource(request,{...env,CAPPORT_CLIENT_CIDRS:gateway.cidr});
+   const {resumeGatewaySession}=await import('./hotspot-gateway-sessions');
+   // Roaming / IP change / router reboot with consent still valid: resume, never re-prompt.
+   const active=await readHotspotSession(gatewaySource,gateway)??(await resumeGatewaySession(gatewaySource,gateway).catch(()=>false)?await readHotspotSession(gatewaySource,gateway):null);
+   const portal=new URL('/portal',CAPPORT_ORIGIN);portal.searchParams.set('gw','1');
+   const state:CapportState=active?{captive:false,'user-portal-url':portal.href,...(active.secondsLeft?{'seconds-remaining':active.secondsLeft}:{}),'can-extend-session':false}
+    :await isHotspotHostBypassed(gatewaySource,gateway)?{captive:false,'user-portal-url':portal.href}:{captive:true,'user-portal-url':portal.href};
+   return new Response(JSON.stringify(state),{status:200,headers});
+  }
+  const source=resolveCapportSource(request,env);
+  // No UniFi guest campaign left (guests are on MikroTik Hotspot VLANs): a non-gateway
+  // client (staff LAN) is never behind a portal. Answer at once instead of running the
+  // UniFi evidence path into a 4-9 s 503. Rollback to UniFi re-enables the old path.
+  const unifiActive=options.unifiGuestActive??(options.readEvidence?async()=>true:unifiGuestCampaignsActive);
+  if(!await unifiActive())return new Response(JSON.stringify({captive:false,'user-portal-url':new URL('/portal',CAPPORT_ORIGIN).href} satisfies CapportState),{status:200,headers});
   // A DHCP ACK can precede the controller inform, and roaming briefly leaves
   // overlapping AP associations. Re-read every identity/grant fence; never use
   // stale success, guess an identity, or perform authorization from this GET.
   const read=options.readEvidence??readCapportEvidence,started=Date.now();
   let evidence:CapportEvidence;
   for(let attempt=0;;attempt++){
-   try{evidence=await read(source);break;}
+   try{
+    // Hard response deadline: a stale or sleeping station can make one read walk
+    // several APs/switches for >10 s. The OS gives up first, so answer 503 within
+    // budget and let it fall back to the HTTP probe (redirected to the Portal).
+    // The detached read is read-only and bounded by its own transport deadlines.
+    const remaining=CAPPORT_RESPONSE_BUDGET_MS-(Date.now()-started);
+    if(remaining<=0)throw unavailable();
+    const pending=read(source);pending.catch(()=>{});
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    evidence=await Promise.race([pending,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(unavailable()),remaining);})]).finally(()=>clearTimeout(timer));
+    break;
+   }
    catch(error){
     const arrival=error instanceof GuestClientPendingError;
     const delay=attempt===0?150:attempt===1?350:1000;
     // Slow/offline dependencies already consumed the join-time budget. Do not
     // multiply their existing transport timeout or launch overlapping reads.
-    if(arrival?(attempt>=12||Date.now()-started+delay>10000):(attempt>=2||Date.now()-started+delay>2500))throw error;
+    if(arrival?(attempt>=12||Date.now()-started+delay>CAPPORT_ARRIVAL_BUDGET_MS):(attempt>=2||Date.now()-started+delay>2500))throw error;
     await new Promise(resolve=>setTimeout(resolve,delay));
    }
   }

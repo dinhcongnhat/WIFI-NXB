@@ -18,6 +18,8 @@ export function targetWhere(
 ): Prisma.MonitoringTargetWhereInput {
   const q = req.nextUrl.searchParams;
   return {
+    // Retired targets (unseen for MONITOR_RETIRE_DAYS) stay queryable but leave counts and charts.
+    ...(q.get("includeRetired") === "1" ? {} : { status: { not: "retired" } }),
     ...(q.get("connectionId") ? { connectionId: q.get("connectionId")! } : {}),
     ...(q.get("siteId") ? { siteId: q.get("siteId")! } : {}),
     ...(q.get("deviceId") ? { deviceId: q.get("deviceId")! } : {}),
@@ -89,6 +91,7 @@ export const overview = withPermission("read", async (req: NextRequest) => {
       orderBy: { name: "asc" },
     }),
     prisma.monitoringTarget.findMany({
+      where: { status: { not: "retired" } },
       select: {
         id: true,
         name: true,

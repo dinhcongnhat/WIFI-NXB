@@ -1,5 +1,5 @@
 import {describe,it,expect,vi,beforeEach} from 'vitest';
-import {capportState,handleCapportRequest,type CapportEvidence} from '../src/lib/network/capport';
+import {capportState,handleCapportRequest,CAPPORT_ARRIVAL_BUDGET_MS,CAPPORT_RESPONSE_BUDGET_MS,type CapportEvidence} from '../src/lib/network/capport';
 import {resolveCapportSource,uniqueCapportStation,verifyCapportLease} from '../src/lib/network/capport-identity';
 import {GuestClientPendingError} from '../src/lib/network/campaign-hotspot-policy';
 const now=Date.UTC(2026,10,5,3);
@@ -80,14 +80,25 @@ describe('CAPPORT HTTP',()=>{
  });
  it('waits for a verified DHCP arrival to reach AP discovery instead of failing its first OS probe',async()=>{
   vi.useFakeTimers();try{
-   const start=Date.now();const responsePromise=handleCapportRequest(request(),{env,readEvidence:async()=>{if(Date.now()-start<4000)throw new GuestClientPendingError();return {...evidence(),session:null};},now:()=>now});
-   await vi.runAllTimersAsync();const response=await responsePromise;expect(response.status).toBe(200);expect(await response.json()).toMatchObject({captive:true});expect(Date.now()-start).toBeLessThanOrEqual(11000);
+   const start=Date.now();const responsePromise=handleCapportRequest(request(),{env,readEvidence:async()=>{if(Date.now()-start<2000)throw new GuestClientPendingError();return {...evidence(),session:null};},now:()=>now});
+   await vi.runAllTimersAsync();const response=await responsePromise;expect(response.status).toBe(200);expect(await response.json()).toMatchObject({captive:true});expect(Date.now()-start).toBeLessThanOrEqual(CAPPORT_ARRIVAL_BUDGET_MS);
+  }finally{vi.useRealTimers();}
+ });
+ it('answers within the response budget even when one evidence read hangs, so the OS can fall back to its HTTP probe',async()=>{
+  vi.useFakeTimers();try{
+   const start=Date.now();let finished=false;
+   const responsePromise=handleCapportRequest(request(),{env,readEvidence:()=>new Promise<CapportEvidence>(resolve=>setTimeout(()=>resolve(evidence()),15000))}).then(r=>{finished=true;return r;});
+   await vi.advanceTimersByTimeAsync(CAPPORT_RESPONSE_BUDGET_MS+10);
+   expect(finished).toBe(true);expect((await responsePromise).status).toBe(503);expect(Date.now()-start).toBeLessThanOrEqual(CAPPORT_RESPONSE_BUDGET_MS+10);
+   await vi.runAllTimersAsync();
   }finally{vi.useRealTimers();}
  });
  it('bounds an arrival that never obtains fresh AP proof without returning a guessed Portal URL',async()=>{
   vi.useFakeTimers();try{
    const start=Date.now();const responsePromise=handleCapportRequest(request(),{env,readEvidence:async()=>{throw new GuestClientPendingError();}});
-   await vi.runAllTimersAsync();const response=await responsePromise;expect(response.status).toBe(503);expect(await response.text()).not.toContain('user-portal-url');expect(Date.now()-start).toBeLessThanOrEqual(11000);
+   await vi.runAllTimersAsync();const response=await responsePromise;expect(response.status).toBe(503);expect(await response.text()).not.toContain('user-portal-url');
+   // Mobile OSes abandon slow CAPPORT APIs; fail fast so they fall back to the HTTP probe.
+   expect(Date.now()-start).toBeLessThanOrEqual(CAPPORT_ARRIVAL_BUDGET_MS);
   }finally{vi.useRealTimers();}
  });
  it('fails generically without leaking identity or stale previous success on controller outage',async()=>{const response=await handleCapportRequest(request(),{env,readEvidence:async()=>{throw Error('password secret MAC '+scope.mac);}});expect(response.status).toBe(503);expect(response.headers.get('retry-after')).toBe('5');expect(await response.text()).not.toContain(scope.mac);});
@@ -97,4 +108,16 @@ describe('CAPPORT HTTP',()=>{
 it('keeps CAPPORT non-captive for a queued MAC at 15:30 until its actual reset turn',()=>{
  vi.stubEnv('UNIFI_WORK_RESET_ROLLING_ENABLED','true');
  try{const e=evidence(),base=Date.UTC(2026,10,5,6);e.policy={version:1,sessionMinutes:240,workSessionEnabled:true,workSessionEnabledAt:now-60000};e.session={...e.session!,workResetQueueVersion:1,workResetAt:base,expiresAt:base+86400000,nativeExpiresAt:base+86400000-60000};e.campaignEnd=base+86400000;e.resetEpoch='';expect(capportState(e,base+150*60000).captive).toBe(false);e.session.state='revoked';expect(capportState(e,base+150*60000).captive).toBe(true);}finally{vi.unstubAllEnvs();}
+});
+
+describe('staff LAN once every guest SSID is on the MikroTik Hotspot gateway',()=>{
+ it('answers captive:false at once without reading controller evidence',async()=>{
+  const readEvidence=vi.fn();
+  const response=await handleCapportRequest(request(),{env,readEvidence,unifiGuestActive:async()=>false});
+  expect(response.status).toBe(200);expect(await response.json()).toMatchObject({captive:false});expect(readEvidence).not.toHaveBeenCalled();
+ });
+ it('still rejects untrusted traffic before answering',async()=>{
+  const response=await handleCapportRequest(request('',{'x-capport-proxy-token':'bad'}),{env,unifiGuestActive:async()=>false});
+  expect(response.status).toBe(503);
+ });
 });

@@ -63,6 +63,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/prisma', () => ({ prisma: mocks.db }));
+// Room AP reads agree with the controller rows supplied by each scenario.
+vi.mock('@/lib/attendance/live-presence', async () => {
+  const { observedClients } = await import('@/lib/attendance/observations');
+  return { readRoomAttendancePresence: async (input: { clients: any[]; devices: any[] }) => ({ clients: observedClients(input.clients, input.devices), healthy: true }) };
+});
 vi.mock('@/lib/auth', () => ({ authenticateRequest: mocks.auth }));
 vi.mock('@/lib/redis', () => ({
   redis: mocks.redis,
@@ -372,9 +377,11 @@ describe('meeting attendance new policies (early check-in, break time, open-ende
 
     // At 12:30, attendee leaves the building (disconnects), and at 12:45 monitor sees them absent > 10m threshold
     mocks.clients.mockResolvedValue([]);
-    vi.setSystemTime(t1230);
+    // The meeting room holds a short roaming gap (60s) before confirming absence.
+    const t1231 = new Date(t1230.getTime() + 61000);
+    vi.setSystemTime(t1231);
     // Advance updatedAt so monitor processes tick
-    reg.updatedAt = new Date(t1230.getTime() - 1000);
+    reg.updatedAt = new Date(t1231.getTime() - 1000);
     await runAttendanceMonitorTick();
     expect(reg.status).toBe('TEMPORARY_ABSENT');
 

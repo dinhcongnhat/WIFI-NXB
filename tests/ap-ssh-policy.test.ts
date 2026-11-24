@@ -23,6 +23,11 @@ it('CAPPORT refuses a pin deleted before snapshot without connecting or writing 
  await expect(readManagedApSnapshot({...input,requirePinned:true})).rejects.toThrow('Managed AP requires an existing SSH host identity');
  expect(connect).not.toHaveBeenCalled();expect(m.create).not.toHaveBeenCalled();
 });
+it('detects the guest forwarding set from `ipset list -n` (absent on APs without a guest VAP)',async()=>{
+ const {hasGuestAuthorizedSet}=await import('@/lib/network/ap-ssh');
+ expect(hasGuestAuthorizedSet('guest_pre_allow\nguest_restricted\nguest_authorized_mac\n')).toBe(true);
+ expect(hasGuestAuthorizedSet('')).toBe(false);expect(hasGuestAuthorizedSet('guest_authorized_mac_old\n')).toBe(false);
+});
 it('parses only the MAC forwarding set and rejects missing or unsupported evidence',async()=>{
  const {parseGuestAuthorizedMacs}=await import('@/lib/network/ap-ssh');
  expect(parseGuestAuthorizedMacs('Name: guest_authorized_mac\nType: hash:mac\nMembers:\nAA:BB:CC:DD:EE:FF\n')).toEqual(['aa:bb:cc:dd:ee:ff']);

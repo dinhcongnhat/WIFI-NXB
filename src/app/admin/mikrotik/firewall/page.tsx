@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { MikrotikAddressList, MikrotikFirewallRule, MikrotikNatRule } from '@/types/mikrotik';
 import { formatBytes } from '@/lib/network/format';
+import { PageHeader } from '@/components/ui/operations';
 
 interface FirewallResponse {
   filterRules: MikrotikFirewallRule[];
@@ -326,24 +327,21 @@ export default function MikrotikFirewallPage() {
       </AnimatePresence>
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Tường lửa MikroTik (Firewall)</h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Quản lý Filter Rules, NAT Rules (Masquerade / Port Forwarding) và Address Lists
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader
+        eyebrow="MikroTik · Bảo mật"
+        title="Tường lửa"
+        description="Luật lọc, NAT và danh sách địa chỉ trên RouterOS."
+        actions={<><div className="flex items-center gap-3">
           <button
             onClick={() => void fetchData()}
             disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
+            className="ui-btn ui-btn-primary"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Làm mới
           </button>
-        </div>
-      </div>
+        </div></>}
+      />
 
       {error && (
         <div className="p-4 rounded-xl border border-red-200 bg-red-50 text-red-700 text-sm">
@@ -355,9 +353,9 @@ export default function MikrotikFirewallPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2">
         <div className="flex gap-2">
           {[
-            { id: 'filter', label: `Filter Rules (${data.filterRules.length})` },
-            { id: 'nat', label: `NAT Rules (${data.natRules.length})` },
-            { id: 'address-list', label: `Address Lists (${data.addressLists.length})` },
+            { id: 'filter', label: `Luật lọc (${data.filterRules.length})` },
+            { id: 'nat', label: `NAT (${data.natRules.length})` },
+            { id: 'address-list', label: `Danh sách địa chỉ (${data.addressLists.length})` },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -367,7 +365,7 @@ export default function MikrotikFirewallPage() {
               }}
               className={`px-4 py-2 text-xs font-bold rounded-lg transition-all ${
                 activeTab === tab.id
-                  ? 'bg-emerald-600 text-white shadow-sm'
+                  ? 'bg-blue-600 text-white shadow-sm'
                   : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
               }`}
             >
@@ -383,7 +381,7 @@ export default function MikrotikFirewallPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Tìm kiếm rule, chain, IP, comment..."
-            className="w-64 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="w-64 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
       </div>
@@ -425,14 +423,14 @@ export default function MikrotikFirewallPage() {
                       <button
                         onClick={() => toggleFilterRule(item)}
                         disabled={actionLoading === item.id}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold font-sans transition-all ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold font-sans transition-all ${
                           item.disabled
                             ? 'bg-slate-200 text-slate-600 hover:bg-slate-300'
                             : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
                         }`}
                       >
                         {item.disabled ? <ToggleLeft size={14} /> : <ToggleRight size={14} />}
-                        {item.disabled ? 'DISABLED' : 'ENABLED'}
+                        {item.disabled ? 'Đã tắt' : 'Đang bật'}
                       </button>
                     </td>
 
@@ -444,7 +442,7 @@ export default function MikrotikFirewallPage() {
 
                     <td className="px-4 py-3 font-sans">
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        className={`px-2 py-0.5 rounded text-xs font-bold ${
                           item.action === 'accept'
                             ? 'bg-emerald-100 text-emerald-800'
                             : item.action === 'drop'
@@ -483,7 +481,7 @@ export default function MikrotikFirewallPage() {
             </div>
             <button
               onClick={() => setAddNatModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm"
+              className="ui-btn ui-btn-primary"
             >
               <Plus size={14} /> Thêm NAT Rule
             </button>
@@ -513,14 +511,14 @@ export default function MikrotikFirewallPage() {
                       <button
                         onClick={() => toggleNatRule(item)}
                         disabled={actionLoading === item.id}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold font-sans transition-all ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold font-sans transition-all ${
                           item.disabled
                             ? 'bg-slate-200 text-slate-600 hover:bg-slate-300'
                             : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
                         }`}
                       >
                         {item.disabled ? <ToggleLeft size={14} /> : <ToggleRight size={14} />}
-                        {item.disabled ? 'DISABLED' : 'ENABLED'}
+                        {item.disabled ? 'Đã tắt' : 'Đang bật'}
                       </button>
                     </td>
 
@@ -532,7 +530,7 @@ export default function MikrotikFirewallPage() {
 
                     <td className="px-4 py-3 font-sans">
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        className={`px-2 py-0.5 rounded text-xs font-bold ${
                           item.action === 'masquerade'
                             ? 'bg-emerald-100 text-emerald-800'
                             : 'bg-blue-100 text-blue-800'
@@ -578,7 +576,7 @@ export default function MikrotikFirewallPage() {
             </div>
             <button
               onClick={() => setAddListModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm"
+              className="ui-btn ui-btn-primary"
             >
               <Plus size={14} /> Thêm vào Address List
             </button>
@@ -606,7 +604,7 @@ export default function MikrotikFirewallPage() {
                       <button
                         onClick={() => toggleAddressList(item)}
                         disabled={actionLoading === item.id}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold transition-all ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold transition-all ${
                           item.disabled ? 'bg-slate-200 text-slate-600' : 'bg-emerald-100 text-emerald-800'
                         }`}
                       >
@@ -667,7 +665,7 @@ export default function MikrotikFirewallPage() {
                   <select
                     value={natForm.chain}
                     onChange={(e) => setNatForm({ ...natForm, chain: e.target.value })}
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500 font-semibold"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 font-semibold"
                   >
                     <option value="srcnat">srcnat (Ra Internet / Masquerade)</option>
                     <option value="dstnat">dstnat (Mở cổng Port Forwarding)</option>
@@ -679,7 +677,7 @@ export default function MikrotikFirewallPage() {
                   <select
                     value={natForm.natAction}
                     onChange={(e) => setNatForm({ ...natForm, natAction: e.target.value })}
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500 font-semibold"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 font-semibold"
                   >
                     <option value="masquerade">masquerade (Chia sẻ IP WAN)</option>
                     <option value="dst-nat">dst-nat (Chuyển tiếp đến IP máy chủ)</option>
@@ -697,7 +695,7 @@ export default function MikrotikFirewallPage() {
                         value={natForm.toAddresses}
                         onChange={(e) => setNatForm({ ...natForm, toAddresses: e.target.value })}
                         placeholder="VD: 192.168.1.100"
-                        className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-emerald-500"
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-blue-500"
                       />
                     </div>
                     <div>
@@ -707,7 +705,7 @@ export default function MikrotikFirewallPage() {
                         value={natForm.toPorts}
                         onChange={(e) => setNatForm({ ...natForm, toPorts: e.target.value })}
                         placeholder="VD: 80, 443"
-                        className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-emerald-500"
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-blue-500"
                       />
                     </div>
                   </div>
@@ -720,7 +718,7 @@ export default function MikrotikFirewallPage() {
                     value={natForm.outInterface}
                     onChange={(e) => setNatForm({ ...natForm, outInterface: e.target.value })}
                     placeholder="VD: ether1, pppoe-out1..."
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -731,7 +729,7 @@ export default function MikrotikFirewallPage() {
                     value={natForm.comment}
                     onChange={(e) => setNatForm({ ...natForm, comment: e.target.value })}
                     placeholder="VD: NAT Internet cho mạng nội bộ"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -745,7 +743,7 @@ export default function MikrotikFirewallPage() {
                   <button
                     onClick={handleAddNat}
                     disabled={actionLoading === 'add-nat'}
-                    className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm"
+                    className="ui-btn ui-btn-primary"
                   >
                     Thêm NAT Rule
                   </button>
@@ -788,7 +786,7 @@ export default function MikrotikFirewallPage() {
                     value={listForm.list}
                     onChange={(e) => setListForm({ ...listForm, list: e.target.value })}
                     placeholder="VD: blocked-ips, vip-clients, bypass-portal"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500 font-semibold"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 font-semibold"
                   />
                 </div>
 
@@ -799,7 +797,7 @@ export default function MikrotikFirewallPage() {
                     value={listForm.address}
                     onChange={(e) => setListForm({ ...listForm, address: e.target.value })}
                     placeholder="VD: 192.168.1.50 hoặc 10.0.0.0/8"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -810,7 +808,7 @@ export default function MikrotikFirewallPage() {
                     value={listForm.comment}
                     onChange={(e) => setListForm({ ...listForm, comment: e.target.value })}
                     placeholder="VD: Thiết bị lãnh đạo"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -824,7 +822,7 @@ export default function MikrotikFirewallPage() {
                   <button
                     onClick={handleAddAddressList}
                     disabled={actionLoading === 'add-list'}
-                    className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm"
+                    className="ui-btn ui-btn-primary"
                   >
                     Thêm vào List
                   </button>

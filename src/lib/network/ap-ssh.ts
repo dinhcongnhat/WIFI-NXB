@@ -1,3 +1,4 @@
+import {registerSharedCacheReset} from './shared-cache-registry';
 import {EventEmitter} from 'node:events';
 import {fairApProbeCursor} from './ap-observer-fairness';
 import {acquireApWork,type ApWorkPriority,type ApWorkMode} from './ap-work-scheduler';
@@ -31,6 +32,24 @@ export function decodeHostapdSsid(value:string|undefined):string {
  }
  return new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(bytes));
 }
+/** The AP's mcad answers mca-dump serially (~0.17 s each), capping a single AP
+ * at ~6 evidence reads/s however many SSH sessions run (measured 16/11/2026).
+ * Concurrent READ operations on the same pinned AP therefore share one dump for
+ * a short window. Each operation still authenticates its own pinned SSH session
+ * and reads its per-station proof (hostapd_cli, ipset) fresh. Writes never share.
+ * UNIFI_AP_MCA_DUMP_SHARE_MS=0 disables sharing. */
+const mcaDumps=new Map<string,{at:number;value:Promise<string>}>();
+function mcaDumpShareMs():number{const v=Number(process.env.UNIFI_AP_MCA_DUMP_SHARE_MS);return Number.isInteger(v)&&v>=0&&v<=3000?v:1000;}
+export function sharedMcaDump(key:string,load:()=>Promise<string>):Promise<string>{
+ const window=mcaDumpShareMs();if(!window)return load();
+ const current=mcaDumps.get(key);
+ if(current&&Date.now()-current.at<window)return current.value;
+ const entry={at:Date.now(),value:load()};mcaDumps.set(key,entry);
+ entry.value.catch(()=>{if(mcaDumps.get(key)===entry)mcaDumps.delete(key);});
+ return entry.value;
+}
+export function clearSharedMcaDumps():void{mcaDumps.clear();}
+registerSharedCacheReset(clearSharedMcaDumps);
 /** Authenticated AP identity and pinned SSH host key precede all managed AP operations. */
 async function performManagedAp<T>(input:ManagedApConnection,work:(run:(command:string,stdin?:string)=>Promise<string>,identity:string)=>Promise<T>,identityCommand:'mca-cli-op info'|'mca-dump'='mca-cli-op info'):Promise<T>{
  const apMac=canonicalDeviceMac(input.apMac);
@@ -51,7 +70,7 @@ async function performManagedAp<T>(input:ManagedApConnection,work:(run:(command:
  });
  const perform=async()=>{
   await new Promise<void>((resolve,reject)=>{connection.once('ready',resolve);connection.on('error',()=>reject(Error('Cannot authenticate managed AP')));connection.connect({host:input.host,port:22,username:input.username,password:input.password,readyTimeout:5000,hostHash:'sha256',hostVerifier:(hash:string)=>{fingerprint=hash;return !expected||hash===expected;}});});
-  const info=await run(identityCommand);const actual=identityCommand==='mca-dump'?String(JSON.parse(info)?.mac||'').toLowerCase():/MAC(?: Address)?:\s*([a-f\d:]{17})/i.exec(info)?.[1]?.toLowerCase();if(actual!==apMac||!/^[a-f\d]{64}$/.test(fingerprint))throw Error('Managed AP identity mismatch');
+  const info=identityCommand==='mca-dump'&&input.mode==='read'&&typeof expected==='string'?await sharedMcaDump(`${key}|${expected}`,()=>run('mca-dump')):await run(identityCommand);const actual=identityCommand==='mca-dump'?String(JSON.parse(info)?.mac||'').toLowerCase():/MAC(?: Address)?:\s*([a-f\d:]{17})/i.exec(info)?.[1]?.toLowerCase();if(actual!==apMac||!/^[a-f\d]{64}$/.test(fingerprint))throw Error('Managed AP identity mismatch');
   if(!stored){
    try{await prisma.systemSetting.create({data:{key,value:{version:1,sha256:fingerprint}}});}catch{const concurrent=await prisma.systemSetting.findUnique({where:{key}});if((concurrent?.value as {sha256?:unknown}|undefined)?.sha256!==fingerprint)throw Error('AP SSH identity changed');}
   }
@@ -136,11 +155,28 @@ export async function readManagedApRoamingStations(input:ManagedApConnection&{co
   return result;
  },'mca-dump');
 }
+/** `ipset list -n` output: one set name per line. */
+export function hasGuestAuthorizedSet(names:string):boolean{return names.split(/\r?\n/).map(name=>name.trim()).includes('guest_authorized_mac');}
 export async function purgeApGuestMac(input:ApGuestPurge):Promise<void>{
  const mac=canonicalDeviceMac(input.mac);
  await withManagedAp(input,async run=>{
+  // An AP without any guest VAP has no forwarding set, so it cannot grant this MAC.
+  if(!hasGuestAuthorizedSet(await run('ipset list -n')))return;
   await input.assertLease?.();await run('ipset -exist restore',guestMacDeleteInput(mac));const remaining=await run('ipset list guest_authorized_mac');
   if(!remaining.includes('Name: guest_authorized_mac')||remaining.toLowerCase().split(/\s+/).includes(mac))throw Error('AP still retains guest authorization');
+ });
+}
+/** 5 GHz global operating class for a 20 MHz channel (IEEE 802.11 Annex E). */
+export function operatingClass5Ghz(channel:number):number{return channel<=48?115:channel<=64?118:channel<=144?121:124;}
+/** 802.11v BSS Transition Management request. A suggestion only: no
+ * disassociation-imminent bit, so the client measures the candidate and stays
+ * if it is not better. Used to balance a crowded room AP; never disconnects. */
+export async function requestApBssTransition(input:ManagedApConnection&{vapName:string;mac:string;target:{bssid:string;channel:number}}):Promise<boolean>{
+ const mac=canonicalDeviceMac(input.mac),bssid=normalizeMac(input.target.bssid),channel=input.target.channel;
+ if(!/^(?:rai?|ath|wlan|wifi)[a-zA-Z0-9_.-]{1,12}$/.test(input.vapName)||!validMac(bssid)||!Number.isInteger(channel)||channel<36||channel>177)throw Error('Invalid BSS transition request');
+ return withManagedAp({...input,requirePinned:true,mode:'write',priority:'background',deadlineMs:input.deadlineMs??5000},async run=>{
+  const out=await run(`/usr/sbin/hostapd_cli -i ${input.vapName} bss_tm_req ${mac} pref=1 abridged=1 valid_int=200 neighbor=${bssid},0x00000000,${operatingClass5Ghz(channel)},${channel},9`);
+  return /^OK\s*$/m.test(out);
  });
 }
 /** Controller may forget a revoked guest before its radio association disappears. */
@@ -166,13 +202,14 @@ export async function disconnectApGuest(input:ApGuestPurge&{wlanId:string;ssid:s
 }
 
 /** Bulk read-only attendance proof; no grant, cache mutation or per-client SSH fan-out. */
-export async function readManagedApAttendanceStations(input:ManagedApConnection&{ssid:string;controllerVaps:unknown}):Promise<Record<string,any>[]> {
+/** `gateway`: the room SSID is gated by MikroTik Hotspot, so there is no UniFi guest VAP or guest ipset; presence is hostapd AUTH/ASSOC only. */
+export async function readManagedApAttendanceStations(input:ManagedApConnection&{ssid:string;controllerVaps:unknown;gateway?:boolean}):Promise<Record<string,any>[]> {
  return withManagedAp({...input,requirePinned:true,mode:'read',priority:'background'},async(run,identity)=>{
   const snapshot=JSON.parse(identity);
   if(!Array.isArray(snapshot.vap_table))throw Error('Incomplete attendance AP snapshot');
-  const vaps=snapshot.vap_table.filter((v:Record<string,any>)=>normalizeSsid(v.essid)===normalizeSsid(input.ssid)&&v.up===true&&v.state==='RUN'&&mappedGuestWlan(v,input.controllerVaps));
+  const vaps=snapshot.vap_table.filter((v:Record<string,any>)=>normalizeSsid(v.essid)===normalizeSsid(input.ssid)&&v.up===true&&v.state==='RUN'&&mappedGuestWlan(v,input.controllerVaps,input.gateway===true));
   if(!vaps.length)throw Error('Attendance room VAP unavailable');
-  const members=parseGuestAuthorizedMacs(await run('ipset list guest_authorized_mac'));
+  const members=input.gateway?[]:parseGuestAuthorizedMacs(await run('ipset list guest_authorized_mac'));
   const result:Record<string,any>[]=[];
   for(const vap of vaps){
    const name=vap.name;
@@ -188,7 +225,7 @@ export async function readManagedApAttendanceStations(input:ManagedApConnection&
     if(!validMac(mac)||!/^flags=.*\[AUTH\].*\[ASSOC\]/m.test(block))continue;
     const station=(vap.sta_table||[]).find((s:Record<string,any>)=>normalizeMac(s.mac)===mac);
     const signal=/^signal=(-?\d+)/m.exec(block)?.[1];
-    result.push({mac,ap_mac:input.apMac,essid:input.ssid,ip:station?.ip,is_wired:false,is_guest:true,authorized:members.includes(mac),signal:signal===undefined?undefined:Number(signal),apControlVerified:true});
+    result.push({mac,ap_mac:input.apMac,essid:input.ssid,ip:station?.ip,is_wired:false,is_guest:!input.gateway,authorized:input.gateway?true:members.includes(mac),signal:signal===undefined?undefined:Number(signal),apControlVerified:true});
    }
   }
   return result;

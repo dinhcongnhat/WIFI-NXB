@@ -47,7 +47,8 @@
     ".tmp/puck-e2e-dev/types/**/*.ts",
     ".tmp/puck-e2e-dev/dev/types/**/*.ts",
     ".tmp/cms-consolidation-dev/types/**/*.ts",
-    ".tmp/cms-consolidation-dev/dev/types/**/*.ts"
+    ".tmp/cms-consolidation-dev/dev/types/**/*.ts",
+    ".tmp/builder-dev/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

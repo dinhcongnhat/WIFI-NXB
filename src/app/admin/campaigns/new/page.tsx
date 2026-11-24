@@ -9,6 +9,7 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { api, authenticatedFetch } from '@/lib/api';
 import toast from 'react-hot-toast';
 import { ArrowLeft, RefreshCw, Radio, Plus, Server, CheckCircle2, ShieldCheck, Globe } from 'lucide-react';
+import { PageHeader } from '@/components/ui/operations';
 
 interface Template {
   id: string;
@@ -140,23 +141,8 @@ export default function NewCampaignPage() {
   return (
     <div className="animate-fade-in max-w-3xl pb-16">
       {/* Header */}
-      <div className="flex items-center gap-3 mb-6">
-        <Link
-          href="/admin/campaigns"
-          className="p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 transition-colors shadow-sm"
-        >
-          <ArrowLeft className="w-5 h-5 text-slate-600" />
-        </Link>
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="rounded-full px-2.5 py-0.5 text-[10px] uppercase tracking-[0.15em] font-bold bg-blue-50 text-blue-700 border border-blue-100">
-              WiFi Marketing
-            </span>
-          </div>
-          <h1 className="text-2xl font-black text-slate-900 mt-1">Tạo chiến dịch mới</h1>
-          <p className="text-slate-500 text-sm">Chuỗi lựa chọn: Controller → Site → SSID UniFi → Mẫu Portal</p>
-        </div>
-      </div>
+      <Link href="/admin/campaigns" className="mb-3 inline-flex items-center gap-1.5 text-sm text-ink-500 hover:text-ink-900"><ArrowLeft className="h-4 w-4" />Danh sách chiến dịch</Link>
+      <PageHeader eyebrow="Chiến dịch" title="Tạo chiến dịch mới" description="Chọn controller → site → SSID → mẫu portal." />
 
       <form onSubmit={handleSubmit} className="space-y-6">
         <fieldset disabled={!canOperate} className="min-w-0 space-y-6">
@@ -199,7 +185,7 @@ export default function NewCampaignPage() {
           </div>
         </div>
 
-        <p className="text-sm text-slate-500">Chỉ SSID mở có chiến dịch đang hoạt động và mẫu đã xuất bản mới yêu cầu qua portal. SSID có mật khẩu luôn truy cập trực tiếp.</p>
+        <p className="text-sm text-slate-500">Chỉ SSID mở, có chiến dịch hoạt động và mẫu đã xuất bản mới đi qua portal; SSID có mật khẩu vào thẳng.</p>
         {/* Double-Bezel Card: Chọn Mạng UniFi (Controller → Site → SSID) */}
         <div className="rounded-[1.5rem] bg-slate-50 p-1.5 ring-1 ring-slate-200/80 shadow-sm">
           <div className="rounded-[calc(1.5rem-0.375rem)] bg-white p-6 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] space-y-5">
@@ -213,7 +199,7 @@ export default function NewCampaignPage() {
                   type="button"
                   onClick={fetchUnifiData}
                   disabled={loadingUnifi}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition-colors"
+                  className="ui-btn ui-btn-sm"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingUnifi ? 'animate-spin text-blue-600' : ''}`} />
                   Làm mới
@@ -276,7 +262,7 @@ export default function NewCampaignPage() {
                     </select>
                   ) : (
                     <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
-                      Chưa tìm thấy SSID nào từ UniFi Controller (hoặc Controller chưa kết nối). Bạn có thể chuyển sang &ldquo;Nhập SSID thủ công&rdquo;.
+                      Không tìm thấy SSID từ UniFi Controller. Chọn &ldquo;Nhập SSID thủ công&rdquo; để tiếp tục.
                     </div>
                   )}
                 </div>
@@ -288,7 +274,7 @@ export default function NewCampaignPage() {
                       <Server className="w-3.5 h-3.5 text-blue-600" />
                       Danh sách AP phát sóng ({unifiDevices.length} AP khả dụng)
                     </span>
-                    <span className="text-[11px] font-normal text-slate-500">Site: {unifiSite}</span>
+                    <span className="text-xs font-normal text-slate-500">Site: {unifiSite}</span>
                   </div>
                   {unifiDevices.length > 0 ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
@@ -299,10 +285,10 @@ export default function NewCampaignPage() {
                         >
                           <div>
                             <p className="font-bold text-slate-800">{dev.name}</p>
-                            <p className="text-[10px] text-slate-400 font-mono">{dev.mac}</p>
+                            <p className="text-xs text-slate-400 font-mono">{dev.mac}</p>
                           </div>
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                               dev.status === 'online'
                                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                 : 'bg-slate-100 text-slate-500'
@@ -385,14 +371,14 @@ export default function NewCampaignPage() {
         <div className="flex items-center justify-end gap-3 pt-2">
           <Link
             href="/admin/campaigns"
-            className="px-5 py-2.5 text-sm font-semibold rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
+            className="ui-btn"
           >
             Hủy bỏ
           </Link>
           <button
             type="submit"
             disabled={loading}
-            className="px-6 py-2.5 text-sm font-bold rounded-xl bg-blue-600 text-white hover:bg-blue-700 shadow-md shadow-blue-500/20 transition-all active:scale-[0.98] disabled:opacity-50"
+            className="ui-btn ui-btn-primary"
           >
             {loading ? 'Đang tạo...' : 'Lưu chiến dịch'}
           </button>

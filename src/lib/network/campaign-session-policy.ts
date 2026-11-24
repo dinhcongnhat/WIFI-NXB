@@ -2,13 +2,19 @@ import {CampaignHotspotError,normalizeMac,validMac} from './campaign-hotspot-pol
 export const DEFAULT_SESSION_MINUTES=240;
 export const SESSION_PREFIX='campaignHotspot:session:';
 export const SESSION_POLICY_PREFIX='campaignHotspot:sessionPolicy:';
-export interface CampaignSessionPolicy {version:1;sessionMinutes:number;workSessionEnabled:boolean;workSessionEnabledAt?:number}
+/** `twice`: Reset at 00:59 and 13:30 (default, original behaviour). `nightly`: only at 00:59. */
+export type WorkResetMode='twice'|'nightly';
+export interface CampaignSessionPolicy {version:1;sessionMinutes:number;workSessionEnabled:boolean;workSessionEnabledAt?:number;workResetMode?:WorkResetMode}
 export function validateSessionMinutes(value:unknown):number {
  if(typeof value!=='number'||!Number.isInteger(value)||value<1||value>1440)throw new CampaignHotspotError('Thời hạn phiên phải là số nguyên từ 1 đến 1440 phút.',400);
  return value;
 }
 export function validateWorkSessionEnabled(value:unknown):boolean {
  if(typeof value!=='boolean')throw new CampaignHotspotError('Cấu hình Phiên làm việc phải là bật hoặc tắt.',400);
+ return value;
+}
+export function validateWorkResetMode(value:unknown):WorkResetMode {
+ if(value!=='twice'&&value!=='nightly')throw new CampaignHotspotError('Lịch Reset phải là 2 lần/ngày hoặc 1 lần/ngày.',400);
  return value;
 }
 export function sessionPolicyKey(campaignId:string):string {
@@ -18,8 +24,8 @@ export function sessionPolicyKey(campaignId:string):string {
 export function readSessionPolicyConfig(value:unknown):CampaignSessionPolicy {
  if(value==null)return {version:1,sessionMinutes:DEFAULT_SESSION_MINUTES,workSessionEnabled:false};
  const p=value as Partial<CampaignSessionPolicy>;
- if(p.version!==1||(p.workSessionEnabled!==undefined&&typeof p.workSessionEnabled!=='boolean')||(p.workSessionEnabledAt!==undefined&&(!Number.isFinite(p.workSessionEnabledAt)||p.workSessionEnabledAt<0))||(p.workSessionEnabled===true&&p.workSessionEnabledAt===undefined))throw new CampaignHotspotError('Cấu hình thời hạn phiên không hợp lệ.',503);
- return {version:1,sessionMinutes:validateSessionMinutes(p.sessionMinutes),workSessionEnabled:p.workSessionEnabled??false,...(p.workSessionEnabledAt!==undefined?{workSessionEnabledAt:p.workSessionEnabledAt}:{})};
+ if(p.version!==1||(p.workSessionEnabled!==undefined&&typeof p.workSessionEnabled!=='boolean')||(p.workSessionEnabledAt!==undefined&&(!Number.isFinite(p.workSessionEnabledAt)||p.workSessionEnabledAt<0))||(p.workSessionEnabled===true&&p.workSessionEnabledAt===undefined)||(p.workResetMode!==undefined&&p.workResetMode!=='twice'&&p.workResetMode!=='nightly'))throw new CampaignHotspotError('Cấu hình thời hạn phiên không hợp lệ.',503);
+ return {version:1,sessionMinutes:validateSessionMinutes(p.sessionMinutes),workSessionEnabled:p.workSessionEnabled??false,...(p.workSessionEnabledAt!==undefined?{workSessionEnabledAt:p.workSessionEnabledAt}:{}),...(p.workResetMode==='nightly'?{workResetMode:'nightly' as const}:{})};
 }
 export function readSessionPolicy(value:unknown):number {return readSessionPolicyConfig(value).sessionMinutes;}
 // Asia/Ho_Chi_Minh is UTC+07:00 year-round. Afternoon is configurable; nightly remains 00:59 local.
@@ -70,6 +76,8 @@ export function nextWorkSessionBoundary(now:number,mac?:string):number {
 }
 export interface WorkResetSchedule {authorizedAt:number;expiresAt:number;accessMode?:'exempt';mac?:string;workResetAt?:number;workResetQueueVersion?:1}
 export function workSessionDeadline(session:WorkResetSchedule,policy:CampaignSessionPolicy):number {
+ // Once-a-day Reset: only the 00:59 boundary applies; there is no 13:30 cut.
+ if(policy.workSessionEnabled&&policy.workResetMode==='nightly'&&session.accessMode!=='exempt')return Math.min(session.expiresAt,nextNightlyWorkBoundary(Math.max(session.authorizedAt,policy.workSessionEnabledAt!)));
  if(nightlyWorkResetEnabled()&&policy.workSessionEnabled&&session.accessMode!=='exempt'){const night=nextNightlyWorkBoundary(Math.max(session.authorizedAt,policy.workSessionEnabledAt!,nightlyWorkResetStartedAt()));if(session.workResetQueueVersion===1)return Math.min(session.expiresAt,night);return Math.min(session.expiresAt,night,nextWorkSessionBoundary(Math.max(session.authorizedAt,policy.workSessionEnabledAt!),session.mac));}
  if(session.workResetQueueVersion===1)return session.expiresAt;
  return policy.workSessionEnabled&&session.accessMode!=='exempt'?Math.min(session.expiresAt,nextWorkSessionBoundary(Math.max(session.authorizedAt,policy.workSessionEnabledAt!),session.mac)):session.expiresAt;

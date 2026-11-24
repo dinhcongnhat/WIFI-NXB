@@ -9,6 +9,7 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { api, authenticatedFetch } from '@/lib/api';
 import toast from 'react-hot-toast';
 import { ArrowLeft, Save, RefreshCw, Radio } from 'lucide-react';
+import { PageHeader } from '@/components/ui/operations';
 
 interface Template {
   id: string;
@@ -161,18 +162,8 @@ export default function EditCampaignPage() {
 
   return (
     <div className="animate-fade-in max-w-2xl">
-      <div className="flex items-center gap-3 mb-6">
-        <Link
-          href="/admin/campaigns"
-          className="p-2 rounded-lg hover:bg-slate-100 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5 text-slate-600" />
-        </Link>
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Chỉnh sửa chiến dịch</h1>
-          <p className="text-slate-500 text-sm mt-1">Cập nhật cài đặt chiến dịch</p>
-        </div>
-      </div>
+      <Link href="/admin/campaigns" className="mb-3 inline-flex items-center gap-1.5 text-sm text-ink-500 hover:text-ink-900"><ArrowLeft className="h-4 w-4" />Danh sách chiến dịch</Link>
+      <PageHeader eyebrow="Chiến dịch" title="Chỉnh sửa chiến dịch" description="Cập nhật SSID, mẫu hiển thị và chính sách phiên." />
 
       <form onSubmit={handleSubmit} className="bg-white rounded-xl border border-slate-200 p-6 space-y-5">
         <fieldset disabled={!canOperate} className="min-w-0 space-y-6">
@@ -194,13 +185,13 @@ export default function EditCampaignPage() {
               <label className="block text-sm font-bold text-slate-800">
                 Mạng phát sóng & SSID (UniFi Controller)
               </label>
-              <p className="text-xs text-slate-500">Chỉ SSID mở có chiến dịch đang hoạt động và mẫu đã xuất bản mới yêu cầu qua portal. SSID có mật khẩu luôn truy cập trực tiếp.</p>
+              <p className="text-xs text-slate-500">Chỉ SSID mở, có chiến dịch hoạt động và mẫu đã xuất bản mới đi qua portal; SSID có mật khẩu vào thẳng.</p>
             </div>
             <button
               type="button"
               onClick={() => { void fetchUnifiData(unifiSite); }}
               disabled={loadingUnifi}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition-colors"
+              className="ui-btn ui-btn-sm"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingUnifi ? 'animate-spin text-blue-600' : ''}`} />
               Làm mới UniFi
@@ -350,7 +341,7 @@ export default function EditCampaignPage() {
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 px-6 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 disabled:bg-slate-300 transition-colors text-sm font-medium"
+            className="ui-btn ui-btn-primary"
           >
             <Save className="w-4 h-4" />
             {saving ? 'Đang lưu...' : 'Lưu thay đổi'}

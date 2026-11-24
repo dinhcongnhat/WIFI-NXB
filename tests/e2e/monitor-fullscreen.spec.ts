@@ -31,7 +31,7 @@ for (const fallback of [false, true]) {
     await page.keyboard.press("Escape");
     await expect(dashboard).not.toHaveClass(/is-fullscreen/);
     await expect(page.getByRole("button", { name: "Toàn màn hình", exact: true })).toBeFocused();
-    await expect(page.getByRole("heading", { name: "Giám sát Hệ thống & Bất thường", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Giám sát hệ thống", exact: true })).toBeVisible();
   });
 }
 

@@ -2,7 +2,6 @@ import { withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getIdentity } from '@/lib/api-access';
-import { createMikrotikClientFromRequest } from '@/lib/mikrotik';
 
 export const dynamic = 'force-dynamic';
 
@@ -73,48 +72,26 @@ async function handlePOST(req: NextRequest) {
         announcement,
       };
 
-      // If reset-wifi is requested, clear all MikroTik hotspot sessions
+      // Reset WiFi: revoke every gateway login per campaign (ledger + router) and kick
+      // the devices so the portal shows again. Never bounce router interfaces: the
+      // first hotspot record is the legacy server on the LAN bridge.
       if (action === 'reset-wifi') {
         try {
-          const client = await createMikrotikClientFromRequest();
-
-          // 1. Remove all active sessions (forces re-auth)
-          const activeRemoved = await client.removeAllHotspotActiveSessions();
-
-          // 2. Remove all cookies (prevents cookie-based auto-login)
-          const cookiesRemoved = await client.removeAllHotspotCookies();
-
-           // 3. Remove any leftover portal ip-bindings (cleanup old mechanism)
-          const bindingsRemoved = await client.removeAllPortalBindings();
-
-          // 3.5. Remove all tracked hosts from Hotspot Hosts list
-          // This forces a clean state in MikroTik's active device table
-          const hostsCleared = await client.removeAllHotspotHosts();
-
-          // 4. Temporarily disable & re-enable the hotspot interface
-          // This bounces the physical link of the AP, forcing wireless clients to disconnect & reconnect.
-          // Re-connecting forces their OS to run captive portal detection and instantly popup the portal!
-          const interfaceBounced = await client.bounceHotspotInterface(2);
-
-          result.mikrotikReset = {
-            activeSessionsCleared: activeRemoved,
-            cookiesCleared: cookiesRemoved,
-            bindingsRemoved,
-            hostsCleared,
-            interfaceBounced,
-          };
-
-          console.log(
-            `[announcements] ✅ Reset WiFi completed. Version=${announcement.version}, ` +
-            `Active cleared=${activeRemoved}, Cookies cleared=${cookiesRemoved}, ` +
-            `Bindings removed=${bindingsRemoved}, Hosts cleared=${hostsCleared}, ` +
-            `Interface bounced=${interfaceBounced}`
-          );
+          const [{ resetGatewayCampaign }, { isGatewaySsid }] = await Promise.all([
+            import('@/lib/network/hotspot-gateway-sessions'),
+            import('@/lib/network/hotspot-gateway'),
+          ]);
+          const campaigns = (await prisma.campaign.findMany({ where: { active: true }, select: { id: true, ssid: true } })).filter(c => isGatewaySsid(c.ssid));
+          let revoked = 0, failed = 0;
+          for (const campaign of campaigns) {
+            const r = await resetGatewayCampaign(campaign.id, { forceReauth: true });
+            revoked += r.revoked; failed += r.failed;
+          }
+          result.mikrotikReset = { campaigns: campaigns.length, revoked, failed };
+          console.log(`[announcements] Reset WiFi completed. Version=${announcement.version}, campaigns=${campaigns.length}, revoked=${revoked}, failed=${failed}`);
         } catch (mikrotikError) {
           console.error('[announcements] MikroTik reset error:', mikrotikError);
-          result.mikrotikReset = {
-            error: mikrotikError instanceof Error ? mikrotikError.message : 'MikroTik reset failed',
-          };
+          result.mikrotikReset = { error: mikrotikError instanceof Error ? mikrotikError.message : 'MikroTik reset failed' };
         }
       }
 

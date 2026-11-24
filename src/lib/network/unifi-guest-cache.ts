@@ -9,11 +9,16 @@ const rows=(r:unknown)=>{const data=(r as {data?:unknown})?.data;if(!Array.isArr
 export async function clearUniFiGuestCache(client:Controller,scope:CampaignSessionScope,pending?:string[],assertLease?:()=>Promise<void>):Promise<string[]>{
  const mac=canonicalDeviceMac(scope.mac);if(pending&&pending.length===0)return [];
  const [devices,settings]=await Promise.all([client.siteRequest('stat/device').then(rows),client.siteRequest('get/setting').then(rows)]);const mgmt=settings.find(s=>s.key==='mgmt');
- const targets=devices.filter(d=>d.type==='uap'&&(!pending||pending.includes(String(d.mac).toLowerCase()))&&Array.isArray(d.vap_table)&&d.vap_table.some((v:any)=>controllerWlanId(v)===scope.wlanId&&normalizeSsid(v.essid)===normalizeSsid(scope.ssid)&&v.is_guest===true));
+ const advertises=(d:Record<string,any>)=>Array.isArray(d.vap_table)&&d.vap_table.some((v:any)=>controllerWlanId(v)===scope.wlanId&&normalizeSsid(v.essid)===normalizeSsid(scope.ssid)&&v.is_guest===true);
+ // A pending AP that stopped advertising this WLAN (e.g. radios off) is still purged
+ // while online; otherwise its entry never clears and the session never completes.
+ // Not adopted / adoption failed (2, 9, 10): the controller never provisions guest grants there.
+ const unmanaged=new Set(devices.filter(d=>d.type==='uap'&&[2,9,10].includes(d.state)).map(d=>canonicalDeviceMac(d.mac)));
+ const targets=devices.filter(d=>d.type==='uap'&&!unmanaged.has(canonicalDeviceMac(d.mac))&&(pending?pending.includes(String(d.mac).toLowerCase())&&(advertises(d)||d.state===1):advertises(d)));
  if(targets.length&&(!mgmt||typeof(mgmt.x_ssh_username??mgmt.ssh_username)!=='string'||typeof(mgmt.x_ssh_password??mgmt.ssh_password)!=='string'))throw Error('AP cache verification requires configured device SSH credentials');
- const offline=new Set<string>(pending??[]);
+ const offline=new Set<string>((pending??[]).filter(mac=>!unmanaged.has(canonicalDeviceMac(mac))));
  // Offline APs may omit vap_table entirely. Retain their MAC until their target WLAN can be verified.
- if(!pending)for(const ap of devices.filter(d=>d.type==='uap'&&d.state!==1))offline.add(canonicalDeviceMac(ap.mac));
+ if(!pending)for(const ap of devices.filter(d=>d.type==='uap'&&d.state!==1&&!unmanaged.has(canonicalDeviceMac(d.mac))))offline.add(canonicalDeviceMac(ap.mac));
  if(!pending)offline.add(canonicalDeviceMac(scope.apMac));
  // Revoke the connected AP first; other AP caches are durable follow-up work.
  const online=targets.filter(ap=>ap.state===1).sort((a,b)=>Number(canonicalDeviceMac(b.mac)===canonicalDeviceMac(scope.apMac))-Number(canonicalDeviceMac(a.mac)===canonicalDeviceMac(scope.apMac)));
@@ -21,7 +26,8 @@ export async function clearUniFiGuestCache(client:Controller,scope:CampaignSessi
  const batch=online.slice(0,pending?3:1);
  const results=await Promise.allSettled(batch.map(async ap=>{
   const apMac=canonicalDeviceMac(ap.mac);
-  await purgeApGuestMac({connectionId:scope.connectionId,site:scope.site,apMac,host:ap.ip,username:mgmt!.x_ssh_username??mgmt!.ssh_username,password:mgmt!.x_ssh_password??mgmt!.ssh_password,mac,assertLease});
+  // Follow-up purges (pending) run after a reset on ~70 APs; let portal reads go first.
+  await purgeApGuestMac({connectionId:scope.connectionId,site:scope.site,apMac,host:ap.ip,username:mgmt!.x_ssh_username??mgmt!.ssh_username,password:mgmt!.x_ssh_password??mgmt!.ssh_password,mac,assertLease,...(pending?{priority:'background' as const}:{})});
   offline.delete(apMac);
  }));
  // A failed AP remains pending; it must not prevent revoking/kicking the connected device.

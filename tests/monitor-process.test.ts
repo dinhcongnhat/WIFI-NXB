@@ -6,6 +6,7 @@ vi.mock("../src/lib/monitor/logs", () => ({
   redactLog: (v: unknown) => v,
 }));
 import {
+  getRequestMetrics,
   recordApiRequest,
   startProcessSampler,
 } from "../src/lib/monitor/process";
@@ -41,5 +42,19 @@ describe("application process measurements", () => {
     expect(metrics["eventloop.ms"]).toBeUndefined();
     startProcessSampler();
     expect(snapshots.set).toHaveBeenCalledTimes(1);
+  });
+  it("reports request counters per sampling window, not lifetime totals", () => {
+    getRequestMetrics();
+    recordApiRequest(30, 200);
+    recordApiRequest(90, 503);
+    const first = getRequestMetrics();
+    expect(first["http.requests.count"]).toBe(2);
+    expect(first["http.errors.count"]).toBe(1);
+    expect(first["http.latency.max.ms"]).toBe(90);
+    const next = getRequestMetrics();
+    expect(next["http.requests.count"]).toBe(0);
+    expect(next["http.errors.count"]).toBe(0);
+    expect(next["http.latency.mean.ms"]).toBeUndefined();
+    expect(next["http.latency.max.ms"]).toBeUndefined();
   });
 });

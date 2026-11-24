@@ -12,6 +12,7 @@ import {MeetingWifiStatus} from './MeetingWifiStatus';
 import {meetingWifiStatusForSession,type MeetingWifiSnapshot} from '@/lib/attendance/meeting-wifi-status';
 import { AttendanceSessionStatus } from '@/types/attendance';
 import { ArrowLeft, Calendar, Layers, Radio, RefreshCw, ExternalLink } from 'lucide-react';
+import { PageHeader } from '@/components/ui/operations';
 interface TemplateOption { id: string; name: string; thumbnail?: string | null; publishedRevisionId?: string | null; attendanceReady?: boolean }
 interface CampaignOption { id: string; name: string; templateId: string; ssid: string; wlanConfId?: string | null; unifiSite?: string | null }
 interface NetworkOption { _id: string; name: string }
@@ -125,7 +126,7 @@ export function AttendanceSessionForm({ sessionId }: { sessionId?: string }) {
   const cardClass = 'rounded-2xl border border-slate-200 bg-white p-6 space-y-5';
   return <div className="attendance-workspace attendance-form max-w-5xl space-y-6 pb-20">
     <Link href="/admin/attendance" className="inline-flex items-center gap-2 text-sm text-slate-600"><ArrowLeft size={16} /> Buổi điểm danh</Link>
-    <div><h1 className="text-2xl font-bold text-slate-900">{sessionId ? 'Chỉnh sửa buổi điểm danh' : 'Tạo buổi điểm danh'}</h1><p className="mt-2 text-sm text-slate-500">Chọn mẫu, mạng WiFi và giờ bắt đầu cho buổi họp.</p></div>
+    <PageHeader eyebrow="Giám sát họp" title={sessionId ? 'Chỉnh sửa buổi điểm danh' : 'Tạo buổi điểm danh'} description="Chọn mẫu, mạng WiFi và giờ bắt đầu cho buổi họp." />
     {sealed && <p className="attendance-source">Buổi họp đã chốt: có thể sửa tên và địa điểm. Mạng WiFi, lịch và cấu hình điểm danh được giữ để bảo toàn báo cáo.</p>}
     <form ref={formRef} onSubmit={event => { event.preventDefault(); void handleSave(fields.status); }} className="space-y-6">
       {saveError && <div role="alert" className="attendance-error">{saveError}</div>}
@@ -142,7 +143,7 @@ export function AttendanceSessionForm({ sessionId }: { sessionId?: string }) {
             {templates.map(template => <button key={template.id} type="button" role="radio" disabled={!canOperate || sealed} aria-label={`Chọn mẫu ${template.name}`} aria-checked={fields.templateId === template.id} onClick={() => set('templateId', template.id)} className={`rounded-xl border p-2 text-left ${fields.templateId === template.id ? 'border-blue-500 ring-2 ring-blue-100' : 'border-slate-200 hover:border-slate-400'}`}>
               <div className="aspect-video overflow-hidden rounded-lg bg-slate-50">{template.thumbnail ? <img src={template.thumbnail} alt={`Ảnh mẫu ${template.name}`} loading="lazy" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-xs text-slate-400">Chưa có ảnh</div>}</div>
               <span className="mt-2 block truncate text-xs font-medium">{template.name}</span>
-              <span className="block text-[11px] text-slate-500">{template.publishedRevisionId ? 'Đã xuất bản' : 'Bản nháp'}</span>
+              <span className="block text-xs text-slate-500">{template.publishedRevisionId ? 'Đã xuất bản' : 'Bản nháp'}</span>
             </button>)}
           </div>
         </details>

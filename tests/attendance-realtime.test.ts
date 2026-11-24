@@ -17,10 +17,11 @@ describe('attendance observations',()=>{
   const result=evaluateRegistrationState({...state,status:'UNKNOWN'},null,['room-ap'],'Meeting',new Date('2026-10-28T17:00:30Z'),5,true);
   expect(result.newStatus).toBe('TEMPORARY_ABSENT'); expect(result.shouldCloseInterval).toBeDefined();
  });
- it('does not let a controller outage count toward an absence warning',()=>{
+ // Policy 16/11 (meeting-absence-threshold): a confirmed absence keeps its start through monitoring gaps.
+ it('keeps a confirmed absence start through a monitoring gap and raises the warning once',()=>{
   const result=evaluateRegistrationState({...state,status:'UNKNOWN',absentStartedAt:new Date('2026-10-28T16:00:00Z')},null,['room-ap'],'Meeting',new Date('2026-10-28T17:00:30Z'),5,true);
-  expect(result.newStatus).toBe('TEMPORARY_ABSENT'); expect(result.newWarningCount).toBe(0);
-  expect(result.absentStartedAt).toEqual(new Date('2026-10-28T17:00:30Z'));
+  expect(result.newStatus).toBe('ALERT_ABSENT'); expect(result.newWarningCount).toBe(1);
+  expect(result.absentStartedAt).toEqual(new Date('2026-10-28T16:00:00Z'));
  });
 });
 describe('monthly meeting queries',()=>{

@@ -1,0 +1,22 @@
+$(if http-status == 302)Hotspot redirect$(endif)
+$(if http-header == "Location")https://wifi.nxbctqg.net/portal?gw=1&dst=$(link-orig-esc)$(endif)
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WiFi Portal</title>
+<meta http-equiv="refresh" content="0; url=https://wifi.nxbctqg.net/portal?gw=1&dst=$(link-orig-esc)">
+<meta http-equiv="pragma" content="no-cache">
+<meta http-equiv="expires" content="-1">
+</head>
+<body style="font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:40px 16px;background:#f8fafc;color:#1e293b;">
+<!-- MAC/IP are deliberately not passed: the backend identifies the device from
+     the router's hotspot host table by source IP, never from URL parameters. -->
+<h2>Đang chuyển hướng đến cổng kết nối WiFi...</h2>
+<p style="color:#64748b;">Vui lòng chờ trong giây lát.</p>
+<p style="margin-top:24px;">
+<a href="https://wifi.nxbctqg.net/portal?gw=1&dst=$(link-orig-esc)" style="display:inline-block;padding:10px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-weight:500;">Bấm vào đây nếu không tự chuyển</a>
+</p>
+</body>
+</html>

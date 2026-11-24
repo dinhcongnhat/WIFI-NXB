@@ -1,22 +1,22 @@
-.root { color:#334155; font-size:14px; line-height:1.5; }
-.root > div:first-child h1 { font-size:26px; font-weight:650; line-height:1.3; color:#0f172a; letter-spacing:-.02em; }
-.root nav[aria-label="Nhóm tài nguyên"] { position:sticky; top:16px; align-self:start; max-height:calc(100dvh - 240px); min-height:240px; border-color:#e2e8f0; padding:10px; }
-.root nav h2 { font-size:11px; line-height:16px; font-weight:650; letter-spacing:.04em; color:#64748b; padding:14px 10px 6px; text-transform:none; margin:0; }
-.root nav button { font-size:13px; line-height:20px; border-radius:7px; padding:8px 10px; }
-.root header h2 { font-size:18px; line-height:26px; font-weight:600; color:#0f172a; }
-.root table { font-size:13px; line-height:20px; }
-.root thead { font-size:11px; color:#64748b; background:#f8fafc; }
+.root { color:var(--ink-700); font-size:14px; line-height:1.5; }
+.root > div:first-child h1 { font-family:var(--font-display); font-size:var(--fs-h1); font-weight:600; line-height:1.25; color:var(--ink-900); letter-spacing:-.01em; }
+.root nav[aria-label="Nhóm tài nguyên"] { position:sticky; top:16px; align-self:start; max-height:calc(100dvh - 240px); min-height:240px; border-color:var(--line); padding:10px; }
+.root nav h2 { font-size:12px; line-height:16px; font-weight:650; letter-spacing:.04em; color:var(--ink-500); padding:14px 10px 6px; text-transform:none; margin:0; }
+.root nav button { font-size:14px; line-height:20px; border-radius:7px; padding:8px 10px; }
+.root header h2 { font-size:16px; line-height:24px; font-weight:600; color:var(--ink-900); }
+.root table { font-size:14px; line-height:20px; }
+.root thead { font-size:12px; color:var(--ink-500); background:var(--canvas); }
 .root table th { font-weight:600; letter-spacing:.025em; }
 .root input,.root select,.root textarea,.root button { font-family:inherit; }
-.root button { font-size:13px; }
-.root input,.root select,.root textarea { font-size:13px; border-color:#cbd5e1; border-radius:8px; min-height:38px; }
+.root button { font-size:14px; }
+.root input,.root select,.root textarea { font-size:14px; border-color:var(--line-strong); border-radius:8px; min-height:38px; }
 .identity {display:flex;align-items:center;gap:12px;min-width:210px;}
-.identity strong {display:block;color:#0f172a;font-size:13px;font-weight:600;}
-.identity small {display:block;color:#64748b;font-size:11px;font-variant-numeric:tabular-nums;}
+.identity strong {display:block;color:var(--ink-900);font-size:14px;font-weight:600;}
+.identity small {display:block;color:var(--ink-500);font-size:12px;font-variant-numeric:tabular-nums;}
 .online,.offline,.pending {display:inline-flex;align-items:center;gap:6px;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:500;white-space:nowrap;}
-.online {color:#047857;background:#ecfdf5;}.offline {color:#b45309;background:#fffbeb;}.pending{color:#64748b;background:#f1f5f9;}
+.online {color:var(--ok-text);background:var(--ok-soft);}.offline {color:var(--warn-text);background:var(--warn-soft);}.pending{color:var(--ink-500);background:var(--surface-2);}
 .online::before,.offline::before,.pending::before {content:'';width:6px;height:6px;border-radius:50%;background:currentColor;}
-.root [role="dialog"] {max-height:calc(100dvh - 32px);color:#334155;}
+.root [role="dialog"] {max-height:calc(100dvh - 32px);color:var(--ink-700);}
 .root [role="dialog"] > header {position:sticky;top:0;background:white;z-index:1;}
 .root [role="dialog"] h2 {font-size:20px;line-height:28px;}
 @media(max-width:1023px){.root nav[aria-label="Nhóm tài nguyên"]{position:static;max-height:240px;min-height:0;}}

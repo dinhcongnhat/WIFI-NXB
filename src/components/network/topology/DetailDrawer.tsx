@@ -764,7 +764,7 @@ export function DetailDrawer({
             <summary className="cursor-pointer text-xs text-slate-500">
               Dữ liệu gốc · quản trị viên
             </summary>
-            <pre className="mt-3 max-h-60 overflow-auto rounded bg-slate-50 p-3 text-[10px] text-slate-500">
+            <pre className="mt-3 max-h-60 overflow-auto rounded bg-slate-50 p-3 text-xs text-slate-500">
               {JSON.stringify(device || edge, null, 2)}
             </pre>
           </details>

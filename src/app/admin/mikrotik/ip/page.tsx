@@ -27,6 +27,7 @@ import type {
   MikrotikIpPool,
   MikrotikRoute,
 } from '@/types/mikrotik';
+import { PageHeader } from '@/components/ui/operations';
 
 interface IpResponse {
   addresses: MikrotikIpAddress[];
@@ -343,24 +344,21 @@ export default function MikrotikIpPage() {
       </AnimatePresence>
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">IP & DHCP RouterOS</h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Quản lý địa chỉ IP, DHCP Server/Leases, bảng ARP Cache và IP Pools chuẩn RouterOS
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader
+        eyebrow="MikroTik · Địa chỉ"
+        title="IP và DHCP"
+        description="Địa chỉ IP, pool, máy chủ DHCP và lease."
+        actions={<><div className="flex items-center gap-3">
           <button
             onClick={() => void fetchData()}
             disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
+            className="ui-btn ui-btn-primary"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Làm mới
           </button>
-        </div>
-      </div>
+        </div></>}
+      />
 
       {error && (
         <div className="p-4 rounded-xl border border-red-200 bg-red-50 text-red-700 text-sm">
@@ -386,7 +384,7 @@ export default function MikrotikIpPage() {
               }}
               className={`px-4 py-2 text-xs font-bold rounded-lg transition-all ${
                 activeTab === tab.id
-                  ? 'bg-emerald-600 text-white shadow-sm'
+                  ? 'bg-blue-600 text-white shadow-sm'
                   : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
               }`}
             >
@@ -402,7 +400,7 @@ export default function MikrotikIpPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Tìm kiếm IP, MAC, hostname..."
-            className="w-56 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="w-56 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
       </div>
@@ -414,7 +412,7 @@ export default function MikrotikIpPage() {
             <h3 className="font-bold text-slate-800 text-sm">Danh sách IP Address trên các Interface</h3>
             <button
               onClick={() => setAddAddressModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm"
+              className="ui-btn ui-btn-primary"
             >
               <Plus size={14} /> Thêm IP Address
             </button>
@@ -444,7 +442,7 @@ export default function MikrotikIpPage() {
                     </td>
                     <td className="px-5 py-3.5 font-sans">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                           item.dynamic ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-700'
                         }`}
                       >
@@ -482,7 +480,7 @@ export default function MikrotikIpPage() {
             </div>
             <button
               onClick={() => setAddLeaseModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm"
+              className="ui-btn ui-btn-primary"
             >
               <Plus size={14} /> Thêm Static Lease
             </button>
@@ -513,7 +511,7 @@ export default function MikrotikIpPage() {
                     <td className="px-4 py-3 font-sans text-slate-500">{item.server || 'dhcp1'}</td>
                     <td className="px-4 py-3 font-sans">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                           item.dynamic
                             ? 'bg-blue-100 text-blue-700'
                             : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
@@ -523,7 +521,7 @@ export default function MikrotikIpPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 font-sans">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700">
+                      <span className="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-50 text-emerald-700">
                         {item.status || 'bound'}
                       </span>
                     </td>
@@ -534,7 +532,7 @@ export default function MikrotikIpPage() {
                           <button
                             onClick={() => handleMakeLeaseStatic(item.id)}
                             disabled={actionLoading === item.id}
-                            className="px-2.5 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 text-[11px] font-semibold transition-colors flex items-center gap-1"
+                            className="px-2.5 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-semibold transition-colors flex items-center gap-1"
                             title="Chuyển sang Static Lease cố định IP"
                           >
                             <Pin size={12} /> Make Static
@@ -598,14 +596,14 @@ export default function MikrotikIpPage() {
                     <td className="px-5 py-3 font-sans">
                       <div className="flex items-center gap-1.5">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                             item.dynamic ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-700'
                           }`}
                         >
                           {item.dynamic ? 'DYNAMIC' : 'STATIC'}
                         </span>
                         {item.complete && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700">
+                          <span className="px-1.5 py-0.5 rounded text-xs font-semibold bg-emerald-50 text-emerald-700">
                             COMPLETE
                           </span>
                         )}
@@ -640,7 +638,7 @@ export default function MikrotikIpPage() {
             </div>
             <button
               onClick={() => setAddPoolModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm"
+              className="ui-btn ui-btn-primary"
             >
               <Plus size={14} /> Thêm IP Pool
             </button>
@@ -718,12 +716,12 @@ export default function MikrotikIpPage() {
                     <td className="px-5 py-3 font-sans">
                       <div className="flex items-center gap-1.5">
                         {item.active && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                          <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700">
                             ACTIVE
                           </span>
                         )}
                         {item.dynamic && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700">
+                          <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700">
                             DYNAMIC
                           </span>
                         )}
@@ -769,7 +767,7 @@ export default function MikrotikIpPage() {
                     value={addressForm.address}
                     onChange={(e) => setAddressForm({ ...addressForm, address: e.target.value })}
                     placeholder="VD: 192.168.10.1/24"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -780,7 +778,7 @@ export default function MikrotikIpPage() {
                     value={addressForm.interface}
                     onChange={(e) => setAddressForm({ ...addressForm, interface: e.target.value })}
                     placeholder="VD: ether1, ether2, bridge..."
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -791,7 +789,7 @@ export default function MikrotikIpPage() {
                     value={addressForm.comment}
                     onChange={(e) => setAddressForm({ ...addressForm, comment: e.target.value })}
                     placeholder="VD: LAN Văn Phòng"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -805,7 +803,7 @@ export default function MikrotikIpPage() {
                   <button
                     onClick={handleAddAddress}
                     disabled={actionLoading === 'add-address'}
-                    className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm"
+                    className="ui-btn ui-btn-primary"
                   >
                     Thêm IP
                   </button>
@@ -848,7 +846,7 @@ export default function MikrotikIpPage() {
                     value={leaseForm.address}
                     onChange={(e) => setLeaseForm({ ...leaseForm, address: e.target.value })}
                     placeholder="VD: 192.168.1.150"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -859,7 +857,7 @@ export default function MikrotikIpPage() {
                     value={leaseForm.macAddress}
                     onChange={(e) => setLeaseForm({ ...leaseForm, macAddress: e.target.value })}
                     placeholder="VD: 00:11:22:33:44:55"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -870,7 +868,7 @@ export default function MikrotikIpPage() {
                     value={leaseForm.comment}
                     onChange={(e) => setLeaseForm({ ...leaseForm, comment: e.target.value })}
                     placeholder="VD: Máy in phòng họp, Máy chủ NAS"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -884,7 +882,7 @@ export default function MikrotikIpPage() {
                   <button
                     onClick={handleAddLease}
                     disabled={actionLoading === 'add-lease'}
-                    className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm"
+                    className="ui-btn ui-btn-primary"
                   >
                     Tạo Static Lease
                   </button>
@@ -927,7 +925,7 @@ export default function MikrotikIpPage() {
                     value={poolForm.name}
                     onChange={(e) => setPoolForm({ ...poolForm, name: e.target.value })}
                     placeholder="VD: pool-guest, pool-lan2"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -938,7 +936,7 @@ export default function MikrotikIpPage() {
                     value={poolForm.ranges}
                     onChange={(e) => setPoolForm({ ...poolForm, ranges: e.target.value })}
                     placeholder="VD: 192.168.10.10-192.168.10.250"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-lg font-mono focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
@@ -952,7 +950,7 @@ export default function MikrotikIpPage() {
                   <button
                     onClick={handleAddPool}
                     disabled={actionLoading === 'add-pool'}
-                    className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm"
+                    className="ui-btn ui-btn-primary"
                   >
                     Tạo Pool
                   </button>

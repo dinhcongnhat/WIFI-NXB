@@ -36,6 +36,18 @@ it('prioritizes the connected AP and bounds cache cleanup so a timer does not wa
  const pending=await clearUniFiGuestCache({siteRequest:m.read},{...scope,apMac:current});
  expect(m.purge.mock.calls[0][0].apMac).toBe(current);expect(m.purge.mock.calls.length).toBeLessThanOrEqual(3);expect(pending.length).toBeGreaterThanOrEqual(5);
 });
+it('runs follow-up AP purges at background priority but keeps the connected AP interactive',async()=>{
+ await clearUniFiGuestCache({siteRequest:m.read},scope);expect(m.purge.mock.calls[0][0].priority).toBeUndefined();
+ m.read.mockImplementation(async(path:string)=>({data:path==='stat/device'?[{type:'uap',mac:'22:33:44:55:66:99',ip:'192.168.0.82',state:1,vap_table:[{id:'w1',essid:'Open',is_guest:true}]}]:[{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]}));
+ await clearUniFiGuestCache({siteRequest:m.read},scope,['22:33:44:55:66:99']);expect(m.purge.mock.calls[1][0]).toMatchObject({apMac:'22:33:44:55:66:99',priority:'background'});
+});
+it('finishes pending cleanup on an online AP that stopped advertising the WLAN and drops never-adopted APs',async()=>{
+ m.read.mockImplementation(async(path:string)=>({data:path==='stat/device'?[{type:'uap',mac:'22:33:44:55:66:aa',ip:'192.168.0.90',state:1,vap_table:[]},{type:'uap',mac:'22:33:44:55:66:bb',ip:'192.168.1.136',state:2,vap_table:[{id:'w1',essid:'Open',is_guest:true}]},{type:'uap',mac:'22:33:44:55:66:cc',state:0}]:[{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]}));
+ expect(await clearUniFiGuestCache({siteRequest:m.read},scope,['22:33:44:55:66:aa','22:33:44:55:66:bb','22:33:44:55:66:cc'])).toEqual(['22:33:44:55:66:cc']);
+ expect(m.purge).toHaveBeenCalledTimes(1);expect(m.purge.mock.calls[0][0]).toMatchObject({apMac:'22:33:44:55:66:aa'});
+ // A first cleanup never queues an unadopted AP.
+ expect(await clearUniFiGuestCache({siteRequest:m.read},{...scope,apMac:'22:33:44:55:66:aa'})).toEqual(['22:33:44:55:66:aa','22:33:44:55:66:cc']);
+});
 it('selects APs by global WLAN identity when a local slot id is also present',async()=>{
  m.read.mockImplementation(async(path:string)=>({data:path==='stat/device'?[{type:'uap',mac:scope.apMac,ip:'192.168.0.80',state:1,vap_table:[{id:'3',wlanconf_id:'w1',essid:'Open',is_guest:true}]}]:[{key:'mgmt',x_ssh_username:'admin',x_ssh_password:'secret'}]}));
  expect(await clearUniFiGuestCache({siteRequest:m.read},scope)).toEqual([]);expect(m.purge).toHaveBeenCalledTimes(1);

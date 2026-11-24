@@ -13,7 +13,7 @@ function rollingEpochBase():number {
 /** A scheduled cutoff must not rotate every client's token at the base clock. */
 export async function campaignResetEpoch(db:{systemSetting?:{findUnique:(args:any)=>Promise<any>}},id:string,mac?:string):Promise<string>{
  if(!db.systemSetting)return '';const key=campaignResetKey(id);const row=await db.systemSetting.findUnique({where:{key}});const policy=readSessionPolicyConfig((await db.systemSetting.findUnique({where:{key:sessionPolicyKey(id)}}))?.value);
- let boundary=previousWorkSessionBoundary(Date.now());
+ let boundary=policy.workResetMode==='nightly'?previousNightlyWorkBoundary(Date.now()):previousWorkSessionBoundary(Date.now());
  if(policy.workSessionEnabled&&rollingWorkResetEnabled()&&mac){
   boundary=rollingEpochBase();if(nightlyWorkResetEnabled()){const night=previousNightlyWorkBoundary(Date.now());if(night>=nightlyWorkResetStartedAt())boundary=Math.max(boundary,night);}const marker=await db.systemSetting.findUnique({where:{key:deviceWorkResetKey(id,mac)}});
   if(marker){const v=marker.value;if(v?.version!==1||!Number.isFinite(v.boundary)||v.boundary>Date.now()||!validStoredWorkBoundary(v.boundary)||!Number.isFinite(v.enabledAt))throw new CampaignHotspotError('Mốc Reset thiết bị không hợp lệ.',503);if(v.enabledAt===policy.workSessionEnabledAt)boundary=Math.max(boundary,v.boundary);}

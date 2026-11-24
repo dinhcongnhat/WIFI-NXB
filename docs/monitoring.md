@@ -74,3 +74,13 @@ Log API filters source/severity/search/time/connection/device, uses cursor pagin
 Use `docker compose ... logs monitor-collector` and inspect collector warnings in `/admin/monitor`. Missing credentials/configuration is an unavailable source, not an empty success. Check token permissions, Zabbix API connectivity, server config-cache propagation, item state, active Agent2 hostname, and Redis heartbeat freshness. A cached series is retained up to 24 hours and labeled stale; a device metadata snapshot is retained in the DB with its last observation timestamp.
 
 Zabbix API contracts: [history.push](https://www.zabbix.com/documentation/7.0/en/manual/api/reference/history/push), [template.create](https://www.zabbix.com/documentation/7.0/en/manual/api/reference/template/create), [item.create](https://www.zabbix.com/documentation/7.0/en/manual/api/reference/item/create), [trigger.create](https://www.zabbix.com/documentation/7.0/en/manual/api/reference/trigger/create).
+
+## Portal API service levels (2026-11-24)
+
+The backend collector reads the Caddy access log (`MONITOR_PORTAL_ACCESS_LOG`, default `/caddy-data/portal-access.json`, mounted read-only from the `wifimarketing_wifi_domain_caddy_data` volume) every cycle and records per-endpoint window metrics for `api.captive`, `api.portal`, `api.connect`, `api.connect-status`, `api.attendance-portal` and `web.portal`: `http.rpm`, `http.5xx.percent`, `http.latency.p50.ms`, `http.latency.p95.ms`, `http.abandoned.count` (499). The first cycle only positions at end-of-file; latency without traffic is missing, not zero. Portal code is not wrapped.
+
+Triggers: p95 above `MONITOR_API_P95_WARN_MS` (2000) for 5 minutes (warning) and above `MONITOR_API_P95_CRIT_MS` (5000) (high); 5xx above `MONITOR_API_5XX_PERCENT` (5%) for 5 minutes with at least 5 requests/minute (high); service `response.ms` average above `MONITOR_SERVICE_RESPONSE_MS` (1000) for 5 minutes (warning). `service.portal-public` probes `${PORTAL_PUBLIC_URL}/api/monitor/health` through DNS, TLS and Caddy.
+
+Application `http.*` process counters now cover one 30-second sampling window (admin API only). Targets unseen for `MONITOR_RETIRE_DAYS` (7) become `retired`: excluded from counts unless `includeRetired=1`, and their Zabbix hosts are disabled; a target that reports again is re-enabled. Source failures log once per connection per 15 minutes and show their reason on the dashboard.
+
+The standalone `monitor-collector` compose service now needs the `standalone-collector` profile; do not run it next to the backend collector.

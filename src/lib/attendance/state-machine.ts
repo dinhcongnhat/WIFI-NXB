@@ -219,7 +219,9 @@ export function evaluateRegistrationState(
   // =========================================================================
   // Hold a bounded roaming gap without refreshing the last real observation.
   const lastObservation=currentState.lastSeenAt?new Date(currentState.lastSeenAt).getTime():NaN;
-  if(targetSsid.trim()==='WIFI PHÒNG HỌP'&&currentState.status==='PRESENT'&&!observedClient&&Number.isFinite(lastObservation)&&lastObservation<=now.getTime()&&now.getTime()-lastObservation<60000){
+  // Only a client previously observed on a room AP can be roaming; a pre-start
+  // registration that never associated must not receive held presence.
+  if(targetSsid.trim()==='WIFI PHÒNG HỌP'&&currentState.status==='PRESENT'&&!!currentState.currentApMac&&!observedClient&&Number.isFinite(lastObservation)&&lastObservation<=now.getTime()&&now.getTime()-lastObservation<60000){
     return {registrationId:currentState.id,newStatus:'PRESENT',currentApMac:currentState.currentApMac,lastSeenAt:currentState.lastSeenAt,absentStartedAt:null,
       consecutiveMissCount:currentState.consecutiveMissCount+1,deltaPresentSeconds:0,deltaAbsentSeconds:0,deltaUnknownSeconds:0,newWarningCount:currentState.warningCount,logEvents:[]};
   }
@@ -243,10 +245,13 @@ export function evaluateRegistrationState(
     if (!currentState.currentApMac && currentState.createdAt && new Date(currentState.createdAt).getTime() < lastSeenMs) {
       // Early pre-start check-in that never appeared on the AP when the meeting started
       absentStarted = new Date(lastSeenMs);
-    } else if (mergedBreaks.length) {
+    } else {
       // Attendee disconnected during a break and remained offline after the break ended
       const endedBreak = mergedBreaks.find(([, be]) => lastSeenMs <= be && be <= now.getTime());
       if (endedBreak) absentStarted = new Date(endedBreak[1]);
+      // After the bounded roaming hold, the absence began at the last real AP
+      // observation, not at the tick that confirmed it.
+      else if (targetSsid.trim()==='WIFI PHÒNG HỌP' && currentState.currentApMac && lastSeenMs <= now.getTime()) absentStarted = new Date(lastSeenMs);
     }
   }
 

@@ -6,6 +6,7 @@ import {prisma} from '@/lib/prisma';
 import {redis} from '@/lib/redis';
 import {resolveConnection} from '@/lib/network/connections';
 import {configuredHotspotSites,controllerRows,hotspotClient,hotspotPortalReady,readHotspotWlans} from '@/lib/network/campaign-hotspot';
+import {isGatewaySsid} from '@/lib/network/hotspot-gateway';
 import {runMeetingAccessCleanupTick} from './meeting-access-cleanup';
 import {runMeetingAccessRenewalTick} from './meeting-access-renewal';
 import {readMeetingSettings,MEETING_ROOM_APS,MEETING_SUPPRESSED_APS,MEETING_ROOM_SSID,MEETING_DAILY_SSID} from './meeting-settings';
@@ -23,7 +24,7 @@ export function registerMeetingWifiAdapter(factory:NonNullable<typeof adapterFac
 /** Only fresh AP-reported operational VAPs can confirm that controller provisioning reached both room APs. */
 export function roomBroadcastObserved(devices:Record<string,unknown>[],meetingWlanId:string,dailyWlanId:string):boolean{
  const live=(mac:string)=>{const matches=devices.filter(d=>String(d.mac).toLowerCase()===mac);return matches.length===1&&matches[0].state===1&&Number.isFinite(matches[0].last_seen)&&Number(matches[0].last_seen)*1000>=Date.now()-120000&&Number(matches[0].last_seen)*1000<=Date.now()+5000&&Array.isArray(matches[0].vap_table)?matches[0]:null;};
- return MEETING_ROOM_APS.every(ap=>{const d=live(ap.mac);return d&&(d.vap_table as any[]).some(v=>v.wlanconf_id===meetingWlanId&&v.is_guest===true&&v.up===true&&v.state==='RUN');})&&MEETING_SUPPRESSED_APS.every(ap=>{const d=live(ap.mac);return d&&(d.vap_table as any[]).filter(v=>(v.wlanconf_id??v.id)===dailyWlanId).every(v=>v.up===false&&v.state!=='RUN');});
+ return MEETING_ROOM_APS.every(ap=>{const d=live(ap.mac);return d&&(d.vap_table as any[]).some(v=>v.wlanconf_id===meetingWlanId&&(isGatewaySsid(MEETING_ROOM_SSID)?v.is_guest!==true:v.is_guest===true)&&v.up===true&&v.state==='RUN');})&&MEETING_SUPPRESSED_APS.every(ap=>{const d=live(ap.mac);return d&&(d.vap_table as any[]).filter(v=>(v.wlanconf_id??v.id)===dailyWlanId).every(v=>v.up===false&&v.state!=='RUN');});
 }
 export async function runMeetingWifiTick(){
  if(process.env.APP_SERVER_MODE!=='backend'||process.env.CAMPAIGN_HOTSPOT_ENABLED!=='true')return;
@@ -61,7 +62,9 @@ export async function runMeetingWifiTick(){
     adapter.validate=async()=>{
      const currentWlans=await readHotspotWlans(client),currentMeeting=currentWlans.find(w=>w._id===meeting[0]._id);
      const portalOwnership=parseHotspotOwnership((await prisma.systemSetting.findUnique({where:{key:hotspotOwnershipKey(connection.id,site)}}))?.value);
-     if(currentMeeting?.is_guest!==true||!(await hotspotPortalReady(client))||!portalOwnership?.wlans.some(w=>w.wlanId===meeting[0]._id))throw new Error('Đang chờ cổng WiFi riêng của hệ thống sẵn sàng trước khi phát mạng phòng họp.');
+     // MikroTik Hotspot room SSID: the router gates it, so the UniFi guest portal must stay OFF.
+     if(isGatewaySsid(MEETING_ROOM_SSID)){if(currentMeeting?.is_guest!==false)throw new Error('WIFI PHÒNG HỌP chạy qua MikroTik Hotspot: phải tắt UniFi guest portal (is_guest=false) trước khi phát.');}
+     else if(currentMeeting?.is_guest!==true||!(await hotspotPortalReady(client))||!portalOwnership?.wlans.some(w=>w.wlanId===meeting[0]._id))throw new Error('Đang chờ cổng WiFi riêng của hệ thống sẵn sàng trước khi phát mạng phòng họp.');
      await validate();
     };
     await reconcileMeetingWifi({owners,previous,adapter,assertLease,save:async value=>{await assertLease();journalPhase=value?.phase;if(!value){endedMeetingIds=Array.from(new Set([...endedMeetingIds,...(previous?.consentOwners??previous?.owners??[])]));if(endedMeetingIds.length){const value={version:1,meetingIds:endedMeetingIds};await prisma.systemSetting.upsert({where:{key:cleanupKey},create:{key:cleanupKey,value},update:{value}});}await prisma.systemSetting.delete({where:{key}});return;}const json=value as unknown as Prisma.InputJsonValue;await prisma.systemSetting.upsert({where:{key},create:{key,value:json},update:{value:json}});}});

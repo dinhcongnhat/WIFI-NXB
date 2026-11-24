@@ -27,6 +27,14 @@ describe('Portal transport identity',()=>{
   for(const leases of [[],[lease,lease],[{...lease,'active-mac-address':'02:ff:ff:ff:ff:ff'}],[{...lease,status:'waiting'}],[{...lease,disabled:'true'}],[{...lease,'active-server':'other'}]])await expect(assertPortalRequestSource(request(),mac,{env,readLeases:async()=>leases})).rejects.toMatchObject({status:403});
   await expect(assertPortalRequestSource(request(),'unknown',{env,readLeases:async()=>[lease]})).rejects.toMatchObject({status:403});
  });
+ it('accepts a listed second DHCP server (meeting VLAN) and an old lease for the same MAC on the other server',async()=>{
+  const multi={...env,CAPPORT_CLIENT_CIDRS:'192.168.0.0/22,192.168.11.0/24',CAPPORT_DHCP_SERVER:'guest, dhcp-meeting'};
+  const vlan={...lease,'active-address':'192.168.11.20',address:'192.168.11.20','active-server':'dhcp-meeting'},old={...lease,'active-address':'192.168.2.50',address:'192.168.2.50'};
+  const req=request({'x-portal-client-ip':'192.168.11.20'});
+  expect(await assertPortalRequestSource(req,mac,{env:multi,readLeases:async()=>[vlan,old]})).toBe('192.168.11.20');
+  await expect(assertPortalRequestSource(req,mac,{env:multi,readLeases:async()=>[vlan,{...vlan,'active-address':'192.168.11.21',address:'192.168.11.21'}]})).rejects.toMatchObject({status:403});
+  await expect(assertPortalRequestSource(req,mac,{env:{...multi,CAPPORT_DHCP_SERVER:'guest'},readLeases:async()=>[vlan]})).rejects.toMatchObject({status:403});
+ });
  it('permits same-IP roaming and old-page requests with a current lease without binding to an old AP or trusting prior authorization',async()=>{
   for(const path of ['/api/portal','/api/connect?portalSessionId=old','/api/login']){
    const req=new Request('https://wifi.nxbctqg.net'+path,{headers:request().headers});

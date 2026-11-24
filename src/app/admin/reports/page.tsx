@@ -36,6 +36,7 @@ import {
   Radio,
   SlidersHorizontal,
 } from 'lucide-react';
+import { PageHeader } from "@/components/ui/operations";
 
 echarts.use([
   LineChart,
@@ -246,17 +247,17 @@ export default function ReportsPage() {
       },
       legend: {
         top: 0,
-        textStyle: { color: textCol, fontSize: 11 },
+        textStyle: { color: textCol, fontSize: 12 },
       },
       xAxis: {
         type: 'category',
         data: data.charts.dailyGrowth.map((d: { label: string }) => d.label),
         axisLine: { lineStyle: { color: isDark ? '#334155' : '#e2e8f0' } },
-        axisLabel: { color: textCol, fontSize: 11 },
+        axisLabel: { color: textCol, fontSize: 12 },
       },
       yAxis: {
         type: 'value',
-        axisLabel: { color: textCol, fontSize: 11 },
+        axisLabel: { color: textCol, fontSize: 12 },
         splitLine: { lineStyle: { color: splitLineCol } },
       },
       series: [
@@ -303,11 +304,11 @@ export default function ReportsPage() {
         type: 'category',
         data: data.charts.hourlyActivity.map((h: { label: string }) => h.label),
         axisLine: { lineStyle: { color: isDark ? '#334155' : '#e2e8f0' } },
-        axisLabel: { color: textCol, fontSize: 10, interval: 2 },
+        axisLabel: { color: textCol, fontSize: 12, interval: 2 },
       },
       yAxis: {
         type: 'value',
-        axisLabel: { color: textCol, fontSize: 11 },
+        axisLabel: { color: textCol, fontSize: 12 },
         splitLine: { lineStyle: { color: splitLineCol } },
       },
       series: [
@@ -343,7 +344,7 @@ export default function ReportsPage() {
       },
       legend: {
         bottom: 0,
-        textStyle: { color: textCol, fontSize: 11 },
+        textStyle: { color: textCol, fontSize: 12 },
       },
       series: [
         {
@@ -391,38 +392,31 @@ export default function ReportsPage() {
 
   return (
     <div className="space-y-6 text-slate-800 dark:text-slate-100 animate-fade-in">
-      {/* 1. STANDARDIZED PAGE HEADING */}
-      <div className="admin-page-heading">
-        <div>
-          <h1>Báo cáo & Thống kê Vận hành</h1>
-          <p>
-            Tổng hợp dữ liệu thực tế từ chiến dịch WiFi Marketing, điểm danh cuộc họp đại biểu và hạ tầng mạng NXB
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            onClick={() => setExportModalOpen(true)}
-            className="admin-button admin-button-primary flex items-center gap-2 text-xs font-semibold shadow-xs"
-            title="Cấu hình xuất báo cáo Excel (.xlsx)"
-          >
-            <FileSpreadsheet size={15} />
-            <span>Xuất Excel</span>
-            <span className="rounded bg-blue-700/80 px-1.5 py-0.5 text-[10px] font-mono">
-              .XLSX
-            </span>
-          </button>
-
-          <button
-            onClick={fetchReports}
-            disabled={loading}
-            className="admin-button flex items-center gap-2 text-xs"
-          >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-            <span>Làm mới</span>
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Báo cáo"
+        title="Báo cáo & Thống kê Vận hành"
+        description="Số liệu chiến dịch WiFi, điểm danh họp và hạ tầng mạng."
+        actions={
+          <>
+            <button
+              onClick={() => setExportModalOpen(true)}
+              className="ui-btn ui-btn-primary"
+              title="Cấu hình xuất báo cáo Excel (.xlsx)"
+            >
+              <FileSpreadsheet size={16} />
+              <span>Xuất Excel</span>
+            </button>
+            <button
+              onClick={fetchReports}
+              disabled={loading}
+              className="ui-btn"
+            >
+              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+              <span>Làm mới</span>
+            </button>
+          </>
+        }
+      />
 
       {/* 2. ERROR BANNER */}
       {error && (
@@ -485,7 +479,7 @@ export default function ReportsPage() {
                     setCustomRange(false);
                     setDateRange('30');
                   }}
-                  className="rounded-md bg-slate-200 px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200"
+                  className="rounded-md bg-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200"
                 >
                   Đặt lại
                 </button>
@@ -793,7 +787,7 @@ export default function ReportsPage() {
                         <td>
                           <Link
                             href={`/admin/attendance/${m.id}`}
-                            className="inline-flex items-center gap-1 rounded bg-blue-50 dark:bg-blue-900/40 px-2 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100"
+                            className="inline-flex items-center gap-1 rounded bg-blue-50 dark:bg-blue-900/40 px-2 py-1 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100"
                           >
                             Vào phòng <ExternalLink size={11} />
                           </Link>
@@ -898,7 +892,7 @@ export default function ReportsPage() {
                             setCampaignFilter(c.id);
                             setActiveTab('logs');
                           }}
-                          className="rounded border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          className="rounded border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                           title="Xem nhật ký của chiến dịch"
                         >
                           Nhật ký
@@ -1241,7 +1235,7 @@ export default function ReportsPage() {
                     📑 Sổ tay Thống kê Toàn diện (Workbook Đa Sheet)
                   </option>
                 </select>
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-xs text-slate-500">
                   File Excel được tạo đúng chuẩn cơ quan: Tiêu đề NXB Sự Thật, bảng biểu zebra striping, định dạng số/ngày và công thức tổng cộng.
                 </p>
               </div>

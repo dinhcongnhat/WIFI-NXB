@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { RefreshCw, Search, ToggleLeft, ToggleRight, Cable } from 'lucide-react';
 import type { MikrotikInterface } from '@/types/mikrotik';
+import { PageHeader } from '@/components/ui/operations';
 
 function formatBytes(value?: number): string {
   if (!value || value <= 0) return '0 B';
@@ -85,20 +86,19 @@ export default function MikrotikInterfacesPage() {
 
   return (
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">MikroTik Interfaces</h1>
-          <p className="text-slate-500 text-sm mt-1">Bật/tắt và theo dõi traffic interface</p>
-        </div>
-        <button
+      <PageHeader
+        eyebrow="MikroTik · Hạ tầng"
+        title="Cổng kết nối"
+        description="Bật, tắt cổng và theo dõi lưu lượng."
+        actions={<><button
           onClick={() => void fetchInterfaces()}
           disabled={loading}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60"
+          className="ui-btn ui-btn-primary"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           Làm mới
-        </button>
-      </div>
+        </button></>}
+      />
 
       <div className="bg-white rounded-xl border border-slate-200 p-4 mb-6">
         <div className="relative">
@@ -137,7 +137,7 @@ export default function MikrotikInterfacesPage() {
                 return (
                   <tr key={item.id || item.name} className="hover:bg-slate-50">
                     <td className="px-5 py-3">
-                      <div className="flex items-center gap-3"><DeviceIcon device={{ type: "interface", name: item.name, meta: { provider: "mikrotik", interfaceType: item.type } }} size={36} fallback={<Cable className="h-8 w-8 text-slate-500" />} /><p className="text-[15px] font-medium text-slate-900">{item.name}</p></div>
+                      <div className="flex items-center gap-3"><DeviceIcon device={{ type: "interface", name: item.name, meta: { provider: "mikrotik", interfaceType: item.type } }} size={36} fallback={<Cable className="h-8 w-8 text-slate-500" />} /><p className="text-base font-medium text-slate-900">{item.name}</p></div>
                       {item.comment && <p className="text-xs text-slate-500">{item.comment}</p>}
                     </td>
                     <td className="px-5 py-3 text-sm text-slate-600">{item.type || '-'}</td>
@@ -147,7 +147,7 @@ export default function MikrotikInterfacesPage() {
                     <td className="px-5 py-3 text-sm text-slate-600">{item.txByte != null ? formatBytes(item.txByte) : '—'}</td>
                     <td className="px-5 py-3 text-sm">
                       <span className={`px-2 py-1 rounded-full text-xs font-medium ${running ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>
-                        {running ? 'RUNNING' : item.disabled ? 'DISABLED' : 'DOWN'}
+                        {running ? 'Đang chạy' : item.disabled ? 'Đã tắt' : 'Mất liên kết'}
                       </span>
                     </td>
                     <td className="px-5 py-3">

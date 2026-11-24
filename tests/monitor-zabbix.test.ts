@@ -409,3 +409,23 @@ it('requests expanded trigger expressions so unchanged triggers are not rewritte
  expect(calls.find(c=>c.method==='trigger.get').params.expandExpression).toBe(true);
  expect(calls.filter(c=>c.method==='trigger.update')).toHaveLength(0);
 });
+
+describe('portal API and service triggers',()=>{
+ it('creates sustained p95, 5xx-with-traffic and service response triggers only for observed items',async()=>{
+  const triggers:any[]=[];const client=new ZabbixClient('http://local','token',async(_url,request)=>{const {method,params}=JSON.parse(String(request?.body));if(method==='trigger.create')triggers.push(params);return reply(method==='trigger.get'?[]:{triggerids:['1']});});
+  const keys=['http.latency.p95.ms','http.5xx.percent','http.rpm','response.ms'];
+  await client.ensureTriggers('1','wifi.api.captive',keys.map(key=>({key_:key,itemid:key,name:key,value_type:'0'})));
+  expect(triggers.find(t=>t.priority===2&&t.expression.includes('/http.latency.p95.ms,5m)>2000'))).toBeTruthy();
+  expect(triggers.find(t=>t.priority===4&&t.expression.includes('/http.latency.p95.ms,5m)>5000'))).toBeTruthy();
+  expect(triggers.find(t=>t.expression.includes('/http.5xx.percent,5m)>5')&&t.expression.includes('/http.rpm,5m)>=5'))).toBeTruthy();
+  expect(triggers.find(t=>t.expression.includes('avg(/wifi.api.captive/response.ms,5m)>1000'))).toBeTruthy();
+  const none:any[]=[];const quiet=new ZabbixClient('http://local','token',async(_url,request)=>{const {method,params}=JSON.parse(String(request?.body));if(method==='trigger.create')none.push(params);return reply(method==='trigger.get'?[]:{triggerids:['1']});});
+  await quiet.ensureTriggers('1','x',[{key_:'cpu.percent',itemid:'1',name:'cpu',value_type:'0'}]);
+  expect(none.some(t=>/http|response/.test(t.expression))).toBe(false);
+ });
+ it('disables a retired host so its nodata trigger stops firing',async()=>{
+  const calls:any[]=[];const client=new ZabbixClient('http://local','token',async(_url,request)=>{calls.push(JSON.parse(String(request?.body)));return reply({hostids:['9']});});
+  await client.disableHost('9');
+  expect(calls[0]).toMatchObject({method:'host.update',params:{hostid:'9',status:1}});
+ });
+});

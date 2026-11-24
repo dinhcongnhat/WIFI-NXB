@@ -9,6 +9,7 @@ import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { createDocument } from '@/lib/template-document';
 import PresetGallery from '@/components/templates/PresetGallery';
+import { PageHeader } from '@/components/ui/operations';
 
 export default function NewTemplatePage() {
   const router = useRouter();
@@ -44,18 +45,8 @@ export default function NewTemplatePage() {
     <div
       className="max-w-7xl"
     >
-      <div className="flex items-center gap-3 mb-6">
-        <Link
-          href="/admin/templates"
-          className="p-2 rounded-lg hover:bg-slate-100 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5 text-slate-600" />
-        </Link>
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Tạo mẫu mới</h1>
-          <p className="text-slate-500 text-sm mt-1">Tạo mẫu trang chào WiFi mới</p>
-        </div>
-      </div>
+      <Link href="/admin/templates" className="mb-3 inline-flex items-center gap-1.5 text-sm text-ink-500 hover:text-ink-900"><ArrowLeft className="h-4 w-4" />Danh sách mẫu</Link>
+      <PageHeader eyebrow="Mẫu giao diện" title="Tạo mẫu mới" description="Tạo mẫu trang chào WiFi mới" />
 
       <PresetGallery templateName={name} />
 

@@ -2,6 +2,13 @@
   "name": "wifimarketing",
   "version": "1.0.0",
   "private": true,
+  "browserslist": [
+    "chrome >= 64",
+    "edge >= 79",
+    "firefox >= 67",
+    "safari >= 14",
+    "ios_saf >= 14"
+  ],
   "scripts": {
     "dev": "npm run dev:frontend",
     "dev:frontend": "APP_SERVER_MODE=frontend PORT=3000 next dev --webpack -H 0.0.0.0",
@@ -11,7 +18,7 @@
     "start:frontend": "APP_SERVER_MODE=frontend PORT=3000 next start -H 127.0.0.1",
     "start:backend": "APP_SERVER_MODE=backend PORT=3001 next start -H 127.0.0.1",
     "start:all": "sh -c 'npm run start:backend & npm run start:frontend'",
-    "lint": "npm run typecheck && npm run lint:colors",
+    "lint": "npm run typecheck && npm run lint:colors && npm run lint:ui",
     "test": "vitest run",
     "db:push": "prisma db push",
     "db:generate": "prisma generate",
@@ -25,6 +32,7 @@
     "network:key": "node scripts/network-key.mjs",
     "network:migrate": "node scripts/network-migrate.mjs",
     "lint:colors": "node scripts/lint-colors.mjs",
+    "lint:ui": "node scripts/lint-ui.mjs",
     "typecheck": "tsc --noEmit",
     "media:worker": "tsx scripts/media-worker.ts"
   },

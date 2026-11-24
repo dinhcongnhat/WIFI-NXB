@@ -61,7 +61,7 @@ export default function AdminSidebar({ open, onClose }: Props) {
       <div className="admin-sidebar-brand">
         <Link href="/admin" onClick={onClose} className="admin-brand-link">
           <Image src="/logo.png" alt="" width={36} height={36} priority />
-          <span><strong>WiFi Marketing</strong><small>Hệ thống quản trị</small></span>
+          <span><strong>WiFi Marketing</strong><small>Quản trị mạng và truy cập</small></span>
         </Link>
         <button ref={closeButton} onClick={onClose} className="admin-icon-button admin-mobile-only" aria-label="Đóng trình đơn"><X /></button>
       </div>

@@ -17,6 +17,7 @@ import {
   Gauge,
   Save,
 } from 'lucide-react';
+import { PageHeader } from '@/components/ui/operations';
 
 interface HealthMetric {
   name: string;
@@ -158,20 +159,19 @@ export default function UnifiSettingsPage() {
   return (
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Cấu hình</h1>
-          <p className="text-slate-500 text-sm mt-1">Cài đặt hệ thống UniFi</p>
-        </div>
-        <button
+      <PageHeader
+        eyebrow="UniFi · Cấu hình"
+        title="Cấu hình UniFi"
+        description="Kết nối controller và tham số portal."
+        actions={<><button
           onClick={fetchData}
           disabled={loading}
-          className="flex items-center gap-2 px-4 py-2 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors text-sm"
+          className="ui-btn"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           Làm mới
-        </button>
-      </div>
+        </button></>}
+      />
 
       {/* Connection Info */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
@@ -334,14 +334,14 @@ export default function UnifiSettingsPage() {
             </label>
           </div>
 
-          <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Controller auto-upgrade, controller reboot, global DNS and NTP are unavailable through the configured adapter. Configure device LED and firmware actions on the Devices page.</p>
+          <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Bộ kết nối hiện tại không hỗ trợ tự nâng cấp, khởi động lại controller, DNS và NTP toàn cục. Đèn LED và firmware chỉnh ở trang Thiết bị.</p>
         </div>
 
         <div className="mt-6 pt-6 border-t border-slate-200">
           <button
             onClick={handleSaveSettings}
             disabled={saving}
-            className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+            className="ui-btn ui-btn-primary"
           >
             <Save className="w-4 h-4" />
             {saving ? 'Đang lưu...' : 'Lưu cài đặt'}
