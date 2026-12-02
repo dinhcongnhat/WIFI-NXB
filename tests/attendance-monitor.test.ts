@@ -1,9 +1,15 @@
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
-const m=vi.hoisted(()=>({clients:vi.fn(),devices:vi.fn(),login:vi.fn(),siteRequest:vi.fn(),unauthorize:vi.fn(),kick:vi.fn(),db:{} as any,redis:{get:vi.fn(),set:vi.fn(),publish:vi.fn()}}));
+const m=vi.hoisted(()=>({roomSettings:vi.fn(),readAp:vi.fn(),clients:vi.fn(),devices:vi.fn(),login:vi.fn(),siteRequest:vi.fn(),unauthorize:vi.fn(),kick:vi.fn(),db:{} as any,redis:{get:vi.fn(),set:vi.fn(),publish:vi.fn()}}));
 vi.mock('../src/lib/prisma',()=>({prisma:new Proxy({},{get:(_,key)=>m.db[key]})}));
 vi.mock('../src/lib/redis',()=>({redis:m.redis}));
 vi.mock('../src/lib/settings',()=>({getUnifiConfig:async()=>({controllerUrl:'https://controller.test',username:'test',password:'test',site:'default'})}));
 vi.mock('../src/lib/unifi',()=>({UnifiClient:class{login=m.login;getClients=m.clients;getDevices=m.devices;siteRequest=m.siteRequest;unauthorizeGuest=m.unauthorize;kickClient=m.kick;}}));
+vi.mock('../src/lib/network/connections',()=>({resolveConnection:async()=>({id:'test'})}));
+vi.mock('../src/lib/network/campaign-hotspot',()=>({
+ hotspotClient:()=>({siteRequest:m.roomSettings}),
+ controllerRows:(response:any)=>response.data,
+}));
+vi.mock('../src/lib/network/ap-ssh',()=>({readManagedApAttendanceStations:m.readAp}));
 import {runAttendanceMonitorTick} from '../src/lib/attendance/monitor';
 import {attendanceDurations,observedClients} from '../src/lib/attendance/observations';
 const now=new Date('2026-10-28T17:30:00Z');
@@ -62,6 +68,113 @@ describe('controller-driven attendance monitor',()=>{
    expect(m.unauthorize).toHaveBeenCalledWith(mac);
    expect(m.kick).toHaveBeenCalledWith(mac);
   });
+});
+describe('room attendance at the scheduled start', () => {
+ const start = new Date('2026-12-02T14:00:00+07:00');
+ const mac = 'aa:bb:cc:dd:ee:ff';
+ const ap = 'a4:f8:ff:32:b4:b7';
+ const ssid = 'WIFI PHÒNG HỌP';
+ const seconds = start.getTime()/1000;
+ const station = {mac, ap_mac:ap, essid:ssid, last_seen:seconds};
+ const device = (count:number) => ({mac:ap, name:'T11-2', state:1, last_seen:seconds,
+   vap_table:[{essid:ssid, up:true, state:'RUN', num_sta:count}]});
+ beforeEach(() => {
+   vi.setSystemTime(start);
+   Object.assign(session,{status:'READY',startTime:start,endTime:new Date(+start+3600000),ssid,targetApMacs:[ap]});
+   Object.assign(session.registrations[0],{status:'PRESENT',createdAt:new Date(+start-600000),
+     updatedAt:new Date(+start-600000),firstSeenAt:start,lastSeenAt:start,currentApMac:null,
+     intervals:[{id:'i',status:'PRESENT',joinedAt:start,leftAt:null}]});
+   m.devices.mockResolvedValue([device(1)]);
+   m.clients.mockResolvedValue([station]);
+   m.roomSettings.mockResolvedValue({data:[{key:'mgmt'}]});
+   m.readAp.mockRejectedValue(new Error('AP read timeout'));
+ });
+ it('classifies all 114 early registrations on the first tick, recording the AP for the 80 associated devices',async()=>{
+   const regs=Array.from({length:114},(_,i)=>({...session.registrations[0],id:String(i),
+     primaryMac:'aa:bb:cc:dd:ee:'+i.toString(16).padStart(2,'0'),
+     intervals:[{id:'early'+i,status:'PRESENT',joinedAt:start,leftAt:null}]}));
+   session.registrations=regs;
+   m.db.attendanceRegistration.update.mockImplementation(async({where,data}:any)=>Object.assign(regs[Number(where.id)],data));
+   m.db.attendanceInterval.update.mockImplementation(async({where,data}:any)=>({id:where.id,...data}));
+   m.db.attendanceInterval.create.mockImplementation(async({data}:any)=>({id:'next'+data.registrationId,...data}));
+   m.clients.mockResolvedValue(regs.slice(0,80).map(r=>({...station,mac:r.primaryMac})));
+   m.devices.mockResolvedValue([device(80)]);
+   vi.setSystemTime(new Date(+start-1000));
+   await runAttendanceMonitorTick();
+   expect(m.clients).not.toHaveBeenCalled();
+   vi.setSystemTime(start);
+   await runAttendanceMonitorTick();
+   expect(session.status).toBe('ACTIVE');
+   expect(regs.filter(r=>r.status==='PRESENT' && r.currentApMac===ap)).toHaveLength(80);
+   expect(regs.filter(r=>r.status==='TEMPORARY_ABSENT' && +r.absentStartedAt===+start)).toHaveLength(34);
+   expect(m.clients).toHaveBeenCalledTimes(1);
+   expect(m.readAp).toHaveBeenCalledTimes(1);
+   expect(m.unauthorize).not.toHaveBeenCalled();
+   expect(m.kick).not.toHaveBeenCalled();
+ });
+ it('still identifies a fresh client when management settings are unavailable and room totals are incomplete',async()=>{
+   m.roomSettings.mockRejectedValueOnce(new Error('unavailable'));
+   m.devices.mockResolvedValue([device(2)]);
+   await runAttendanceMonitorTick();
+   expect(session.registrations[0]).toMatchObject({status:'PRESENT',currentApMac:ap});
+   expect(m.readAp).not.toHaveBeenCalled();
+ });
+ it.each([
+   ['stale client',[{...station,last_seen:seconds-70}],device(1)],
+   ['missing client',[],device(1)],
+   ['stale AP with empty station list',[],{...device(0),last_seen:seconds-70}],
+   ['offline AP',[station],{...device(1),state:0}],
+   ['different WLAN',[{...station,essid:'Lobby'}],device(1)],
+ ] as const)('keeps incomplete evidence unknown (%s)',async(_label,clients,apInfo)=>{
+   m.devices.mockResolvedValue([apInfo]);
+   m.clients.mockResolvedValue(clients);
+   await runAttendanceMonitorTick();
+   expect(session.registrations[0]).toMatchObject({status:'UNKNOWN',currentApMac:null});
+ });
+ it('prefers a successful empty radio read when the Controller still lists the device',async()=>{
+   m.readAp.mockResolvedValueOnce([]);
+   await runAttendanceMonitorTick();
+   expect(session.registrations[0].status).toBe('TEMPORARY_ABSENT');
+ });
+ it('starts the absence clock at 14:00, warns after the configured 15 minutes and recovers on return',async()=>{
+   session.warningThresholdMinutes=15;
+   m.clients.mockResolvedValue([]);
+   m.devices.mockResolvedValue([device(0)]);
+   await runAttendanceMonitorTick();
+   expect(session.registrations[0]).toMatchObject({status:'TEMPORARY_ABSENT',absentStartedAt:start});
+   vi.setSystemTime(new Date(+start+15*60000));
+   m.devices.mockResolvedValue([{...device(0),last_seen:seconds+900}]);
+   await runAttendanceMonitorTick();
+   expect(session.registrations[0]).toMatchObject({status:'ALERT_ABSENT',warningCount:1});
+   vi.setSystemTime(new Date(+start+901000));
+   m.devices.mockResolvedValue([{...device(1),last_seen:seconds+901}]);
+   m.clients.mockResolvedValue([{...station,last_seen:seconds+901}]);
+   await runAttendanceMonitorTick();
+   expect(session.registrations[0]).toMatchObject({status:'PRESENT',currentApMac:ap,absentStartedAt:null});
+ });
+ it('confirms an individual on a readable AP even if the other AP is offline',async()=>{
+   session.targetApMacs.push('aa:bb:cc:00:00:99');
+   m.readAp.mockResolvedValueOnce([station]);
+   await runAttendanceMonitorTick();
+   expect(session.registrations[0]).toMatchObject({status:'PRESENT',currentApMac:ap});
+ });
+ it('shows the correct AP health message when client totals do not match',async()=>{
+   m.devices.mockResolvedValue([device(2)]);
+   m.clients.mockResolvedValue([]);
+   await runAttendanceMonitorTick();
+   const [,json]=m.redis.set.mock.calls.find(([key])=>key==='attendance:sync:meeting')!;
+   expect(JSON.parse(json)).toMatchObject({healthy:false,message:expect.stringContaining('AP phòng họp đang trực tuyến')});
+ });
+ it('does not treat a report from before a confirmed departure as a return',async()=>{
+   m.readAp.mockResolvedValueOnce([]);
+   await runAttendanceMonitorTick();
+   vi.setSystemTime(new Date(+start+5000));
+   await runAttendanceMonitorTick();
+   expect(session.registrations[0].status).toBe('TEMPORARY_ABSENT');
+   m.clients.mockResolvedValue([{...station,last_seen:seconds+5}]);
+   await runAttendanceMonitorTick();
+   expect(session.registrations[0]).toMatchObject({status:'PRESENT',currentApMac:ap});
+ });
 });
 describe('observation accounting',()=>{
  it('maps official uplink device IDs and excludes explicitly disconnected or wired clients',()=>{

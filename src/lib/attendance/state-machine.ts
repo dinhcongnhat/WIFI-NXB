@@ -6,6 +6,7 @@ import {
 } from '@/types/attendance';
 
 export interface ObservedClient {
+  reportedAt?: Date; // Source timestamp for a Controller fallback observation.
   mac: string;
   ip?: string;
   apMac?: string;
@@ -139,7 +140,7 @@ export function evaluateRegistrationState(
         registrationId: currentState.id,
         newStatus: 'ALERT_ABSENT',
         currentApMac: apMac,
-        lastSeenAt: now,
+        lastSeenAt: observedClient.reportedAt ?? now,
         absentStartedAt: currentState.absentStartedAt,
         consecutiveMissCount: currentState.consecutiveMissCount,
         deltaPresentSeconds: 0,
@@ -200,7 +201,7 @@ export function evaluateRegistrationState(
       registrationId: currentState.id,
       newStatus,
       currentApMac: apMac,
-      lastSeenAt: now,
+      lastSeenAt: observedClient.reportedAt ?? now,
       absentStartedAt: null, // Reset absent timer
       consecutiveMissCount: 0, // Reset miss counter
       deltaPresentSeconds: 10,

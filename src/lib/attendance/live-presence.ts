@@ -3,29 +3,95 @@ import {hotspotClient,controllerRows} from '@/lib/network/campaign-hotspot';
 import {readManagedApAttendanceStations} from '@/lib/network/ap-ssh';
 import {isGatewaySsid} from '@/lib/network/hotspot-gateway';
 import {observedClients,normalizedMac,onlineAccessPoint} from './observations';
+import type {ObservedClient} from './state-machine';
 
-/** AP association across either room AP overrides lagging Controller client informs. */
-export async function readRoomAttendancePresence(input:{site:string;ssid:string;targets:string[];devices:any[];clients:any[]}) {
- const connection=await resolveConnection('UNIFI');
- const controller=hotspotClient(connection,input.site);
- const settings=controllerRows(await controller.siteRequest('get/setting'));
- const mgmt=settings.filter(s=>s.key==='mgmt');
- if(mgmt.length!==1)throw Error('Attendance SSH configuration unavailable');
- const healthyAps=new Set<string>();
- const reads=await Promise.allSettled(input.targets.map(async mac=>{
-  const matches=input.devices.filter(d=>normalizedMac(d.mac)===mac&&onlineAccessPoint(d));
-  if(matches.length!==1)throw Error('Attendance AP unavailable');
-  const ap=matches[0];
-  const rows=await readManagedApAttendanceStations({connectionId:connection.id,site:input.site,apMac:mac,host:ap.ip||ap.ipAddress,
-   username:String(mgmt[0].x_ssh_username??mgmt[0].ssh_username??''),password:String(mgmt[0].x_ssh_password??mgmt[0].ssh_password??''),
-   requirePinned:true,deadlineMs:6000,ssid:input.ssid,controllerVaps:ap.vap_table,gateway:isGatewaySsid(input.ssid)});
-  healthyAps.add(mac);return rows;
- }));
- const direct=reads.flatMap(r=>r.status==='fulfilled'?r.value:[]);
- // Room presence must come from a fresh AP station read. A stale Controller
- // row from an unreadable room AP cannot prove reconnection or reset an absence.
- const controllerRowsKept=input.clients.filter(c=>!(String(c.ssid??c.essid??'').trim()===input.ssid&&input.targets.includes(normalizedMac(c.apMac??c.ap_mac))));
- const merged=new Map(observedClients(controllerRowsKept,input.devices).map(c=>[c.mac,c]));
- for(const row of observedClients(direct,input.devices))merged.set(row.mac,row);
- return {clients:[...merged.values()],healthy:healthyAps.size===input.targets.length};
+interface RoomSnapshot {
+  site: string;
+  ssid: string;
+  targets: string[];
+  devices: any[];
+  clients: any[];
+  sampledAt: Date;
+}
+
+const maxControllerReportAgeMs = 60_000;
+
+function freshReport(seconds: unknown, sampledAt: Date) {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return false;
+  const age = sampledAt.getTime() - seconds * 1000;
+  return age >= 0 && age <= maxControllerReportAgeMs;
+}
+
+// A recent station report proves its own association. To infer absence we
+// also need the client list to account for every station on the room radios.
+function controllerPresence(input: RoomSnapshot, ap: any) {
+  const clients = new Map<string, ObservedClient>();
+  let allRowsFresh = true;
+  for (const raw of input.clients) {
+    const [row] = observedClients([raw], input.devices);
+    if (!row || row.apMac !== normalizedMac(ap.mac) || row.ssid !== input.ssid) continue;
+    const seen = raw.lastSeen ?? raw.last_seen;
+    if (!freshReport(seen, input.sampledAt)) {
+      allRowsFresh = false;
+      continue;
+    }
+    if (clients.has(row.mac)) allRowsFresh = false;
+    clients.set(row.mac, {...row, reportedAt: new Date(seen * 1000)});
+  }
+  const vaps = Array.isArray(ap.vap_table) ? ap.vap_table.filter((v: any) => v?.essid === input.ssid) : [];
+  const running = vaps.filter((v: any) => v.up === true && v.state === 'RUN');
+  const complete = freshReport(ap.last_seen ?? ap.lastSeen, input.sampledAt) && allRowsFresh &&
+    running.length > 0 && vaps.every((v: any) => running.includes(v) || (v.up === false && v.state !== 'RUN')) &&
+    running.every((v: any) => Number.isSafeInteger(v.num_sta) && v.num_sta >= 0) &&
+    running.reduce((sum: number, v: any) => sum + v.num_sta, 0) === clients.size;
+  return {clients: [...clients.values()], complete};
+}
+
+async function roomSshSettings(site: string) {
+  const connection = await resolveConnection('UNIFI');
+  const controller = hotspotClient(connection, site);
+  const settings = controllerRows(await controller.siteRequest('get/setting'));
+  const mgmt = settings.filter(s => s.key === 'mgmt');
+  if (mgmt.length !== 1) throw Error('Attendance SSH configuration unavailable');
+  return {
+    connectionId: connection.id,
+    username: String(mgmt[0].x_ssh_username ?? mgmt[0].ssh_username ?? ''),
+    password: String(mgmt[0].x_ssh_password ?? mgmt[0].ssh_password ?? ''),
+  };
+}
+
+export async function readRoomAttendancePresence(input: RoomSnapshot) {
+  const credentials = await roomSshSettings(input.site).catch(() => null);
+  const reads = await Promise.all(input.targets.map(async mac => {
+    const matches = input.devices.filter(d => normalizedMac(d.mac) === mac && onlineAccessPoint(d));
+    if (matches.length !== 1) return {clients: [], complete: false};
+    const ap = matches[0];
+    if (credentials) {
+      try {
+        const rows = await readManagedApAttendanceStations({
+          ...credentials, site: input.site, apMac: mac, host: ap.ip || ap.ipAddress,
+          requirePinned: true, deadlineMs: 6000, ssid: input.ssid,
+          controllerVaps: ap.vap_table, gateway: isGatewaySsid(input.ssid),
+        });
+        return {clients: observedClients(rows, input.devices), complete: true};
+      } catch {
+        // This AP may still be reporting to the Controller.
+      }
+    }
+    return controllerPresence(input, ap);
+  }));
+  const healthy = reads.every(read => read.complete);
+  const merged = new Map<string, ObservedClient>();
+  // Keep an observed departure to another WLAN/AP when room coverage is complete.
+  if (healthy) {
+    for (const row of observedClients(input.clients, input.devices)) {
+      if (row.ssid !== input.ssid || !input.targets.includes(row.apMac ?? '')) merged.set(row.mac, row);
+    }
+  }
+  // Merge older Controller reports first, then direct radio evidence. A
+  // roaming station can appear in both lists under different APs.
+  const roomClients = reads.flatMap(read => read.clients);
+  roomClients.sort((a, b) => (a.reportedAt?.getTime() ?? Number.MAX_SAFE_INTEGER) - (b.reportedAt?.getTime() ?? Number.MAX_SAFE_INTEGER));
+  for (const row of roomClients) merged.set(row.mac, row);
+  return {clients: [...merged.values()], healthy};
 }

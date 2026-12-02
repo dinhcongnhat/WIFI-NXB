@@ -53,8 +53,8 @@ async function monitorCycle():Promise<TickResult> {
     const targets=(Array.isArray(candidate.targetApMacs)?candidate.targetApMacs as string[]:[]).map(normalizedMac);
     let clients=observedClients(source.clients,devices),roomPresenceHealthy:boolean|undefined;
     if(candidate.ssid==='WIFI PHÒNG HỌP'&&targets.length>0&&targets.length<=2&&source.healthy){
-      try{const direct=await readRoomAttendancePresence({site:candidate.unifiSite||'default',ssid:candidate.ssid,targets,devices,clients:source.clients});clients=direct.clients;roomPresenceHealthy=direct.healthy;}
-      catch{roomPresenceHealthy=false;}
+      try{const direct=await readRoomAttendancePresence({site:candidate.unifiSite||'default',ssid:candidate.ssid,targets,devices,clients:source.clients,sampledAt:now});clients=direct.clients;roomPresenceHealthy=direct.healthy;}
+      catch{clients=[];roomPresenceHealthy=false;}
     }
     const byMac=new Map(clients.map(c=>[c.mac,c]));
     const targetAps=(targets.length?targets:devices.filter(d=>d.type==='uap' || d.type==='ap').map(d=>normalizedMac(d.mac))).map(mac=>{
@@ -78,16 +78,22 @@ async function monitorCycle():Promise<TickResult> {
       for(const reg of session.registrations) {
         // Never overwrite a registration/device swap submitted after this source snapshot.
         if(reg.updatedAt>now)continue;
-        const observed=byMac.get(normalizedMac(reg.primaryMac));
+        const roomClient=byMac.get(normalizedMac(reg.primaryMac));
+        const observed=roomClient?.reportedAt ? {...roomClient, reportedAt:new Date(Math.max(
+          roomClient.reportedAt.getTime(), session.startTime.getTime(), reg.lastSeenAt?.getTime() ?? 0,
+        ))} : roomClient;
         const knownAp=normalizedMac(observed?.apMac || reg.currentApMac);
-        const apHealthy=(roomPresenceHealthy!==false||!!observed) && (!observed || (!!observed.apMac && !!observed.ssid)) && source.healthy && online.size>0 && (targets.length===0 || (knownAp && targets.includes(knownAp)?online.has(knownAp):healthy));
+        const lastAbsence = reg.absentStartedAt?.getTime();
+        const predatesAbsence = roomClient?.reportedAt && lastAbsence != null &&
+          roomClient.reportedAt.getTime() <= Math.max(lastAbsence, reg.lastSeenAt?.getTime() ?? 0);
+        const apHealthy=!predatesAbsence && (roomPresenceHealthy!==false||!!observed) && (!observed || (!!observed.apMac && !!observed.ssid)) && source.healthy && online.size>0 && (targets.length===0 || (knownAp && targets.includes(knownAp)?online.has(knownAp):healthy));
         const clampedFirstSeen=reg.firstSeenAt
           ? new Date(Math.max(new Date(reg.firstSeenAt).getTime(),session.startTime.getTime()))
           : null;
         if(activeBreak){
           // During break time, do not penalize or disconnect attendees; only update durations excluding breaks.
           const intervals=[...reg.intervals];
-          const isMatchedOnTargetAp=!!observed && observed.ssid===session.ssid && (targets.length===0 || (observed.apMac && targets.includes(normalizedMac(observed.apMac))));
+          const isMatchedOnTargetAp=apHealthy && !!observed && observed.ssid===session.ssid && (targets.length===0 || (observed.apMac && targets.includes(normalizedMac(observed.apMac))));
           const open=intervals.find(i=>!i.leftAt);
           let newStatus=reg.status;
           let absentStartedAt=reg.absentStartedAt;
@@ -106,10 +112,10 @@ async function monitorCycle():Promise<TickResult> {
             intervals.push(await tx.attendanceInterval.create({data:{registrationId:reg.id,status:'PRESENT',joinedAt:cutoff,apMac:currentApMac}}));
             newStatus='PRESENT';
             absentStartedAt=null;
-            lastSeenAt=cutoff;
+            lastSeenAt=observed.reportedAt ?? cutoff;
           }else if(isMatchedOnTargetAp){
             currentApMac=observed.apMac || reg.currentApMac;
-            lastSeenAt=cutoff;
+            lastSeenAt=observed.reportedAt ?? cutoff;
           }
           const firstSeenAt=clampedFirstSeen || (newStatus==='PRESENT'?new Date(Math.max(cutoff.getTime(),session.startTime.getTime())):null);
           await tx.attendanceRegistration.update({where:{id:reg.id},data:{
@@ -223,7 +229,14 @@ async function monitorCycle():Promise<TickResult> {
         }
       }catch(error){console.warn('[attendance-monitor] Meeting access enforcement skipped because live evidence was incomplete',candidate.id,error instanceof Error?error.message:'Controller unavailable');}
     }
-    await writeAttendanceSync(candidate.id,{sampledAt:now.toISOString(),healthy,targetAps,message:healthy?'Đã nhận dữ liệu từ UniFi Controller.':source.healthy?'Một hoặc nhiều AP chưa xác nhận trực tuyến.':'Không kết nối được UniFi Controller; không tính thời gian này là vắng.'});
+    let message = 'Đã nhận dữ liệu từ UniFi Controller.';
+    if (!source.healthy) message = 'Không kết nối được UniFi Controller; không tính thời gian này là vắng.';
+    else if (!healthy) {
+      message = roomPresenceHealthy === false && targets.every(mac => online.has(mac))
+        ? 'AP phòng họp đang trực tuyến. Chưa đủ dữ liệu thiết bị để xác nhận tất cả đại biểu.'
+        : 'Một hoặc nhiều AP chưa xác nhận trực tuyến.';
+    }
+    await writeAttendanceSync(candidate.id,{sampledAt:now.toISOString(),healthy,targetAps,message});
     await broadcastSessionUpdate(candidate.id,{type:'TICK_UPDATE',sessionId:candidate.id,timestamp:now.toISOString()});
   }
   return result;
