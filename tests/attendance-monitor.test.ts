@@ -152,6 +152,33 @@ describe('room attendance at the scheduled start', () => {
    await runAttendanceMonitorTick();
    expect(session.registrations[0]).toMatchObject({status:'PRESENT',currentApMac:ap,absentStartedAt:null});
  });
+ it('counts a manually confirmed attendee through an outage and a confirmed WiFi departure until meeting end',async()=>{
+   const registration=session.registrations[0];
+   m.db.systemSetting.findUnique.mockImplementation(async({where}:any)=>
+     where.key==='attendance:manual-present:meeting' ? {value:{version:1,until:'SESSION_END',registrationIds:[registration.id]}} : null);
+   m.devices.mockResolvedValue([]);
+   await runAttendanceMonitorTick();
+   expect(registration).toMatchObject({status:'PRESENT',currentApMac:null,totalPresentSeconds:0});
+   vi.setSystemTime(new Date(+start+120000));
+   m.devices.mockResolvedValue([device(0)]);
+   m.clients.mockResolvedValue([]);
+   m.readAp.mockResolvedValue([]);
+   await runAttendanceMonitorTick();
+   expect(registration).toMatchObject({status:'PRESENT',currentApMac:null,totalPresentSeconds:120});
+   session.endTime=new Date(+start+180000);
+   vi.setSystemTime(new Date(+start+190000));
+   await runAttendanceMonitorTick();
+   expect(session.status).toBe('ENDED');
+   expect(registration.totalPresentSeconds).toBe(180);
+   expect(registration.intervals[0].leftAt).toEqual(session.endTime);
+ });
+ it('applies automatic attendance to a person outside the confirmed roster',async()=>{
+   m.db.systemSetting.findUnique.mockImplementation(async({where}:any)=>
+     where.key==='attendance:manual-present:meeting' ? {value:{version:1,until:'SESSION_END',registrationIds:['other']}} : null);
+   m.readAp.mockResolvedValue([]);
+   await runAttendanceMonitorTick();
+   expect(session.registrations[0].status).toBe('TEMPORARY_ABSENT');
+ });
  it('confirms an individual on a readable AP even if the other AP is offline',async()=>{
    session.targetApMacs.push('aa:bb:cc:00:00:99');
    m.readAp.mockResolvedValueOnce([station]);

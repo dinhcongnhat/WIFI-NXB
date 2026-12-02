@@ -71,6 +71,12 @@ async function monitorCycle():Promise<TickResult> {
         session.status='ACTIVE';
       }
       const settings=await readMeetingSettings(tx,session.id);
+      const manualSetting = await tx.systemSetting?.findUnique({
+        where: {key: `attendance:manual-present:${session.id}`}, select: {value: true},
+      });
+      const manual = manualSetting?.value as {version?: number; until?: string; registrationIds?: unknown} | null;
+      const manuallyPresent = new Set(manual?.version === 1 && manual.until === 'SESSION_END' && Array.isArray(manual.registrationIds)
+        ? manual.registrationIds : []);
       const breaks=settings.breaks || [];
       const ended=now>=session.endTime;
       const cutoff=ended?session.endTime:now;
@@ -90,6 +96,20 @@ async function monitorCycle():Promise<TickResult> {
         const clampedFirstSeen=reg.firstSeenAt
           ? new Date(Math.max(new Date(reg.firstSeenAt).getTime(),session.startTime.getTime()))
           : null;
+        // The administrative transaction opens a PRESENT interval and records
+        // the roster. Keep counting that interval until this meeting ends.
+        if (!ended && manuallyPresent.has(reg.id) && reg.status === 'PRESENT') {
+          const onRoomAp = apHealthy && observed?.ssid === session.ssid &&
+            !!observed.apMac && (!targets.length || targets.includes(observed.apMac));
+          await tx.attendanceRegistration.update({where:{id:reg.id},data:{
+            currentApMac: onRoomAp ? observed!.apMac : null,
+            currentRssi: onRoomAp ? observed!.rssi ?? null : null,
+            ...(onRoomAp ? {lastSeenAt: observed!.reportedAt ?? cutoff} : {}),
+            ...attendanceDurations(reg.intervals,clampedFirstSeen,cutoff,breaks,session.startTime),
+          }});
+          result.processedRegistrations++;
+          continue;
+        }
         if(activeBreak){
           // During break time, do not penalize or disconnect attendees; only update durations excluding breaks.
           const intervals=[...reg.intervals];
