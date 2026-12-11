@@ -176,40 +176,40 @@ export default function UnifiSettingsPage() {
       {/* Connection Info */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
         {/* Controller Info */}
-        <div className="bg-white rounded-xl border border-slate-200 p-6">
+        <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-6 min-w-0">
           <div className="flex items-center gap-3 mb-4">
-            <div className="w-10 h-10 rounded-lg bg-blue-100 flex items-center justify-center">
+            <div className="w-10 h-10 shrink-0 rounded-lg bg-blue-100 flex items-center justify-center">
               <Server className="w-5 h-5 text-blue-600" />
             </div>
             <h2 className="text-lg font-semibold text-slate-900">Controller Info</h2>
           </div>
 
           <div className="space-y-3">
-            <div className="flex justify-between py-2 border-b border-slate-100">
-              <span className="text-sm text-slate-500">URL</span>
-              <span className="text-sm font-medium text-slate-700">
-                {controllerInfo?.baseUrl || 'https://viettuans.synology.me:8443'}
+            <div className="flex items-start justify-between gap-3 py-2 border-b border-slate-100">
+              <span className="shrink-0 text-sm text-slate-500">URL</span>
+              <span className="min-w-0 break-all text-right text-sm font-medium text-slate-700">
+                {controllerInfo?.baseUrl || 'Chưa cấu hình'}
               </span>
             </div>
-            <div className="flex justify-between py-2 border-b border-slate-100">
-              <span className="text-sm text-slate-500">Version</span>
-              <span className="text-sm font-medium text-slate-700">
+            <div className="flex items-center justify-between gap-3 py-2 border-b border-slate-100">
+              <span className="shrink-0 text-sm text-slate-500">Version</span>
+              <span className="text-right text-sm font-medium text-slate-700">
                 {controllerInfo?.version || 'Unknown'}
               </span>
             </div>
-            <div className="flex justify-between py-2 border-b border-slate-100">
-              <span className="text-sm text-slate-500">Site</span>
-              <span className="text-sm font-medium text-slate-700">default</span>
+            <div className="flex items-center justify-between gap-3 py-2 border-b border-slate-100">
+              <span className="shrink-0 text-sm text-slate-500">Site</span>
+              <span className="text-right text-sm font-medium text-slate-700">default</span>
             </div>
-            <div className="flex justify-between py-2 border-b border-slate-100">
-              <span className="text-sm text-slate-500">Timezone</span>
-              <span className="text-sm font-medium text-slate-700">
+            <div className="flex items-center justify-between gap-3 py-2 border-b border-slate-100">
+              <span className="shrink-0 text-sm text-slate-500">Timezone</span>
+              <span className="text-right text-sm font-medium text-slate-700">
                 {controllerInfo?.timezone || 'Asia/Ho_Chi_Minh'}
               </span>
             </div>
-            <div className="flex justify-between py-2">
-              <span className="text-sm text-slate-500">Status</span>
-              <span className="flex items-center gap-1 text-sm font-medium text-green-600">
+            <div className="flex items-center justify-between gap-3 py-2">
+              <span className="shrink-0 text-sm text-slate-500">Status</span>
+              <span className="flex items-center gap-1.5 text-sm font-medium text-green-600">
                 <span className="w-2 h-2 rounded-full bg-green-500" />
                 Connected
               </span>

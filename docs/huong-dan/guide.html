@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Hướng dẫn phân quyền, chống dò mật khẩu và SafeLine WAF</title>
+<style>
+@font-face{font-family:'BVP';font-weight:400;src:url(../../public/fonts/be-vietnam-pro/be-vietnam-pro-0.ttf)}
+@font-face{font-family:'BVP';font-weight:500;src:url(../../public/fonts/be-vietnam-pro/be-vietnam-pro-1.ttf)}
+@font-face{font-family:'BVP';font-weight:600;src:url(../../public/fonts/be-vietnam-pro/be-vietnam-pro-2.ttf)}
+@font-face{font-family:'BVP';font-weight:700;src:url(../../public/fonts/be-vietnam-pro/be-vietnam-pro-3.ttf)}
+@page{size:A4;margin:18mm 17mm 20mm}
+:root{--ink:#111827;--muted:#4B5563;--line:#D1D5DB;--blue:#2563EB;--blue-bg:#EFF6FF;--red:#A4161A;--warn-bg:#FEF3C7;--warn:#92400E;--ok-bg:#ECFDF5;--ok:#065F46}
+*{box-sizing:border-box}
+body{font-family:'BVP','Liberation Sans',sans-serif;font-size:10.5pt;line-height:1.55;color:var(--ink);margin:0}
+.cover{border-top:4px solid var(--red);padding-top:14mm;margin-bottom:8mm}
+.cover .kicker{font-size:9.5pt;font-weight:600;color:var(--blue);letter-spacing:.02em}
+.cover h1{font-size:22pt;line-height:1.25;margin:3mm 0 3mm;font-weight:700}
+.cover .meta{color:var(--muted);font-size:9.5pt}
+h2{font-size:14.5pt;font-weight:700;margin:9mm 0 3mm;padding-bottom:1.5mm;border-bottom:1.5px solid var(--line);break-after:avoid}
+h2 .n{color:var(--blue);margin-right:2mm}
+h3{font-size:11.5pt;font-weight:600;margin:5mm 0 2mm;break-after:avoid}
+p{margin:0 0 2.5mm}
+ul,ol{margin:0 0 3mm;padding-left:6mm}
+li{margin:0 0 1.2mm}
+table{width:100%;border-collapse:collapse;margin:1mm 0 4mm;font-size:9.8pt;break-inside:avoid}
+th,td{border:1px solid var(--line);padding:1.8mm 2.4mm;text-align:left;vertical-align:top}
+th{background:#F3F4F6;font-weight:600}
+code{font-family:'Liberation Mono',monospace;font-size:9pt;background:#F3F4F6;padding:.2mm 1mm;border-radius:1mm}
+pre{font-family:'Liberation Mono',monospace;font-size:8.6pt;line-height:1.45;background:#F8FAFC;border:1px solid var(--line);border-left:3px solid var(--blue);padding:2.5mm 3mm;margin:1mm 0 4mm;white-space:pre;overflow:hidden;break-inside:avoid}
+.box{border-radius:1.5mm;padding:3mm 4mm;margin:2mm 0 4mm;break-inside:avoid}
+.box b.t{display:block;margin-bottom:1mm}
+.warn{background:var(--warn-bg);color:var(--warn);border:1px solid #FCD34D}
+.info{background:var(--blue-bg);border:1px solid #BFDBFE}
+.ok{background:var(--ok-bg);color:var(--ok);border:1px solid #A7F3D0}
+.url{font-size:12pt;font-weight:700;color:var(--blue)}
+.flow{font-family:'Liberation Mono',monospace;font-size:8.8pt;background:#F8FAFC;border:1px solid var(--line);padding:3mm;white-space:pre;margin:1mm 0 4mm}
+.step{counter-increment:s}
+.page-break{break-before:page}
+.small{font-size:9pt;color:var(--muted)}
+</style>
+</head>
+<body>
+
+<section class="cover">
+  <div class="kicker">WIFI MARKETING · HƯỚNG DẪN VẬN HÀNH</div>
+  <h1>Phân quyền tài khoản, chống dò mật khẩu<br>và tường lửa web SafeLine</h1>
+  <div class="meta">Cập nhật ngày 09/12/2026 · Áp dụng cho hệ thống https://wifi.nxbctqg.net</div>
+</section>
+
+<h2><span class="n">1</span>Địa chỉ cần nhớ</h2>
+<table>
+  <tr><th style="width:34%">Việc</th><th style="width:38%">Địa chỉ</th><th>Ghi chú</th></tr>
+  <tr><td>Trang quản trị WiFi Marketing</td><td>https://wifi.nxbctqg.net/admin</td><td>Như cũ</td></tr>
+  <tr><td>Tài khoản &amp; phân quyền</td><td>https://wifi.nxbctqg.net/admin/settings/accounts</td><td>Chỉ Superadmin (<code>admin</code>)</td></tr>
+  <tr><td><b>SafeLine WAF (quản trị)</b></td><td><span class="url">https://192.168.1.253:9444</span></td><td>Chỉ mở được trong LAN cơ quan hoặc khi đang nối OpenVPN</td></tr>
+</table>
+<p>Tài khoản đăng nhập SafeLine nằm trong file <code>/home/nxb/safeline/admin-credentials.txt</code> trên server 192.168.1.253.</p>
+<div class="box warn"><b class="t">Việc phải làm ngay</b>Đăng nhập SafeLine và <b>đổi mật khẩu</b> (biểu tượng tài khoản ở góc trên bên phải). Mật khẩu ban đầu đã từng hiện trong nhật ký cài đặt. Đổi xong, xóa file <code>admin-credentials.txt</code> hoặc ghi mật khẩu mới vào đó.</div>
+<p class="small">Trình duyệt sẽ báo "kết nối không an toàn" vì trang quản trị SafeLine dùng chứng chỉ tự ký. Bấm <i>Nâng cao</i> rồi <i>Tiếp tục</i> là vào được.</p>
+
+<h2><span class="n">2</span>Phân quyền tài khoản quản trị</h2>
+<h3>2.1 Ba vai trò</h3>
+<table>
+  <tr><th style="width:26%">Vai trò</th><th>Được làm gì</th></tr>
+  <tr><td><b>Superadmin</b></td><td>Toàn quyền: mọi tính năng, thêm/sửa/xóa tài khoản, cài đặt hệ thống, kết nối mạng UniFi/MikroTik, thiết bị MikroTik, khởi động lại hoặc nâng cấp thiết bị. Hiện chỉ có tài khoản <code>admin</code>.</td></tr>
+  <tr><td><b>Giám sát/vận hành</b></td><td>Chỉ dùng các tính năng được tích. Gợi ý sẵn: Tổng quan (xem), Giám sát hệ thống, UniFi, MikroTik.</td></tr>
+  <tr><td><b>Biên tập</b></td><td>Chỉ dùng các tính năng được tích. Gợi ý sẵn: Tổng quan (xem), Điểm danh họp, Mẫu hiển thị, Chiến dịch, Thư viện, Báo cáo (xem).</td></tr>
+</table>
+<p>Vai trò chỉ là mẫu gợi ý: khi chọn vai trò, hệ thống tự tích sẵn một bộ quyền, và Superadmin có thể tích thêm hoặc bỏ bớt tùy ý.</p>
+
+<h3>2.2 Tạo tài khoản mới</h3>
+<ol>
+  <li>Đăng nhập bằng <code>admin</code>, vào menu <b>Quản trị → Tài khoản quản trị</b>.</li>
+  <li>Bấm <b>Thêm tài khoản</b>, nhập tên đăng nhập và mật khẩu.</li>
+  <li>Chọn vai trò.</li>
+  <li>Tích quyền trong bảng tính năng. Mỗi tính năng có 2 ô:
+    <ul>
+      <li><b>Truy cập (xem):</b> thấy tab và xem được dữ liệu.</li>
+      <li><b>Chỉnh sửa:</b> được thêm, sửa, xóa trong tab đó. Tích "Chỉnh sửa" thì tự có luôn quyền xem.</li>
+    </ul>
+  </li>
+  <li>Bấm <b>Lưu tài khoản</b>.</li>
+</ol>
+<div class="box info"><b class="t">Ví dụ: tài khoản chỉ để giám sát</b>Chọn vai trò <i>Giám sát/vận hành</i>, bỏ hết các ô, chỉ để lại <b>Giám sát hệ thống → Truy cập (xem)</b>, rồi lưu. Người đó đăng nhập vào sẽ chỉ thấy đúng 1 tab <b>Giám sát</b>; mở đường dẫn khác sẽ nhận thông báo "chưa được cấp quyền".</div>
+
+<h3>2.3 Sửa, tạm khóa, xóa</h3>
+<ul>
+  <li><b>Sửa:</b> bấm biểu tượng bút ở dòng tài khoản. Để trống ô mật khẩu nếu không đổi mật khẩu.</li>
+  <li><b>Tạm khóa</b> mà không xóa: tích <b>Vô hiệu hóa</b> trong form sửa.</li>
+  <li><b>Xóa:</b> bấm biểu tượng thùng rác rồi xác nhận.</li>
+  <li>Mọi thay đổi có hiệu lực <b>ngay lập tức</b>, người dùng không cần đăng xuất. Bỏ quyền thì lần thao tác tiếp theo của họ bị từ chối.</li>
+  <li>Để tránh tự khóa mình khỏi hệ thống, hệ thống không cho: tự xóa chính mình; tự hạ quyền hoặc tự vô hiệu hóa; xóa hoặc hạ cấp Superadmin cuối cùng.</li>
+  <li>Mọi thao tác trên tài khoản được ghi vào nhật ký kiểm tra (audit log).</li>
+</ul>
+
+<h3>2.4 Các tài khoản cũ sau khi nâng cấp</h3>
+<table>
+  <tr><th style="width:24%">Tài khoản</th><th style="width:30%">Trước</th><th>Sau</th></tr>
+  <tr><td>admin</td><td>ADMIN</td><td><b>Superadmin</b></td></tr>
+  <tr><td>itnxb, letrunghieu</td><td>ADMIN</td><td>Giám sát/vận hành, mọi tính năng = Chỉnh sửa</td></tr>
+  <tr><td>dinhcongnhat</td><td>VIEWER (đang vô hiệu hóa)</td><td>Giám sát/vận hành, chỉ xem Giám sát hệ thống</td></tr>
+</table>
+<p>itnxb và letrunghieu không còn vào được 4 khu vực: Tài khoản quản trị, Cài đặt hệ thống, Kết nối mạng, Thiết bị MikroTik. Nếu cần, Superadmin nâng họ lên Superadmin trong trang Tài khoản quản trị.</p>
+<p>Tài khoản không phải Superadmin bật xác thực hai bước bằng biểu tượng <b>khiên</b> trên thanh tiêu đề.</p>
+
+<h2 class="page-break"><span class="n">3</span>Chống dò mật khẩu và giới hạn tần suất</h2>
+<h3>3.1 Đăng nhập sai mật khẩu</h3>
+<table>
+  <tr><th style="width:40%">Số lần sai liên tiếp</th><th>Kết quả</th></tr>
+  <tr><td>2 đến 4</td><td>Cảnh báo "Còn N lần thử trước khi bị tạm khóa"</td></tr>
+  <tr><td>5</td><td>Khóa <b>3 phút</b>: "Thử lại sau 3 phút"</td></tr>
+  <tr><td>10</td><td>Khóa 6 phút</td></tr>
+  <tr><td>15</td><td>Khóa 12 phút</td></tr>
+  <tr><td>20 / 25</td><td>Khóa 24 / 48 phút</td></tr>
+  <tr><td>30 trở đi</td><td>Khóa <b>60 phút</b> mỗi lần (mức tối đa)</td></tr>
+</table>
+<ul>
+  <li>Bộ đếm tính theo cặp <i>tài khoản + địa chỉ IP</i>: người khác ở IP khác vẫn đăng nhập bình thường.</li>
+  <li>Đăng nhập đúng thì bộ đếm về 0. Nếu không có lần sai mới, hệ thống tự quên sau 24 giờ.</li>
+  <li>Nhập sai mã xác thực hai bước cũng tính là một lần sai.</li>
+</ul>
+<p><b>Mở khóa ngay</b> (ví dụ khi chính mình bị khóa): chạy trên server 192.168.1.253. Lệnh này xóa mọi khóa đăng nhập đang có.</p>
+<pre>docker exec wifi-marketing-redis sh -c \
+  "redis-cli --scan --pattern 'auth:lockout:v1:*' | xargs -r redis-cli del"</pre>
+
+<h3>3.2 Giới hạn tần suất gọi hệ thống (rate limit)</h3>
+<table>
+  <tr><th style="width:44%">Nhóm</th><th style="width:30%">Giới hạn</th><th>Mức thực tế đo được</th></tr>
+  <tr><td>Trang quản trị</td><td>600 yêu cầu/phút/tài khoản</td><td>—</td></tr>
+  <tr><td>Portal khách: đọc</td><td>240 yêu cầu/phút/thiết bị</td><td>cao nhất 43</td></tr>
+  <tr><td>Portal khách: ghi (kết nối, điểm danh, video)</td><td>30 yêu cầu/phút/thiết bị</td><td>cao nhất 4</td></tr>
+</table>
+<p>Vượt ngưỡng thì yêu cầu nhận lỗi 429 "Quá nhiều yêu cầu" và trong vòng 1 phút sẽ dùng lại bình thường. Người dùng thật không chạm tới các ngưỡng này (dư 5–7 lần).</p>
+<p><b>Tắt khẩn cấp</b> khi nghi rate limit chặn nhầm. Khóa đăng nhập sai mật khẩu (mục 3.1) vẫn hoạt động sau khi tắt.</p>
+<ol>
+  <li>Thêm dòng <code>REQUEST_RATE_LIMIT_ENABLED=false</code> vào file <code>/home/nxb/wifimarketing-backups/backend-20261116.env</code>.</li>
+  <li>Chạy lại backend:</li>
+</ol>
+<pre>/home/nxb/wifimarketing-backups/deploy-app-container.sh \
+  backend wifimarketing:rbac-safeline-20261209</pre>
+
+<h2 class="page-break"><span class="n">4</span>SafeLine WAF</h2>
+<h3>4.1 SafeLine bảo vệ gì</h3>
+<div class="flow">Người dùng Internet (4G, mạng nhà...)
+   └─► Router ─► SafeLine 192.168.1.253:8445 ─► Caddy ─► Ứng dụng
+
+WiFi khách + LAN cơ quan
+   └─► Router ─► Caddy :443 ─► Ứng dụng          (đi thẳng như cũ)</div>
+<ul>
+  <li>Chỉ lưu lượng từ <b>Internet</b> đi qua SafeLine. Khách WiFi và mạng nội bộ vẫn đi thẳng như cũ, nên Portal WiFi không bị chậm hay chặn nhầm.</li>
+  <li>SafeLine chặn các kiểu tấn công web phổ biến: SQL injection, XSS, dò đường dẫn, quét lỗ hổng.</li>
+  <li>Ứng dụng vẫn nhận đúng IP thật của người dùng, nên khóa đăng nhập và rate limit vẫn tính đúng từng người.</li>
+</ul>
+<p>Mức bảo vệ được đặt ở mức <b>cân bằng</b>, không gắt:</p>
+<table>
+  <tr><th style="width:34%">Quy tắc</th><th style="width:36%">Ngưỡng</th><th>Xử lý</th></tr>
+  <tr><td>Phát hiện tấn công</td><td>Mức mặc định (cân bằng), chế độ Phòng thủ</td><td>Chặn yêu cầu đó (403)</td></tr>
+  <tr><td>Gửi quá nhiều yêu cầu</td><td>300 yêu cầu / 10 giây / IP</td><td>Chặn IP 5 phút</td></tr>
+  <tr><td>Tấn công lặp lại</td><td>10 lần / 60 giây / IP</td><td>Chặn IP 30 phút</td></tr>
+  <tr><td>Quét lỗi 403/404</td><td>60 lần / 60 giây / IP</td><td>Chặn IP 10 phút</td></tr>
+</table>
+<p class="small">Không bật thử thách JavaScript/CAPTCHA, vì sẽ làm hỏng các lệnh gọi API của trang quản trị.</p>
+
+<h3>4.2 Xem nhật ký tấn công</h3>
+<ol>
+  <li>Mở <b>https://192.168.1.253:9444</b> và đăng nhập.</li>
+  <li>Vào mục nhật ký tấn công (<i>Attacks / Logs</i>). Mỗi dòng ghi IP thật của nguồn tấn công, đường dẫn, loại tấn công và thời điểm.</li>
+  <li>Mục ứng dụng (<i>Applications</i>) có site <b>wifi.nxbctqg.net</b> để xem thống kê lưu lượng.</li>
+</ol>
+<p>IP bị chặn tự được mở sau 5, 10 hoặc 30 phút như bảng trên. Nếu người dùng thật bị chặn nhầm liên tục, làm theo mục 5 để đưa Internet về đi thẳng.</p>
+
+<h3>4.3 Cấu hình trên router (đã thực hiện ngày 09/12/2026)</h3>
+<div class="box ok"><b class="t">Đã bật</b>Router 1 (192.168.0.2) đã có 2 rule <i>"NXB: SafeLine WAN HTTPS dstnat"</i> và <i>"NXB: SafeLine WAN HTTPS forward"</i>. Bản sao lưu trước khi đổi: file <code>router1-before-safeline-20261209.rsc</code> trong mục <b>Files</b> của router. Phần dưới đây chỉ dùng khi cần làm lại bằng tay (ví dụ sau khi khôi phục cấu hình router).</div>
+<p>Mở WinBox, chọn <b>New Terminal</b>.</p>
+<p><b>Bước 1.</b> Sao lưu cấu hình router:</p>
+<pre>/export file=router1-before-safeline-20261209</pre>
+<p><b>Bước 2.</b> Dán nguyên khối lệnh dưới đây (dấu <code>\</code> ở cuối dòng là để nối dòng, cứ dán nguyên):</p>
+<pre>/ip firewall nat add action=dst-nat chain=dstnat \
+    comment="NXB: SafeLine WAN HTTPS dstnat" \
+    in-interface=pppoe-out1 dst-address=103.238.68.47 \
+    dst-port=443 protocol=tcp \
+    to-addresses=192.168.1.253 to-ports=8445 \
+    place-before=[find where comment="NXB: wifi domain HTTPS dstnat"]
+/ip firewall filter add action=accept chain=forward \
+    comment="NXB: SafeLine WAN HTTPS forward" \
+    connection-nat-state=dstnat in-interface=pppoe-out1 \
+    dst-address=192.168.1.253 dst-port=8445 protocol=tcp \
+    place-before=[find where comment="NXB: forward default deny"]</pre>
+<p>Hoặc copy từ file <code>deploy/safeline/router-cutover.rsc</code> trong thư mục dự án.</p>
+<p><b>Bước 3.</b> Kiểm tra:</p>
+<ul>
+  <li>Điện thoại <b>tắt WiFi, bật 4G</b>, mở https://wifi.nxbctqg.net/admin: trang mở bình thường.</li>
+  <li>Trong SafeLine, nhật ký/thống kê của site wifi.nxbctqg.net có lượt truy cập từ IP 4G đó.</li>
+  <li>Trong WinBox, <b>IP → Firewall → NAT</b>: rule "NXB: SafeLine WAN HTTPS dstnat" có bộ đếm packet tăng dần.</li>
+</ul>
+
+<h2><span class="n">5</span>Gỡ bỏ khi có sự cố</h2>
+<table>
+  <tr><th style="width:34%">Tình huống</th><th>Cách xử lý</th><th style="width:13%">Thời gian</th></tr>
+  <tr><td>Người dùng Internet không vào được, nghi do SafeLine</td><td>Chạy 2 lệnh gỡ dưới đây trên router. Internet sẽ đi thẳng vào Caddy như trước ngày 09/12.</td><td>Tức thì</td></tr>
+  <tr><td>Muốn tắt hẳn SafeLine</td><td>Gỡ trên router như trên, rồi trên server chạy <code>cd /home/nxb/safeline &amp;&amp; docker compose down</code></td><td>1 phút</td></tr>
+  <tr><td>Rate limit chặn nhầm</td><td>Xem mục 3.2 (tắt khẩn cấp)</td><td>1 phút</td></tr>
+  <tr><td>Lỗi phân quyền nghiêm trọng, cần về phiên bản cũ</td><td>Báo bộ phận kỹ thuật: chạy lại image cũ <b>và</b> chạy <code>deploy/rbac/rollback-admin-feature-rbac.sql</code>. Thiếu bước SQL thì mọi tài khoản bị lỗi 401.</td><td>5 phút</td></tr>
+</table>
+<p>Lệnh gỡ SafeLine trên router:</p>
+<pre>/ip firewall nat remove [find where comment="NXB: SafeLine WAN HTTPS dstnat"]
+/ip firewall filter remove [find where comment="NXB: SafeLine WAN HTTPS forward"]</pre>
+
+</body>
+</html>

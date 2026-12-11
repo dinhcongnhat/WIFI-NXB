@@ -166,7 +166,7 @@ export default function MikrotikQueuesPage() {
             initial={{ opacity: 0, y: -20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -20, scale: 0.95 }}
-            className={`fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border text-sm font-medium ${
+            className={`fixed top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 left-4 sm:left-auto sm:right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border text-sm font-medium ${
               toastMsg.type === 'success'
                 ? 'bg-emerald-950/90 text-emerald-200 border-emerald-500/40 backdrop-blur-md'
                 : 'bg-rose-950/90 text-rose-200 border-rose-500/40 backdrop-blur-md'
@@ -208,13 +208,13 @@ export default function MikrotikQueuesPage() {
       {/* Table & Filter */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
         <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/50">
-          <div className="relative">
-            <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+          <div className="relative w-full sm:w-auto">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Tìm kiếm theo tên queue, IP target..."
-              className="w-64 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full sm:w-64 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
 

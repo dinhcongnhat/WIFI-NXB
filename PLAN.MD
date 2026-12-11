@@ -1,279 +1,174 @@
-# Kế hoạch ổn định WiFi Marketing và luồng phiên họp — 16/11/2026
+# Kế Hoạch Khắc Phục Bảo Mật Hệ Thống (Security Remediation Plan) — WiFiMarketing
 
-Phạm vi: SSID `NXBST-2026`, `WIFI PHÒNG HỌP` (AP `PHÒNG HỌP T11 - 1` 192.168.0.27, `PHÒNG HỌP T11 - 2` 192.168.0.28), router CCR2004 192.168.0.2, UniFi Network 10.6.109 (192.168.1.253:8443), backend/frontend Next.js trên cùng host 192.168.1.253.
-
-Khảo sát chỉ đọc lúc 15:00–15:40, ngoài giờ họp. Không thay đổi cấu hình nào.
-
----
-
-## 0. Kết luận ngắn
-
-Router và đường truyền **không phải** nút thắt (CPU 0%, conntrack ~1.000 / 1.048.576, WAN ~6 Mbps lúc khảo sát). Nút thắt nằm ở **code cấp quyền và CAPPORT**: mỗi request kiểm tra một máy lại SSH vào AP chạy `mca-dump` (~3 giây). Mỗi AP chỉ cho 2 lượt đọc đồng thời. Vì vậy cả hệ thống chỉ xử lý được khoảng 1,3 lượt kiểm tra mỗi giây cho hai AP phòng họp. Hàng đợi này còn bị các "lượt ma" (máy đã rời đi) chiếm chỗ suốt 4 giờ.
-
-Popup không hiện chủ yếu do `/api/captive` chậm và lỗi: p95 ≈ 10 giây, 11% trả 503. iOS/Android hỏi API này ngay khi kết nối. Nếu API chậm hoặc lỗi, máy có thể không bật popup.
+> [!IMPORTANT]
+> **Mục tiêu:** Đưa hệ thống **WiFiMarketing** đạt chuẩn an toàn trước khi đưa vào vận hành chính thức (**Go-Live**), xử lý dứt điểm **107 lỗ hổng** (`8 High`, `41 Medium`, `58 Low`), **3 Primitives**, **3 cảnh báo thư viện OSV**, và **21 hạng mục xác minh hạ tầng**.
+>
+> **Báo cáo nguồn:** [BaoCao_Security_Audit_WiFiMarketing.html](file:///home/nxb/wifimarketing/.tmp/security-audit-2026-12-11/BaoCao_Security_Audit_WiFiMarketing.html) · [BaoCao_Security_Audit_WiFiMarketing.xlsx](file:///home/nxb/wifimarketing/.tmp/security-audit-2026-12-11/BaoCao_Security_Audit_WiFiMarketing.xlsx) · [FINAL-REPORT.md](file:///home/nxb/security-audit-skill/wifimarketing/run-1/FINAL-REPORT.md)
 
 ---
 
-## 1. Bằng chứng thu được
+## Lộ Trình Thực Thi & Cổng Go-Live
 
-### 1.1 MikroTik CCR2004 (RouterOS 7.24.5)
-
-| Hạng mục | Hiện trạng | Đánh giá |
-|---|---|---|
-| CPU / RAM | 0% / 3,6 GB trống | Dư năng lực |
-| Conntrack | ~1.033 entry, FastTrack đang chạy | Tốt |
-| DHCP `pool-lan` | 919 địa chỉ, dùng 312; lease 8h; option 114 CAPPORT `https://wifi.nxbctqg.net/api/captive` | Đủ |
-| DNS | `max-concurrent-queries=100`, `max-concurrent-tcp-sessions=20`, upstream 1.1.1.1/8.8.8.8 | **Có thể nghẽn** khi hàng chục máy cùng kết nối |
-| Queue | Không có queue nào (không QoS/fair-share trên WAN) | Một máy tải nặng có thể làm chậm cả phòng họp |
-| NAT/walled garden | dst-nat và UniFi `allowed_subnet_3` **ghim cứng IP PPPoE 103.238.68.47** | Nếu ISP đổi IP, máy dùng DNS ngoài/Private DNS sẽ hỏng portal |
-| Địa chỉ | `192.168.1.1/22` "TEMP… remove after AP migration" còn trên bridge | Cần dọn |
-| Log DHCP | 5 switch (CORE, T2, T4, T6, T9) liên tục xin DHCP "without success" | Nhiễu log, switch đang bật dhcp-client thừa |
-| Phần cứng | `psu2-state: fail`; firmware RouterBOOT 7.22.3 < 7.24.5 | Rủi ro vận hành |
-| Mạng L2 | Một bridge phẳng /22 cho tất cả: AP, switch, server, khách, nhân viên | Broadcast/multicast của ~400 thiết bị đi tới mọi AP |
-
-### 1.2 UniFi Controller (10.6.109, 75 AP)
-
-| Hạng mục | Hiện trạng | Đánh giá |
-|---|---|---|
-| `NXBST-2026` | open, guest, 2,4 + 5 GHz, **min rate 2,4 GHz = 1 Mbps**, min rate 5 GHz tắt, `l2_isolation=false`, `proxy_arp=false`, `bc_filter=false`, `mcastenhance=false` | Tốn airtime cho beacon/broadcast tốc độ thấp; khách thấy nhau trên L2 |
-| `WIFI PHÒNG HỌP` | open, 5 GHz, l2 isolation, min rate 6 Mbps; **được worker bật/tắt và đổi `ap_group_ids` lúc vào/ra họp** | Mỗi lần đổi WLAN, AP reprovision và ngắt toàn bộ client → kết nối lại ồ ạt |
-| Kênh 5 GHz toàn fleet | 60/74 radio dùng 36/40/44/48 (UNII-1), 72 radio HT20; chỉ 12 radio dùng 149–161 | Đồng kênh dày đặc giữa các tầng |
-| T11-1 / T11-2 | 5 GHz ch36 / ch44, HT20, 12 dBm; min RSSI tắt | Hợp lý. Lần họp sáng: **T11-2 gánh 62 máy, T11-1 chỉ 18–20** → lệch tải |
-| `T11-P.TrưngBày` | Công suất `high` (21 dBm 5 GHz, 17 dBm 2,4 GHz), trong khi AP khác 12/6 dBm | Dễ hút client trong phòng họp, gây nhiễu đồng kênh |
-| Tự cập nhật firmware AP | `mgmt.auto_upgrade=true` lúc 03:00 | **Nguy hiểm**: code đọc trực tiếp `hostapd_cli`/`mca-dump`. Lỗi 97% sáng 16/11 chính là do định dạng SSID của hostapd |
-| Guest portal | custom IP 192.168.1.253, hết hạn 480 phút, `portal_use_hostname=false` | Ổn, xem lại khi xử lý hostname |
-| Image controller | `linuxserver/unifi-network-application:latest` | Tag `latest` có thể tự nhảy phiên bản khi pull lại |
-
-### 1.3 Host 192.168.1.253 và ứng dụng
-
-- 4 vCPU / 23 GB. Trên cùng host có backend, frontend, Postgres, Redis, UniFi + Mongo, Zabbix và **toàn bộ Greenbone/OpenVAS**.
-- Backend dùng ~70% một core **ngay cả buổi tối khi gần như không có khách**. Tất cả worker nền (attendance 3s, meeting-wifi 5s, grant 1s, roaming 2s, prewarm 2s, exempt 3s, hotspot 15s, monitor 30s) chạy chung event loop với API phục vụ điện thoại (`src/instrumentation.ts`).
-
-**Log backend 10 giờ gần nhất:**
-
-| Chỉ số | Giá trị |
-|---|---|
-| Lượt worker xử lý grant | 3.844 |
-| Kết quả `ASSOCIATION_PENDING` (máy không còn trên AP) | **3.778** |
-| Kết quả `ready` | 66 |
-| `apSnapshot1Ms` (SSH + `mca-dump` + `ipset` + `hostapd_cli`) | p50 **2.991 ms**, p95 3.305 ms |
-| `queuedMs` của lượt retry | tới ~1.690.000 ms (28 phút) |
-
-**Bảng `portal_grant_attempts` (24h):**
-
-- TTL trung bình của một lượt là **240 phút**. `expiresAt = min(campaign end, now + sessionMinutes)` tại [src/app/api/connect/route.ts:113](src/app/api/connect/route.ts#L113).
-- Số retry lớn nhất của một lượt là 953.
-- Thời gian accepted→ready: p50 5,5s, p90 **187s**, p95 **743s**.
-
-**Access log Caddy (09:34–15:33):**
-
-| Endpoint | Số request | Kết quả | Độ trễ |
-|---|---|---|---|
-| `/api/captive` | 1.110 | 503 = 124 (11%), 499 (client bỏ) = 42 | p50 0,67s, p95 **9,99s**, p99 11,9s |
-| `/api/portal` | — | — | p50 1,0s, p95 3,8s |
-| `/portal` | — | — | p95 15 ms |
-| `/api/connect` | — | — | p95 0,5s |
-| `/api/connect/status` | — | — | p95 0,12s |
-
-Phần HTML và static không chậm. Chậm nằm ở các API phải lấy bằng chứng từ AP/controller.
-
----
-
-## 2. Phân tích gốc rễ
-
-### RC1 — Mỗi request đều SSH vào AP, không gộp, không cache (nguyên nhân chính của nghẽn phiên họp)
-
-Các đường đều gọi `readUnifiPortalAssociation` / `readManagedApSnapshot` ([src/lib/network/ap-ssh.ts:80](src/lib/network/ap-ssh.ts#L80)):
-
-- `/api/captive` ([src/lib/network/capport.ts](src/lib/network/capport.ts))
-- `/api/portal`, `inspectUnifiPortal` ([src/lib/network/campaign-hotspot.ts](src/lib/network/campaign-hotspot.ts))
-- submit điểm danh ([src/app/api/attendance/portal/submit/route.ts:41](src/app/api/attendance/portal/submit/route.ts#L41))
-- worker grant (`apSnapshot1` + `apSnapshot2`)
-- roaming observer, prewarm
-
-Mỗi lần đọc chạy `mca-dump` toàn AP, mất ~3 giây. Bộ điều phối [src/lib/network/ap-work-scheduler.ts](src/lib/network/ap-work-scheduler.ts) và bản Redis [src/lib/network/ap-distributed-admission.ts](src/lib/network/ap-distributed-admission.ts) cho **tối đa 2 lượt đọc / AP, 12 toàn hệ thống**.
-
-Ước lượng một máy trong phiên họp cần khoảng 5 lượt đọc AP: mở portal, ≥1–2 lần CAPPORT, submit, grant, confirm. Phép tính: 60 máy × 5 lượt × 3 s ÷ (2 AP × 2 slot) ≈ **225 giây chỉ để lấy bằng chứng**. Con số này chưa tính lượt ma và worker nền. Nó khớp với p90 187s đo được.
-
-`mca-dump` chạy liên tục còn ăn CPU của chính AP đang phục vụ ~60 client. Đây là ứng viên cho triệu chứng "mạng chậm trong phòng họp", cần xác nhận bằng đo CPU AP (xem mục 6).
-
-### RC2 — Lượt ma chiếm hàng đợi worker
-
-Máy đã rời đi vẫn được retry tới 4 giờ: backoff tối đa 15s, mỗi lượt tốn ~3s SSH. Worker lấy `take:8` theo `retryAt` rồi `Promise.allSettled` **chờ cả batch** ([src/lib/network/portal-grant-worker.ts](src/lib/network/portal-grant-worker.ts)). Một lượt chậm làm cả 7 lượt khác phải chờ. Không có ưu tiên cho lượt mới so với lượt retry.
-
-### RC3 — CAPPORT API nặng và có thể kéo dài 10 giây
-
-Mỗi GET `/api/captive` làm các việc sau:
-
-- Đọc `stat/sta`, `stat/device` (**1,9 MB JSON**), `get/setting`, `wlanconf`
-- Đọc **toàn bộ bảng DHCP lease** qua REST MikroTik
-- Có thể thêm `stat/guest` và SSH vào AP
-- Khi máy mới đến, retry tới 10 giây
-
-Hệ điều hành chờ API này để quyết định bật popup. Chậm hoặc 503 dẫn tới popup không hiện, hiện "Không có Internet", hoặc hiện muộn. Option 114 còn được phát cho cả máy WFH/Management-Wifi (cùng DHCP phẳng), làm tăng tải vô ích.
-
-### RC4 — Đổi WLAN lúc họp gây "bão kết nối lại"
-
-Worker meeting-wifi bật `WIFI PHÒNG HỌP` và đổi `ap_group_ids` / tắt `NXBST-2026` trên AP phòng họp khi phiên bắt đầu ([src/lib/attendance/meeting-wifi-unifi.ts](src/lib/attendance/meeting-wifi-unifi.ts)). Mỗi lần provision, AP khởi động lại hostapd và rớt mọi station. Nếu điều này xảy ra khi người đã ngồi trong phòng, toàn bộ phòng cùng kết nối lại một lúc, đúng kịch bản RC1 tệ nhất.
-
-### RC5 — RF và cấu hình WLAN chưa tối ưu cho mật độ cao
-
-- Basic rate 1 Mbps (2,4 GHz)
-- Không lọc broadcast / không proxy ARP trên mạng phẳng /22
-- Lệch tải T11-2 so với T11-1
-- `T11-P.TrưngBày` phát công suất cao
-- Đồng kênh UNII-1 dày
-
-### RC6 — Rủi ro vận hành (lỗ hổng giữa code và hệ thống)
-
-- Firmware AP tự nâng cấp trong khi code phụ thuộc định dạng đầu ra nội bộ của AP.
-- Image backend production từng được **vá trực tiếp compiled chunk** trong container (biên bản 16/11). Image đang chạy không chắc tái tạo được từ git.
-- Worker và API chung một process. OpenVAS chạy cùng host với portal và controller.
-- IP public ghim cứng ở 2 nơi (dst-nat MikroTik, walled garden UniFi).
-- Biến `PORTAL_DURABLE_CONNECT_CANARY_MACS` chỉ có 1 MAC, nhưng countdown POST vẫn đi đường durable. Cấu hình dễ hiểu sai.
-
----
-
-## 3. Kế hoạch xử lý
-
-Thứ tự ưu tiên: **P0 code** (giảm tải AP và hàng đợi), sau đó **P1 cấu hình mạng** (cửa sổ bảo trì), cuối cùng **P2 kiến trúc**. Mọi thay đổi code phải giữ nguyên các điều kiện bảo mật hiện có: MAC/BSSID/interface, association, forwarding, chữ ký consent, DHCP binding, bắt buộc điểm danh. Chỉ thay **cách lấy** bằng chứng, không nới **điều kiện** chấp nhận.
-
-### P0 — Code: xử lý nghẽn phiên họp (trước buổi họp kế tiếp)
-
-**P0.1 Bộ đệm và gộp snapshot AP (single-flight + micro-cache)** — tác động lớn nhất
-
-- Thêm lớp `ApSnapshotHub` trong `src/lib/network/`. Mỗi AP có **tối đa 1 `mca-dump` + 1 `ipset list guest_authorized_mac` đang chạy**. Mọi request cùng AP trong cửa sổ ~1,5s dùng chung kết quả.
-- Bằng chứng riêng từng máy (`hostapd_cli sta <mac>`, `hostapd_cli status`) vẫn chạy **riêng và tươi** cho máy đó. Lệnh này nhẹ (vài chục ms), có thể gộp nhiều MAC vào một phiên SSH.
-- Phạm vi dùng chung: chỉ trong backend, khóa theo `connectionId:site:apMac`, kèm `observedAt` để nơi dùng tự quyết định độ tươi (grant cần ≤ 2s, CAPPORT negative có thể ≤ 5s).
-- Đổi `ap-work-scheduler`: lượt "đọc snapshot" không còn chiếm slot theo từng request, chỉ chiếm một slot theo từng lần refresh.
-- Kỳ vọng: số `mca-dump` giảm từ O(số máy × số lần) xuống **≤ 1 lần/1,5s mỗi AP**. Đường bằng chứng 225s ước tính giảm xuống vài giây.
-- Test: unit test cho single-flight (N lời gọi đồng thời → 1 lệnh SSH), stale/expiry, lỗi lan truyền đúng cho mọi waiter; test cũ của `ap-ssh` phải pass nguyên.
-
-**P0.2 Dọn lượt ma trong worker grant**
-
-- Tách TTL: `expiresAt` của **lượt kết nối** đặt ≈ 3–5 phút. Hạn phiên Internet giữ nguyên ở ledger/session. Sửa tại `acceptPortalGrant` (gọi từ [src/app/api/connect/route.ts:113](src/app/api/connect/route.ts#L113)).
-- Khi `ASSOCIATION_PENDING` lặp ≥ N lần (ví dụ 6 lần ≈ 1 phút) mà AP **không** thấy MAC: chuyển sang `dormant`. Không SSH nữa.
-- Chỉ đánh thức lượt `dormant` khi (a) người dùng bấm Kết nối lại, hoặc (b) observer/snapshot hub thấy MAC associate lại (đã có association hints).
-- Script dọn một lần cho các bản ghi đang retry quá 10 phút. Đánh dấu `expired`, không xóa, giữ audit.
-
-**P0.3 Worker grant chạy liên tục, công bằng**
-
-- Thay `take:8` + `allSettled` bằng pool liên tục: luôn giữ K tác vụ chạy. Tác vụ nào xong thì lấy tiếp (claim CAS như hiện tại).
-- Thứ tự lấy việc: `retries=0` (click mới) trước, retry sau. Round-robin theo `apMac` để AP này không chặn AP kia.
-- Giới hạn K theo AP (ví dụ 4 lượt grant đồng thời / AP) thay cho giới hạn toàn batch.
-- Kiểm tra chỉ mục `@@index([state, retryAt])` vẫn phù hợp với truy vấn mới. Cân nhắc thêm `retries` nếu dùng để sắp xếp.
-
-**P0.4 CAPPORT nhanh và rẻ**
-
-- Mục tiêu: trả lời **< 1 giây**, kể cả lúc 60 máy cùng vào.
-- Cache dùng chung, single-flight, TTL ngắn cho `stat/device`, `wlanconf`, `get/setting`, ownership, danh sách campaign (5–10s), và `stat/sta` (2s). Áp dụng cho capport, portal, roaming worker. Hiện mỗi request tải lại 1,9 MB `stat/device`.
-- DHCP: thay đọc toàn bảng lease bằng truy vấn lọc theo địa chỉ (REST `?address=`/`active-address=`), hoặc cache bảng lease 2–3s dùng chung.
-- Đường phủ định ("còn captive"): nếu máy chưa có session active, chưa điểm danh hoặc chưa có grant, trả `captive:true` ngay từ DB/cache, **không cần SSH AP**. Logic đã có một phần, cần đi trước mọi đọc nặng.
-- Đường khẳng định (`captive:false`): dùng snapshot hub (P0.1) thay SSH riêng.
-- Máy thuộc WLAN không có portal (WFH, Management-Wifi), nhận diện từ cache `stat/sta`: trả `captive:false` ngay. Đúng RFC, giảm tải. Cần thống nhất với yêu cầu bảo mật hiện tại trước khi làm.
-- Bỏ vòng retry 10 giây trong `handleCapportRequest`. Trả nhanh `captive:true` kèm `user-portal-url` khi chưa đủ bằng chứng. Với OS, "captive + URL" luôn an toàn hơn 503.
-
-**P0.5 Ưu tiên luồng tương tác trong giờ họp**
-
-- Khi có phiên họp ACTIVE: roaming observer và prewarm **bỏ qua hai AP phòng họp**, hoặc chỉ đọc qua snapshot hub. Giữ slot cho người đang bấm Kết nối.
-- Submit điểm danh ([submit/route.ts:41](src/app/api/attendance/portal/submit/route.ts#L41)) gọi `inspectUnifiPortal` (đọc AP). Dùng snapshot hub để không thành một lượt SSH riêng.
-
-**P0.6 Đo lường để nghiệm thu**
-
-- Bổ sung timing có cấu trúc: `apWaitMs` (chờ slot), `apExecMs`, `capportMs`, `attemptAgeAtReady`, số `dormant`/`pending` theo AP.
-- Đẩy vào Zabbix hoặc trang monitor hiện có: `portal-grant:status` trong Redis đã có `pending` / `pendingOldestAgeMs`, cần thêm cảnh báo.
-- Công cụ tải giả lập (vitest/autocannon với AP/controller giả) mô phỏng 60–100 máy vào trong 2 phút. Chạy trước mỗi lần phát hành.
-
-### P1 — Cấu hình mạng (cửa sổ bảo trì, ngoài giờ họp, có rollback)
-
-**MikroTik (làm trước)**
-
-1. Backup: `/export file=pre-tuning-YYYYMMDD` và `/system backup save`.
-2. DNS: `max-concurrent-queries=1000`, `max-concurrent-tcp-sessions=100`. Theo dõi `cache-used` và độ trễ phân giải lúc họp.
-3. Bỏ ghim IP PPPoE:
-   - dst-nat dùng `in-interface=pppoe-out1` hoặc `dst-address-type=local` + `dst-address-list` cập nhật theo IP PPPoE.
-   - Ở UniFi, thay `allowed_subnet_3=103.238.68.47/32` bằng tên miền hoặc cơ chế cập nhật khi IP đổi.
-4. QoS WAN: đo băng thông thực tế của gói ISP, rồi áp CAKE/fq_codel với fair-share theo IP. Dùng queue tree gắn interface để tương thích FastTrack (queue gắn `global` hoặc simple queue sẽ bị FastTrack bỏ qua). Thử nghiệm trước ngoài giờ.
-5. Dọn dẹp:
-   - Gỡ `192.168.1.1/22` TEMP sau khi xác nhận không AP/thiết bị nào còn dùng gateway này (kiểm tra ARP và cấu hình AP trước khi gỡ).
-   - Tắt dhcp-client thừa trên 5 switch.
-   - Nâng RouterBOOT 7.22.3 → 7.24.5 (cần reboot, ngoài giờ).
-   - Xử lý PSU2 báo `fail`.
-6. Rà soát rule `input default deny` (4,5 triệu gói): bật log tạm thời trong 5 phút để chắc không chặn nhầm luồng hợp lệ.
-
-**UniFi Controller**
-
-1. Tắt `auto_upgrade` firmware AP. Ghim tag image controller (không dùng `latest`). Nâng firmware theo quy trình: lab trên 1 AP, chạy test hostapd/mca-dump parser, rồi mới đến fleet.
-2. `WIFI PHÒNG HỌP`: **không bật/tắt/đổi AP group lúc bắt đầu họp**. Lựa chọn:
-   - (a) Phát cố định trên T11-1/T11-2 và chỉ đổi chính sách ở tầng ứng dụng. Ưu tiên phương án này.
-   - (b) Nếu bắt buộc chuyển, thực hiện ≥ 15 phút trước giờ họp, khi phòng còn trống.
-   - Cần sửa logic `meeting-wifi-worker` tương ứng và cập nhật biên bản.
-3. Data rate tối thiểu:
-   - `WIFI PHÒNG HỌP`: 5 GHz 12 Mbps (hoặc 24 Mbps nếu đo RSSI trong phòng ≥ -65 dBm).
-   - `NXBST-2026`: 2,4 GHz tối thiểu 12 Mbps (bỏ 1/2/5,5/11 Mbps), 5 GHz 12 Mbps.
-   - Làm từng bước, kiểm tra máy cũ.
-4. Giảm broadcast trên guest:
-   - `NXBST-2026`: bật `l2_isolation` (cũng là vá bảo mật khách-khách), `proxy_arp`, broadcast filter.
-   - `WIFI PHÒNG HỌP`: bật `proxy_arp`.
-   - Kiểm tra lại flow portal sau khi bật.
-5. Cân tải hai AP họp:
-   - Đặt giới hạn client mỗi radio (ví dụ 45) hoặc load balance.
-   - Chỉnh công suất T11-1/T11-2 theo khảo sát thực tế trong phòng để chia đều.
-   - Đưa `T11-P.TrưngBày` về công suất custom như các AP khác (đang `high`).
-6. Kênh: cân nhắc dùng thêm 149–165 (và DFS 52–64 nếu được phép và an toàn) cho tầng 10–12, để T11-1/T11-2 không đồng kênh với AP lân cận. Sau đó mới xét 40 MHz cho hai AP họp.
-7. `NXBST-2026` bật 802.11r? Giữ nguyên. Roaming hiện đã ổn; không đụng các tham số roaming đã tune.
-
-### P2 — Kiến trúc (sau khi P0/P1 ổn định)
-
-1. Tách worker nền khỏi process API: container `wifi-marketing-worker` dùng cùng image, `APP_SERVER_MODE=worker`. Backend chỉ phục vụ HTTP. Đã có Redis distributed admission (`UNIFI_AP_SSH_DISTRIBUTED_LIMITS=true`) nên giới hạn AP vẫn đúng giữa các process.
-2. Chuyển Greenbone/OpenVAS sang máy khác, hoặc chỉ chạy ngoài giờ hành chính.
-3. Tách VLAN: Guest (NXBST-2026, phòng họp), Staff (WFH/Management), Management AP/switch. Mỗi VLAN có DHCP riêng. Option 114 chỉ phát cho VLAN guest. Đây là thay đổi lớn: lập kế hoạch riêng, thử trên 1 tầng.
-4. Quy trình phát hành tái lập được: commit toàn bộ, build image từ git có tag, cấm vá chunk trực tiếp trong container production (trừ sự cố khẩn, và phải đồng bộ ngược ngay).
-5. Làm rõ cờ `PORTAL_DURABLE_CONNECT_*`: một nguồn sự thật, ghi vào tài liệu vận hành.
-
----
-
-## 4. Luồng phiên họp sau tối ưu
-
-```
-Trước giờ họp ≥15'  : WLAN phòng họp đã phát ổn định, snapshot hub bắt đầu theo dõi 2 AP
-Máy vào phòng       : associate → DHCP → OS gọi /api/captive
-                      → trả captive:true + URL < 300 ms (từ DB/cache, không SSH)
-Mở portal / submit  : đọc controller/AP qua cache + hub (≤ 1 mca-dump / 1,5 s / AP)
-                      → hostapd_cli sta <mac> riêng cho máy này
-Bấm Kết nối         : attempt mới được ưu tiên → authorize-guest → confirm qua hub
-                      → ready (mục tiêu p95 < 15 s)
-Máy rời phòng       : sau ~1 phút pending → dormant, không còn tốn SSH
+```mermaid
+flowchart LR
+  P0["Phase 0: Khẩn cấp Secrets & Hạ tầng<br/>(Ngày 1)"] --> P1["Phase 1: Vá 8 Lỗi HIGH & Lõi Auth/RBAC<br/>(Ngày 1–2)"]
+  P1 --> P2["Phase 2: Vá Luồng Portal, UniFi, MikroTik & SSH<br/>(Ngày 3–5)"]
+  P2 --> GATE{"Cổng duyệt Go-Live<br/>(0 High, 0 Critical,<br/>Pass Regression Tests)"}
+  GATE --> P3["Phase 3: Vá Medium/Low, Monitoring, OSV & Hardening<br/>(Sau Go-Live / Sprint kế)"]
 ```
 
----
-
-## 5. Chỉ tiêu nghiệm thu
-
-| Chỉ số | Hiện tại | Mục tiêu |
-|---|---|---|
-| `/api/captive` p95 | 9,99 s | < 1 s |
-| `/api/captive` 503 | 11% | < 0,5% |
-| Click Kết nối → ready, p50 / p95 | 5,5 s / 743 s | < 5 s / < 15 s (60 máy vào trong 2 phút) |
-| Lượt pending > 2 phút | có, tới 28 phút | 0 |
-| Retry `ASSOCIATION_PENDING` / 10h ngoài giờ | 3.778 | < 100 |
-| `mca-dump` mỗi AP | theo từng request | ≤ 1 lần / 1,5 s |
-| CPU backend lúc rảnh | ~70% / core | < 15% (sau khi tách worker) |
-| Lệch tải T11-1/T11-2 | 18–20 / 62 | chênh ≤ 30% |
+**Nguyên tắc tối ưu công sức:** Các lỗ hổng được gom theo **nguyên nhân gốc (root cause)** thay vì sửa rời rạc từng dòng — ví dụ sửa 1 điểm tại [api-access.ts](file:///home/nxb/wifimarketing/src/lib/api-access.ts) và thêm `tokenVersion` cho Admin sẽ đóng cùng lúc **7 lỗ hổng HIGH/MEDIUM**.
 
 ---
 
-## 6. Trình tự triển khai và diễn tập
+## Phase 0 — Khẩn Cấp: Secrets, Mật Khẩu Mặc Định & Biên Proxy (Bắt buộc làm đầu tiên)
 
-1. **Tuần 1:** P0.2 + P0.3 (ít rủi ro, giảm ngay tải ma). Sau đó P0.1 + P0.4 + P0.5. Mỗi bước có unit test và chạy toàn bộ `vitest` + `tsc --noEmit`.
-2. **Diễn tập trước họp:** dựng phiên họp thử trên T11 với 10–20 điện thoại (iOS và Android, có/không Private DNS). Đo bằng các chỉ số mục 5. Có kịch bản rollback image.
-3. **Cửa sổ bảo trì tối/cuối tuần:** P1 MikroTik (backup → thay đổi → kiểm tra → rollback nếu cần), rồi P1 UniFi từng WLAN một.
-4. **Theo dõi 1–2 buổi họp thật** với dashboard. Chỉ sau đó mới tăng concurrency SSH nếu số liệu cho phép.
-5. **P2** theo kế hoạch riêng.
+> [!CAUTION]
+> Các lỗi ở Phase 0 liên quan trực tiếp đến **lộ khóa bí mật production** và **tài khoản quản trị mặc định**. Cần xử lý và **rotate toàn bộ secret thực tế** trước khi mở dịch vụ ra mạng sản xuất.
 
-## 7. Những điểm chưa xác minh được
+| Mã lỗi | Mức độ | Tệp ảnh hưởng | Nguyên nhân & Cách sửa cụ thể |
+| :--- | :---: | :--- | :--- |
+| `F-6571cf57ee` | **HIGH** | [.env.bak-before-vlan11](file:///home/nxb/wifimarketing/.env.bak-before-vlan11#L14), [.gitignore](file:///home/nxb/wifimarketing/.gitignore#L16-L23) | 1. Xóa file `.env.bak-before-vlan11` khỏi working tree và xóa khỏi lịch sử Git (`git filter-repo` nếu repo có nhiều người truy cập).<br>2. Sửa `.gitignore` dùng `.env*` và chỉ allowlist `!.env.example`.<br>3. **Rotate toàn bộ secret** đã từng xuất hiện trong file này (`JWT_SECRET`, `NETWORK_CREDENTIALS_KEY`, `POSTGRES_PASSWORD`, `MINIO_*`, `UNIFI_*`, `CAPPORT_PROXY_TOKEN`, Zabbix token). |
+| `F-eb47b8c21d` | **HIGH** | [seed.ts](file:///home/nxb/wifimarketing/prisma/seed.ts#L7) | Bỏ hardcode `'admin123'`. Bắt buộc đọc mật khẩu khởi tạo từ biến môi trường (tối thiểu 12 ký tự, băm `bcrypt` cost 12), từ chối chạy với giá trị mặc định khi `NODE_ENV === 'production'`, và không tạo `admin` nếu đã có bất kỳ `SUPERADMIN` nào. Đồng thời kiểm tra & đổi mật khẩu tài khoản `admin` trên DB production ngay. |
+| `F-99d1f21680` | **MEDIUM** | [minio.ts](file:///home/nxb/wifimarketing/src/lib/minio.ts#L22) | Xóa fallback `'minioadmin'` / `'minioadmin'`; throw lỗi fail-closed khi thiếu `MINIO_ACCESS_KEY` hoặc `MINIO_SECRET_KEY`. |
+| `F-35113ccfe8`, `F-293e94e45a` | **LOW** | [docker-compose.yml](file:///home/nxb/wifimarketing/docker-compose.yml#L97-L103) | Xóa default fallback password cho PostgreSQL/MinIO (`${VAR:?required}`); bật `requirepass` cho Redis và không expose Redis không mật khẩu ra host loopback nếu không cần thiết. |
+| `F-8cb6807a89`, `F-2a3c7fc463` | **MEDIUM / LOW** | [Caddyfile.wifi-domain](file:///home/nxb/wifimarketing/deploy/Caddyfile.wifi-domain#L80-L81) | Sửa thứ tự matcher trên `:8446` để `@notWaf` luôn được đánh giá trước `/api/captive` (hoặc dùng `route { ... }`), đồng thời yêu cầu secret header giữa WAF và Caddy thay vì chỉ tin cậy theo IP loopback. |
+| `F-01ded7e457` | **MEDIUM** | [middleware.ts](file:///home/nxb/wifimarketing/src/middleware.ts#L5) | Không tin cậy `X-Forwarded-Host` chưa kiểm chứng để sinh redirect `308` có thể bị cache; đối chiếu host theo allowlist domain cấu hình (`APP_PUBLIC_ORIGIN`). |
+| `F-b8ff81d51f` | **MEDIUM** | [next.config.js](file:///home/nxb/wifimarketing/next.config.js#L5) | Loại bỏ wildcard `images.remotePatterns` (`**`) để chặn SSRF & DoS qua `/_next/image`; chỉ cho phép đúng hostname MinIO/nội bộ hoặc tắt Image Optimization remote nếu không dùng. |
+| `F-bd6b5f8d7b` | **LOW** | [portal-fleet-incident-2026-11-09-verification.json](file:///home/nxb/wifimarketing/outputs/portal-fleet-incident-2026-11-09-verification.json#L101) | Gỡ hoặc ẩn danh toàn bộ dữ liệu MAC/IP/inventory thực tế khỏi thư mục `outputs/` đang được track trong Git. |
 
-- **SSH vào AP:** chưa được cấp quyền trong đợt khảo sát này, nên chưa đo trực tiếp thời gian `mca-dump` và CPU/load của U6 khi có 60 client. Số 3s lấy từ log backend (`apSnapshot1Ms`).
-- **Băng thông gói ISP** và lưu lượng đỉnh WAN trong giờ họp: cần lấy từ Zabbix hoặc ISP trước khi cấu hình QoS.
-- **Khảo sát RF tại chỗ** (RSSI/SNR trong phòng T11) để chốt min-rate, công suất, kênh.
-- **Số liệu dưới tải thật:** khảo sát diễn ra ngoài giờ họp nên số liệu tải đỉnh lấy từ log và biên bản 16/11, không phải đo trực tiếp.
+---
+
+## Phase 1 — Vá Toàn Bộ 6 Lỗi HIGH Còn Lại & Lõi Xác Thực / Phân Quyền (Auth + RBAC + Media)
+
+### Nhóm 1A — Đóng lỗ hổng leo thang quyền Superadmin qua sai lệch `Content-Type`
+*Giải quyết cùng lúc **3 lỗ hổng**: `F-ab0fc1d6fb` (**HIGH**), `F-8b693453bb` (**HIGH**), `F-405d350a2d` (**MEDIUM**).*
+- **[api-access.ts](file:///home/nxb/wifimarketing/src/lib/api-access.ts#L47):**
+  - Với mọi request có body (POST/PUT/PATCH/DELETE) đi qua `withPermission`, **từ chối (`415 Unsupported Media Type`)** nếu route đọc JSON nhưng `Content-Type` không phải `application/json` (trừ danh sách route upload `multipart/form-data` tường minh).
+  - Không bao giờ bỏ qua `requiresAdminAction` chỉ vì `Content-Type` không khớp regex.
+- **[announcements/route.ts](file:///home/nxb/wifimarketing/src/app/api/announcements/route.ts#L78):** Kiểm tra tường minh `identity.role === 'SUPERADMIN'` ngay trước nhánh `action === 'reset-wifi'` (ném `AccessError(403)` nếu không đạt).
+- **[mikrotik/system/route.ts](file:///home/nxb/wifimarketing/src/app/api/mikrotik/system/route.ts#L63):** Kiểm tra tường minh `identity.role === 'SUPERADMIN'` ngay trong handler trước khi cho phép `reboot` / thao tác hệ thống.
+
+### Nhóm 1B — Cơ chế thu hồi phiên Admin tập trung & kiểm soát vòng đời SSE
+*Giải quyết cùng lúc **5 lỗ hổng**: `F-3161ebe03d` (**HIGH**), `F-4084fad9e6` (**MEDIUM**), `F-da52722e76` (**MEDIUM**), `F-65aec57403` (**MEDIUM**), `F-3003b9a0a0` (**MEDIUM**).*
+- **Schema & JWT (`prisma/schema.prisma`, `src/lib/auth.ts`, `src/lib/api-access.ts`):**
+  - Thêm cột `tokenVersion Int @default(1)` (hoặc `sessionRevokedBefore DateTime?`) trên bảng `AdminUser` và nhúng `tv` + `jti` vào JWT payload.
+  - Khi **đổi mật khẩu**, **reset mật khẩu** ([accounts/route.ts](file:///home/nxb/wifimarketing/src/app/api/admin/accounts/route.ts#L22)), **vô hiệu hóa tài khoản**, **đổi quyền/role**, hoặc **đổi MFA**: tăng `tokenVersion` ngay lập tức.
+  - Khi **đăng xuất** ([logout/route.ts](file:///home/nxb/wifimarketing/src/app/api/auth/logout/route.ts#L5)): lưu `jti` vào Redis denylist tới hết hạn `exp` (TTL = `exp - now`) và kiểm tra trong `getIdentity()` + bổ sung kiểm tra Origin/CSRF (`F-b8e1f36e1a`).
+- **Luồng SSE điểm danh ([stream/route.ts](file:///home/nxb/wifimarketing/src/app/api/attendance/sessions/[id]/stream/route.ts#L20-L29)):**
+  - Tái xác thực `getIdentity()` + `hasPermission()` + kiểm tra `exp`/`tokenVersion` định kỳ (mỗi 30s hoặc trước mỗi lần push) và đóng stream ngay nếu bị thu hồi.
+  - Giới hạn thời gian sống tối đa của 1 kết nối SSE (ví dụ 15–30 phút) để client tự reconnect qua `withPermission`.
+  - Dùng **shared Redis subscriber multiplexer** (1 kết nối Redis pub/sub dùng chung theo `sessionId`) + giới hạn số kết nối SSE đồng thời tối đa cho mỗi admin (`F-3003b9a0a0`).
+- **Tăng cường chống brute-force & enumeration đăng nhập:** Sửa race condition lockout sang thao tác nguyên tử Redis `INCR`/`EXPIRE` (`F-f2f8b3ab73`), luôn chạy dummy `bcrypt.compare` khi user không tồn tại (`F-2fd7def6f8`), và không dùng chung bucket `'unsealed'` toàn cục gây DoS đăng nhập (`F-7e20a7125a`).
+
+### Nhóm 1C — Chặn vượt kiểm tra Portal & Điểm danh khi thiếu `unifiSite`
+*Giải quyết **3 lỗ hổng**: `F-c1aba02a01` (**HIGH**), `F-40192630e0` (**LOW**), `F-9bb80094f9` (**LOW**).*
+- **[portal/route.ts](file:///home/nxb/wifimarketing/src/app/api/portal/route.ts#L41-L63):**
+  - **Không bao giờ** bỏ qua source binding, xác minh AP/VLAN hoặc cấp signed attendance session khi thiếu `unifiSite`. Nếu thiếu `unifiSite` trên chiến dịch UniFi thì fail-closed (hoặc chỉ cho phép đường dẫn MikroTik đã xác thực hợp lệ).
+  - Đảo thứ tự kiểm tra: luôn chạy kiểm tra `campaign-mismatch`, `ambiguity`, `AP-scope exclusion` **trước** khi gọi auto-authorization hoặc resume session (`F-40192630e0`).
+  - Không cho phép `GET /api/portal?templateId=...` trả về bản nháp (`draft`) chưa xuất bản cho người dùng chưa đăng nhập (`F-9bb80094f9`, `F-770f449ed0`).
+
+### Nhóm 1D — Khóa cứng SSH tới AP & Chống khuếch đại từ request chưa xác thực
+*Giải quyết **6 lỗ hổng**: `F-1012ab4245` (**HIGH**), `F-2dea625176` (**MEDIUM**), `F-240c3ef156` (**MEDIUM**), `F-b45d1d24bf` (**MEDIUM**), `F-fcc4380813` (**MEDIUM**), `F-89ffae84cb` (**MEDIUM**), `F-9b9b8cf364` (**MEDIUM**).*
+- **[ap-ssh.ts](file:///home/nxb/wifimarketing/src/lib/network/ap-ssh.ts#L72) & [unifi-portal-association.ts](file:///home/nxb/wifimarketing/src/lib/network/unifi-portal-association.ts#L58):**
+  - Bật bắt buộc `requirePinned: true` mặc định cho mọi cuộc gọi SSH tới AP từ luồng runtime/portal; tách riêng luồng admin chủ động pin host key khi onboard AP mới. Không bao giờ gửi credential quản trị AP trước khi khớp host key đã ghim.
+  - Truyền đầy đủ `stationMac` trên direct AP association path để không bỏ qua kiểm tra `hostapd_cli` (`F-3c6b3b40c5`).
+- **[unifi-callback-context.ts](file:///home/nxb/wifimarketing/src/lib/network/unifi-callback-context.ts#L18) & [/guest/s/[site]/route.ts](file:///home/nxb/wifimarketing/src/app/guest/s/[site]/route.ts#L7-L16):**
+  - Bổ sung rate limiting chặt theo IP nguồn và MAC + cache/singleflight kết quả `resolveCallbackSsid` (TTL ngắn) để request chưa xác thực không thể trigger SSH bão vào AP.
+  - Yêu cầu kiểm tra nguồn hợp lệ (source binding / sealed IP thuộc subnet guest) trước khi truy vấn controller/AP, tránh biến endpoint thành oracle dò client/SSID.
+- **[ap-work-scheduler.ts](file:///home/nxb/wifimarketing/src/lib/network/ap-work-scheduler.ts#L24):** Thêm ưu tiên hàng đợi ghi (**write-pending barrier**) sao cho lệnh thu hồi quyền (`revoke`/`kick`) luôn được ưu tiên trước các lệnh đọc từ portal.
+
+### Nhóm 1E — Chặn SSRF & đọc tệp cục bộ trong FFprobe/FFmpeg Video Normalization
+*Giải quyết `F-10ef9807f5` (**HIGH**, cần kiểm chứng nhanh trên môi trường chạy thực tế) và `F-fd54dbe6ac` (**LOW**), `F-e189dcc852` (**LOW**).*
+- **[media-normalization.ts](file:///home/nxb/wifimarketing/src/lib/media-normalization.ts#L23):**
+  - Cố định cờ an toàn cho cả `ffprobe` và `ffmpeg`: `-protocol_whitelist file,pipe` (chỉ đọc tệp cục bộ đã lưu tạm, tuyệt đối không cho `http,https,tcp,crypto,concat,hls`), `-f <demuxer>` dựa trên magic bytes (từ chối HLS/M3U8/playlist/concat).
+  - Kiểm tra `path.resolve` nằm chặt trong thư mục scratch tạm trước khi truyền đối số và luôn chèn `--` trước đường dẫn input.
+- **[media-validation.ts](file:///home/nxb/wifimarketing/src/lib/media-validation.ts#L17) & [upload/route.ts](file:///home/nxb/wifimarketing/src/app/api/upload/route.ts#L114):**
+  - Decode UTF-8/UTF-16 BOM và loại bỏ khoảng trắng đầu file khi quét SVG (hoặc chặn hẳn SVG upload nếu không thực sự cần).
+  - Đếm byte thực tế khi đọc stream upload (chặn bypass `Content-Length` bằng chunked transfer encoding) để tránh tràn RAM.
+
+---
+
+## Phase 2 — Vá Nhóm Lỗi MEDIUM Cốt Lõi: Phân Quyền Chức Năng, Vòng Đời Phiên WiFi & Điểm Danh (Trước Go-Live)
+
+### Nhóm 2A — Bịt các lỗ hổng phân quyền chéo giữa các module Admin (RBAC)
+- **[templates/[id]/route.ts](file:///home/nxb/wifimarketing/src/app/api/templates/[id]/route.ts#L109) (`F-1c4cb18128`):** Chặn xóa template nếu đang được tham chiếu bởi bất kỳ Campaign nào (tránh xóa dây chuyền Campaign và Access Logs).
+- **[unifi/ssids/route.ts](file:///home/nxb/wifimarketing/src/app/api/unifi/ssids/route.ts#L95) (`F-175960cbe1`, `F-cce3f8cb81`):** Yêu cầu quyền `campaigns:edit` khi tạo/gắn Campaign captive portal, và bảo vệ nhất quán SSID portal/gateway trên cả nhánh `update`/`delete`.
+- **[resource-api.ts](file:///home/nxb/wifimarketing/src/lib/network/resource-api.ts#L45) (`F-5a8099def0`):** Yêu cầu `SUPERADMIN` trên `GET` cho tài nguyên nhạy cảm `/file` của MikroTik.
+- **[client-context.ts](file:///home/nxb/wifimarketing/src/lib/network/client-context.ts#L66) (`F-773d39dc48`):** Bổ sung kiểm tra quyền feature Attendance và MikroTik trước khi trả dữ liệu ngữ cảnh thiết bị.
+- **[permissions.ts](file:///home/nxb/wifimarketing/src/lib/permissions.ts#L62) (`F-2d9d7705d0`):** Tách quyền `media:delete` riêng khỏi quyền upload/chỉnh sửa template/campaign.
+- **[rollback-admin-feature-rbac.sql](file:///deploy/rbac/rollback-admin-feature-rbac.sql) (`F-66feb84803`):** Sửa script rollback không nâng quyền `EDITOR` thành `OPERATOR` toàn cục và không đặt default cột role là `ADMIN`.
+- **[unifi/firewall/page.tsx](file:///home/nxb/wifimarketing/src/app/admin/unifi/firewall/page.tsx#L108) (`F-5eaba0fe96`):** Truyền tường minh `action` (`drop`/`reject`/`accept`) khi tạo firewall rule UniFi, không để fail-open mặc định.
+
+### Nhóm 2B — Khóa chặt vòng đời phiên WiFi, Reset WiFi & Điểm danh phòng họp
+- **[portal-source.ts](file:///home/nxb/wifimarketing/src/lib/network/portal-source.ts#L31) (`F-435fe15a09`):** Đổi mặc định `PORTAL_SOURCE_BINDING_ENABLED` sang **fail-closed (`true`)** khi biến môi trường chưa đặt ở production.
+- **[login/route.ts](file:///home/nxb/wifimarketing/src/app/api/login/route.ts#L91) (`F-5f8f6bc864`):** Gỡ hoặc yêu cầu token ký hợp lệ + xác thực nguồn trên đường dẫn legacy portal để chặn ghi đè `WifiUser` và làm bẩn log chiến dịch.
+- **[hotspot-gateway-sessions.ts](file:///home/nxb/wifimarketing/src/lib/network/hotspot-gateway-sessions.ts#L60-L185) (`F-33e5914469`, `F-898e0141fa`, `F-37bb504951`, `F-f83ad40964`):**
+  - Ghi nhận và kiểm tra bền vững `campaignResetKey`/`resetEpoch` trên phiên MikroTik gateway.
+  - Trong `runGatewaySessionTick`: thu hồi phiên ngay khi campaign bị tắt, xóa hoặc rút ngắn thời lượng (không tự gia hạn).
+  - Trong `resumeGatewaySession`: kiểm tra đầy đủ điều kiện đăng ký họp, guest admission và room WiFi; không cho `exempt-device` vượt qua bắt buộc điểm danh phòng họp hoặc lệnh Admin Reset WiFi.
+- **[portal-recovery.ts](file:///home/nxb/wifimarketing/src/lib/network/portal-recovery.ts#L18) & [portal-grant-worker.ts](file:///home/nxb/wifimarketing/src/lib/network/portal-grant-worker.ts#L59) (`F-841a667ac2`, `F-cfac79ae82`, `F-a0e47fc235`):**
+  - Tái kiểm tra policy, `attendance_gate`, thời hạn và DHCP source binding trước khi cấp quyền lại; thêm giới hạn số lần retry cho `DHCP_* 403`.
+- **Điểm danh & Roaming phòng họp (`F-8952fbf06e`, `F-81f646ccdb`, `F-8339141fbf`, `F-0ddc88d133`, `F-9430d39a73`, `F-59005b735f`, `F-9b69a82cb1`, `F-6aa634d269`):**
+  - Rà soát thống nhất 1 hàm trung tâm `revokeMeetingDeviceAccess(mac)` thực hiện đầy đủ: xóa UniFi native grant (mọi grant đang hoạt động), xóa `guest_authorized_mac` ipset trên **tất cả AP mục tiêu** (không chỉ hằng số `MEETING_ROOM_APS`), dọn khi kết thúc từng cuộc họp liền kề, và bắt buộc kiểm tra `targetApMacs` + trạng thái đăng ký trong cả `campaign-session-prewarm.ts` lẫn `campaign-session-roaming.ts`.
+- **[campaign-hotspot-policy.ts](file:///home/nxb/wifimarketing/src/lib/network/campaign-hotspot-policy.ts#L100) (`F-7a487c27f8`):** Khi kết thúc campaign đã adopt một guest WLAN có sẵn, bảo toàn trạng thái guest isolation gốc thay vì tắt isolation.
+
+### Nhóm 2C — Chặn XSS, SSE Injection, DNS Rebinding & Đệ quy vô hạn
+- **[login.html](file:///home/nxb/wifimarketing/login.html#L16) (`F-e86f8b256e`):** Escape/serialize an toàn biến MikroTik Hotspot trước khi đưa vào inline `<script>` (hoặc đọc từ `data-*` attribute bằng DOM API, không nội suy trực tiếp trong JS).
+- **[useAttendanceStream.ts](file:///home/nxb/wifimarketing/src/components/attendance/useAttendanceStream.ts#L22) (`F-84584c204a`):** Parse JSON cấu trúc của event SSE thay vì dùng `.includes()` chuỗi con (tránh việc khách WiFi nhập tên chứa chuỗi lỗi làm khóa màn hình admin).
+- **[portal-walled-garden-destination-sync.ts](file:///home/nxb/wifimarketing/src/lib/network/portal-walled-garden-destination-sync.ts#L21) (`F-a1a91ee121`):** Ghim IP đã resolve sau khi kiểm tra dải IP cấm (private/loopback/link-local) và fail-closed khi tái kiểm tra lỗi để chặn DNS rebinding.
+- **[unifi.ts](file:///home/nxb/wifimarketing/src/lib/unifi.ts#L493) (`F-53ff91b0fc`, `F-4c363005b3`, Primitive `F-8dea80c8fb`):** Giới hạn tối đa 1 lần retry sau HTTP 401 (chặn đệ quy vô hạn), đưa hash password + `tlsVerify` vào session cache key, và không auto-relogin trong `logout(true)`.
+- **[template-publishing.ts](file:///home/nxb/wifimarketing/src/lib/template-publishing.ts#L15) (`F-c388efc1df`):** Thêm giới hạn độ sâu đệ quy (`maxDepth = 16`) và tập `WeakSet` chống vòng lặp trong `normalizeStoredMedia`.
+
+### Nhóm 2D — Chống treo hệ thống Monitoring & Rò rỉ log
+- **[syslog-ng.conf](file:///home/nxb/wifimarketing/monitoring/syslog-ng.conf#L6-L14) & [secrets.ts](file:///home/nxb/wifimarketing/src/lib/network/secrets.ts#L20) (`F-251c5ac66c`, `F-77a580c1c2`, `F-91ac4c1540`):** Bổ sung danh sách khóa cần che (`x_iapp_key`, token, password), thay regex ẩn credential sang biểu thức tuyến tính không ReDoS, thêm giới hạn kết nối TCP và giới hạn kích thước trong [logrotate.conf](file:///home/nxb/wifimarketing/monitoring/logrotate.conf#L4) (`F-4861e48ab3`).
+- **[logs.ts](file:///home/nxb/wifimarketing/src/lib/monitor/logs.ts#L11-L33) & [syslog.ts](file:///home/nxb/wifimarketing/src/lib/monitor/syslog.ts#L33-L37) (`F-41573f0da9`, `F-9b4ace719c`, `F-61c69d0ffb`, `F-b87ce0e661`, `F-0d0fa9a045`):**
+  - Bắt lỗi và đẩy poison-pill log sang dead-letter/skip kèm tăng checkpoint (không để 1 dòng log hỏng làm treo vĩnh viễn hàng đợi).
+  - Cắt ngắn chuỗi log **trước** khi chạy `redactLog()` và thay regex sang tuyến tính; kiểm tra/chuẩn hóa timestamp, severity, lọc control bytes, và thêm hạn mức theo sender.
+
+---
+
+## Phase 3 — Vá Các Lỗi LOW, 3 Primitives & 3 Cảnh Báo Thư Viện OSV (Hardening)
+
+1. **Cập nhật thư viện OSV (`package.json` / `package-lock.json`):**
+   - Kiểm tra đường phụ thuộc của `unzipper@0.10.14` (`GHSA-2756-j7rr-9464` **HIGH** — thường kéo theo từ `exceljs`) -> override/nâng cấp lên `>=0.12.4` hoặc kiểm tra không dùng đường dẫn extract archive không tin cậy.
+   - Nâng cấp `glob` (`GHSA-c6wh-w8c3-cv3g` **MODERATE**) và `ws` lên `>=8.23.0` (`GHSA-37g9-w4hg-h9qr` **HIGH**, dev dependency) qua `npm audit` / `overrides`.
+2. **Xử lý 3 Primitives:**
+   - `F-1379214c15` ([admin-mfa.ts](file:///home/nxb/wifimarketing/src/lib/admin-mfa.ts#L20)): Thêm AES-GCM AAD (`admin:mfa:<userId>`) và tách khóa dẫn xuất (HKDF) riêng cho MFA TOTP thay vì dùng chung ngữ cảnh với credential thiết bị mạng.
+   - `F-154ca97439` ([media-worker.ts](file:///home/nxb/wifimarketing/src/lib/media-worker.ts#L17)): Giới hạn `maxAttempts` (ví dụ 3) cho job media để tránh job crash làm tắc queue vĩnh viễn.
+   - `F-8dea80c8fb` ([unifi.ts](file:///home/nxb/wifimarketing/src/lib/unifi.ts#L633)): Xử lý cùng Nhóm 2C ở trên.
+3. **Hardening các endpoint API & Network Utilities còn lại (nhóm LOW):**
+   - **SSRF & Credentials thiết bị mạng ([connections.ts](file:///home/nxb/wifimarketing/src/lib/network/connections.ts#L7-L86), [transport.ts](file:///home/nxb/wifimarketing/src/lib/network/transport.ts#L5)):** Chặn loopback/link-local/metadata IP trong `normalizeBaseUrl` (`F-0fc8c5f561`), xóa credential cũ khi đổi `baseUrl` sang origin khác (`F-bcc3380798`), bật TLS verify mặc định khi import (`F-4676ef1473`), giới hạn kích thước response + chặn redirect chéo scheme trong `deviceFetch` (`F-4ff8bd8ed2`).
+   - **Giới hạn phân trang, phạm vi ngày & rate limit (`F-d062e75f19`, `F-0498ddee59`, `F-6f3f6c44d1`, `F-85be6cbc33`, `F-9367d9f741`, `F-6b06847123`, `F-efb4507f5e`, `F-dea5e6bc61`, `F-3f580bdb97`):**
+     - Kẹp `limit` tối đa (vd `<= 200`), kẹp khoảng `from/to` (vd `<= 90` ngày) trên `/api/reports`, `/api/users`, `/api/unifi/info`, và monitor API.
+     - Đổi `GET /api/monitor/overview?refresh=true` sang `POST` yêu cầu quyền `operate`; dùng `Object.hasOwn()` trong `timeRange()`; giới hạn body JSON trên video-ad endpoints.
+   - **An toàn dữ liệu & UI (`F-183fb264e2`, `F-5aa4dbdfc7`, `F-5bc62b9947`, `F-0b9a1037e1`, `F-0e4195dca5`, `F-e8328bac20`, `F-2e59a95691`, `F-6f73810ba3`, `F-61d40c5ea5`):**
+     - Chuyển `phone` và `portalSessionId` từ URL query string sang `POST` body ([PortalRenderer.tsx](file:///home/nxb/wifimarketing/src/components/renderer/PortalRenderer.tsx#L1203)).
+     - Chặn `__proto__`/`constructor`/`prototype` trong [device-sync.ts](file:///home/nxb/wifimarketing/src/lib/cms/device-sync.ts#L70); dùng allowlist field trong `POST /api/unifi/settings`; chuẩn hóa MAC bằng 1 helper duy nhất trong `ownedGuestPulseBlocking`; từ chối URL chứa `username:password@` trong [redirect-url.ts](file:///home/nxb/wifimarketing/src/lib/redirect-url.ts#L32); tạo file key với mode `0600` ngay khi mở ([network-key.mjs](file:///home/nxb/wifimarketing/scripts/network-key.mjs#L13)).
+
+---
+
+## Checklist Xác Minh & Kiểm Thử Sau Khi Sửa (Verification Plan)
+
+1. **Automated Tests & Build:**
+   - Viết unit/integration test hồi quy cho từng nhóm trọng yếu:
+     - `api-access.ts`: gửi `Content-Type: application/octet-stream` + JSON `reset-wifi` / `reboot` bởi role `EDITOR` -> phải trả về `415` hoặc `403`.
+     - `auth` + `SSE`: đổi mật khẩu / logout / khóa tài khoản -> JWT cũ gọi API trả `401` và SSE stream tự ngắt.
+     - `portal/route.ts`: gọi `GET /api/portal` thiếu `unifiSite` -> không cấp signed session, không lộ trạng thái MAC.
+     - `media-normalization.ts`: truyền đường dẫn giả mạo hoặc tệp playlist M3U8 -> bị từ chối bởi protocol whitelist & demuxer pinning.
+     - `ap-ssh.ts`: kết nối AP chưa pin host key trên luồng portal -> fail-closed.
+   - Chạy toàn bộ test hiện có (`npm test` / `vitest`), typecheck (`npx tsc --noEmit`), và production build (`npm run build`).
+2. **Xác minh 21 hạng mục hạ tầng (Sheet `Can_Xac_Nhan_Hien_Truong` trong file Excel):**
+   - Kiểm tra trên server thực tế: đã rotate toàn bộ secret trong `.env.bak-before-vlan11`, tài khoản `admin` đã đổi mật khẩu + bật MFA, WAF/Caddy giới hạn kích thước request body nhỏ hơn `1024mb`, Redis & syslog chỉ bind nội bộ.
+3. **Tái kiểm toán (Re-audit):**
+   - Chạy `diff-review` của `security-audit` skill trên toàn bộ nhánh sửa lỗi đối chiếu với `baseline.json` hiện tại để xác nhận không phát sinh lỗ hổng mới.
+   - Cập nhật cột **Trạng thái xử lý** trong [BaoCao_Security_Audit_WiFiMarketing.xlsx](file:///home/nxb/wifimarketing/.tmp/security-audit-2026-12-11/BaoCao_Security_Audit_WiFiMarketing.xlsx) (sheet `Tong_Quan` sẽ tự tính % hoàn tất).
+
+---
+
+### Đề xuất bước tiếp theo
+Bạn có thể duyệt **Plan** này và chọn mức triển khai ngay:
+- **Gói 1 (Khuyến nghị trước):** Thực hiện ngay **Phase 0 + Phase 1** (đóng toàn bộ **8 lỗ hổng HIGH** + các lỗ hổng MEDIUM chung nguyên nhân gốc + viết test hồi quy).
+- **Gói 2 (Trọn gói trước Go-Live):** Thực hiện lần lượt **Phase 0 -> Phase 1 -> Phase 2** (đóng toàn bộ **HIGH + MEDIUM** cốt lõi).
+- **Gói 3 (Triệt để):** Thực hiện đầy đủ **Phase 0 -> Phase 3** (bao gồm cả **LOW**, **Primitives** và **OSV**).
+s

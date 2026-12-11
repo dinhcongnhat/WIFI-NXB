@@ -5,6 +5,8 @@ vi.mock('@/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_target, key) => 
 vi.mock('@/lib/auth', () => ({ authenticateRequest: () => ({ id: 'admin', username: 'admin' }) }));
 vi.mock('@/lib/attendance/monitor', () => ({ broadcastSessionUpdate: vi.fn() }));
 vi.mock('@/lib/unifi', () => ({ UnifiClient: class {} }));
+// Attendance requires a verified network (security audit F-c1aba02a01); the room controller check passes here.
+vi.mock('@/lib/network/campaign-hotspot', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/network/campaign-hotspot')>(), inspectUnifiPortal: vi.fn(async () => ({ liveVerified: true })) }));
 vi.mock('@/lib/settings', () => ({ getUnifiClientFromRequest: vi.fn(async () => { throw new Error('Controller unavailable in isolated route test'); }) }));
 import { resolvePortalRuntime } from '@/lib/attendance/runtime';
 import { POST as submit } from '@/app/api/attendance/portal/submit/route';
@@ -25,7 +27,7 @@ function memoryDatabase(initial: any[]) {
   const hooks: { beforeEnd?: () => Promise<void>; beforeRegister?: () => Promise<void> } = {};
   const client = (releases?: Array<() => void>) => ({
     systemSetting:{findUnique:async({where}:any)=>settings.has(where.key)?{key:where.key,value:structuredClone(settings.get(where.key))}:null,upsert:async({where,create,update}:any)=>{const value=settings.has(where.key)?update.value:create.value;settings.set(where.key,structuredClone(value));return {key:where.key,value};}},
-    admin: {findUnique: async () => ({id:'admin',username:'admin',role:'ADMIN',disabled:false})},
+    admin: {findUnique: async () => ({id:'admin',username:'admin',role:'SUPERADMIN',disabled:false})},
     $executeRaw: async (query: any) => {
       if (!releases) throw new Error('Locks must be acquired in a transaction');
       const sql = query.strings.join('');
@@ -78,7 +80,7 @@ afterEach(()=>vi.unstubAllEnvs());
 describe('attendance concurrent session transitions', () => {
   it('does not register a visitor after END wins the session row lock', async () => {
     const state = memoryDatabase([fixture()]); dependencies.db = state.db;
-    const token = (await resolvePortalRuntime(state.db,{ssid:'Office',mac:'02:11:22:33:44:55'})).portalSessionId;
+    const token = (await resolvePortalRuntime(state.db,{ssid:'Office',unifiSite:'default',mac:'02:11:22:33:44:55'})).portalSessionId;
     const endReached = deferred(); const endMayFinish = deferred();
     state.hooks.beforeEnd = async () => { endReached.release(); await endMayFinish.promise; };
     const ending = patch(request({ status: 'ENDED' }), { params: Promise.resolve({ id: 'meeting' }) });
@@ -95,7 +97,7 @@ describe('attendance concurrent session transitions', () => {
   });
   it('closes the interval when registration wins the session row lock before END', async () => {
     const state = memoryDatabase([fixture()]); dependencies.db = state.db;
-    const token = (await resolvePortalRuntime(state.db,{ssid:'Office',mac:'02:11:22:33:44:55'})).portalSessionId;
+    const token = (await resolvePortalRuntime(state.db,{ssid:'Office',unifiSite:'default',mac:'02:11:22:33:44:55'})).portalSessionId;
     const registrationReached = deferred(); const registrationMayFinish = deferred();
     state.hooks.beforeRegister = async () => { registrationReached.release(); await registrationMayFinish.promise; };
     const submitting = submit(request({ sessionId: 'meeting', ssid: 'Office', mac: '02:11:22:33:44:55', portalSessionId:token, answers: { fullname: 'Visitor' } }));
@@ -113,7 +115,7 @@ describe('attendance concurrent session transitions', () => {
   it('registers at most one identity when a signed device submits two identities concurrently',async()=>{
     const state=memoryDatabase([fixture()]);dependencies.db=state.db;
     const mac='02:11:22:33:44:55';
-    const portalSessionId=(await resolvePortalRuntime(state.db,{ssid:'Office',mac})).portalSessionId;
+    const portalSessionId=(await resolvePortalRuntime(state.db,{ssid:'Office',unifiSite:'default',mac})).portalSessionId;
     const replies=await Promise.all(['First visitor','Second visitor'].map(fullname=>submit(request({sessionId:'meeting',ssid:'Office',mac,portalSessionId,answers:{fullname}}))));
     expect(replies.map(response=>response.status).sort()).toEqual([200,409]);
     expect(state.registrations).toHaveLength(1);

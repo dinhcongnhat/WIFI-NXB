@@ -49,6 +49,6 @@
 .network-workspace .network-device-card .react-flow__handle-right { right:-1px; }
 
 /* Floor headings move with their first AP; they do not create topology devices. */
-.network-floor-heading { position:absolute; right:0; bottom:calc(100% + 44px); display:flex; align-items:center; gap:12px; white-space:nowrap; pointer-events:none; color:#334155; padding:6px 12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; }
-.network-floor-heading strong {font-size:16px;color:#1d4ed8;}
-.network-floor-heading span {font-size:11px;color:#64748b;}
+.network-floor-heading { position:absolute; right:0; bottom:calc(100% + 44px); display:flex; align-items:center; gap:12px; white-space:nowrap; pointer-events:none; color:var(--ink-700); padding:6px 12px; background:var(--accent-soft); border:1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius:8px; }
+.network-floor-heading strong {font-size:16px;color:var(--accent-strong);}
+.network-floor-heading span {font-size:11px;color:var(--ink-500);}

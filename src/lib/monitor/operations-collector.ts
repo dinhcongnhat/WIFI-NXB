@@ -8,7 +8,8 @@ type Save=(observation:Observation)=>Promise<unknown>;
 async function gate(key:string,seconds:number){return await redis.set(`monitor:operations:gate:${key}`,'1','EX',seconds,'NX')==='OK';}
 async function warn(scope:string,alert:OperationalAlert,connectionId?:string){
  const key=createHash('sha256').update(scope+':'+alert.code).digest('hex');
- if(await gate(`alert:${key}`,900))await enqueueLog({source:'operations',severity:'warning',message:alert.message,connectionId,metadata:{code:alert.code}});
+ // Each quarantined address is logged once a day; the conflict count metric carries the live state.
+ if(await gate(`alert:${key}`,alert.code.startsWith('dhcp-conflict:')?86400:900))await enqueueLog({source:'operations',severity:'warning',message:alert.message,connectionId,metadata:{code:alert.code}});
 }
 /** DHCP lease metrics belong to DHCP servers; alert coverage is tracked separately. */
 export async function collectDhcpOperations(client:{rawGet(path:string):Promise<unknown>},connectionId:string,save:Save,options:{alertExpected?:boolean}={}){

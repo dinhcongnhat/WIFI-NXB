@@ -3,6 +3,17 @@ import {SESSION_PREFIX} from '@/lib/network/campaign-session-policy';
 import {normalizeMac} from '@/lib/network/campaign-hotspot-policy';
 import {parseGuestSession,sessionKey,withGuestLease,saveGuestSession,type CampaignGuestSession,type SessionController} from '@/lib/network/campaign-sessions';
 import {isMeetingCampaignId} from './meeting-campaign';
+import {MEETING_ROOM_APS} from './meeting-settings';
+import {normalizeSsid,validMac} from '@/lib/network/campaign-hotspot-policy';
+
+/** Room APs, every AP advertising the meeting SSID, the grant's AP and the AP the client roamed to. */
+async function initialCachePending(client:{siteRequest(path:string):Promise<unknown>},value:CampaignGuestSession):Promise<string[]>{
+ const rows=(r:unknown)=>Array.isArray((r as {data?:unknown})?.data)?((r as {data:unknown[]}).data.filter(x=>!!x&&typeof x==='object') as Record<string,any>[]):[];
+ const [devices,stations]=await Promise.all([client.siteRequest('stat/device').then(rows),client.siteRequest('stat/sta').then(rows)]);
+ const meetingAps=devices.filter(d=>d.type==='uap'&&Array.isArray(d.vap_table)&&d.vap_table.some((v:any)=>v?.is_guest===true&&normalizeSsid(v.essid)===normalizeSsid(value.ssid))).map(d=>normalizeMac(d.mac));
+ const roamed=stations.filter(s=>normalizeMac(s.mac)===normalizeMac(value.mac)).map(s=>normalizeMac(s.ap_mac));
+ return Array.from(new Set([...MEETING_ROOM_APS.map(ap=>ap.mac),normalizeMac(value.apMac),...meetingAps,...roamed].filter(mac=>validMac(mac)))).sort();
+}
 
 const cursors=new Map<string,number>();
 const generation=(s:CampaignGuestSession)=>JSON.stringify([s.campaignId,s.connectionId,s.site,s.mac,s.wlanId,s.ssid,s.apMac,s.authorizedAt,s.expiresAt,s.authorizationResetEpoch,s.state,s.resetRequired,s.nativeAuthorizedAt,s.nativeExpiresAt]);
@@ -54,10 +65,10 @@ export async function runMeetingAccessCleanupTick(input:{connectionId:string;sit
      if(await nativeActive())return false;
     }
     await fence();if(!await current()||!await ended())return false;
-    // Native revocation does not remove the AP's forwarding cache. Keep the
-    // durable cleanup job until both room APs confirm this exact MAC is absent.
+    // Native revocation does not remove the AP's forwarding cache. Keep the durable cleanup
+    // job until every AP that may hold this grant confirms this exact MAC is absent (F-8952fbf06e).
     if(!client.clearGuestCache)throw Error('Meeting cleanup requires AP forwarding readback');
-    const pending=await client.clearGuestCache(value,value.cachePending??['a4:f8:ff:32:b4:b7','a4:f8:ff:32:c5:58'],async()=>{
+    const pending=await client.clearGuestCache(value,value.cachePending??await initialCachePending(client,value),async()=>{
      await fence();if(!await current()||!await ended())throw Error('Meeting cleanup generation changed');
     });
     await fence();if(!await current()||!await ended())return false;

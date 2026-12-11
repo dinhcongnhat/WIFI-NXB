@@ -106,18 +106,16 @@ export async function mapLimited<T>(
   );
   return results;
 }
+// Own-key lookup only: "constructor"/"__proto__" must not resolve to prototype members (F-dea5e6bc61).
+const TIME_PRESETS = new Map<string, number>([
+  ["1h", 3600],
+  ["6h", 21600],
+  ["24h", 86400],
+  ["7d", 604800],
+  ["30d", 2592000],
+]);
 export function timeRange(value: string | null) {
-  return (
-    (
-      {
-        "1h": 3600,
-        "6h": 21600,
-        "24h": 86400,
-        "7d": 604800,
-        "30d": 2592000,
-      } as Record<string, number>
-    )[value || "24h"] || 86400
-  );
+  return TIME_PRESETS.get(value || "24h") ?? 86400;
 }
 
 /** Custom windows require explicit instants; preset cache keys remain rolling. */

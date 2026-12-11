@@ -10,14 +10,14 @@ for (const width of [1280, 1440, 1920]) {
     await page.addInitScript(() => {
       localStorage.setItem(
         "token",
-        `test.${btoa(JSON.stringify({ id: "ui-test", username: "kiemthu", role: "VIEWER", exp: 4102444800 }))}.test`,
+        `test.${btoa(JSON.stringify({ id: "ui-test", username: "kiemthu", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"}, exp: 4102444800 }))}.test`,
       );
     });
     await page.route("**/api/auth/me", (route) =>
       route.fulfill({
         json: {
           success: true,
-          data: { id: "ui-test", username: "kiemthu", role: "VIEWER" },
+          data: { id: "ui-test", username: "kiemthu", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} },
         },
       }),
     );

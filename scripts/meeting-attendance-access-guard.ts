@@ -42,7 +42,8 @@ async function tick(){
   const vaps=ap.vap_table.filter((v:Record<string,any>)=>v.essid===session.ssid&&v.is_guest===true&&typeof v.wlanconf_id==='string');
   const ids=Array.from(new Set(vaps.map((v:Record<string,any>)=>v.wlanconf_id))) as string[];
   if(ids.length!==1)continue;
-  candidates.set(station.mac,[...(candidates.get(station.mac)||[]),{ap,wlanId:ids[0]}]);
+  // One location per AP: a dual-band association must not look like roaming (F-59005b735f).
+  const seen=candidates.get(station.mac)||[];if(!seen.some(l=>l.ap.mac===ap.mac))candidates.set(station.mac,[...seen,{ap,wlanId:ids[0]}]);
  }
  const results:{mac:string;outcome:string;reason?:string}[]=[];
  for(const [mac,locations] of candidates){
@@ -55,8 +56,8 @@ async function tick(){
    return {protected:false,record};
   };
   if((await eligible()).protected){results.push({mac,outcome:'protected-attendee'});continue;}
-  if(locations.length!==1){results.push({mac,outcome:'skip-roaming-overlap'});continue;}
-  const {ap,wlanId}=locations[0];
+  // Multi-AP association is no longer a reason to skip: revocation and purge cover every room AP,
+  // and each observed location is disconnected (F-59005b735f).
   const bulkAuthorized=snapshots.some(s=>s.rows.some(r=>r.mac===mac&&r.authorized===true));
   if(!bulkAuthorized&&await redis.exists(nudgeMarker(mac)))continue;
   try{await withGuestLease(key,async check=>{
@@ -67,11 +68,16 @@ async function tick(){
     if(!live||live.status!=='ACTIVE'||live.endTime<=new Date()||live.ssid!==session.ssid||live.unifiSite!==session.unifiSite||JSON.stringify(live.targetApMacs)!==JSON.stringify(session.targetApMacs)||current.protected||JSON.stringify(current.record?.value??null)!==generation)throw Error('New attendance, consent or scope protected');
    };
    await guard();
-   const snapshot=await readManagedApSnapshot({...input(ap),stationMac:mac}) as any;
-   const exact=snapshot.vap_table?.filter((v:any)=>matchesGuestVap(v,wlanId,ap.vap_table)&&v.essid===session.ssid&&v.sta_table?.some((s:any)=>s.mac===mac));
-   if(exact?.length!==1||!snapshot.guestAuthorizedMacs?.includes(mac)&&!nudgeTargets.has(mac)){results.push({mac,outcome:'skip-no-live-forwarding'});return;}
+   const live:typeof locations=[];
+   for(const location of locations){
+    const snapshot=await readManagedApSnapshot({...input(location.ap),stationMac:mac}) as any;
+    const exact=snapshot.vap_table?.filter((v:any)=>matchesGuestVap(v,location.wlanId,location.ap.vap_table)&&v.essid===session.ssid&&v.sta_table?.some((s:any)=>s.mac===mac));
+    if(exact?.length&&(snapshot.guestAuthorizedMacs?.includes(mac)||nudgeTargets.has(mac)))live.push(location);
+   }
+   if(!live.length){results.push({mac,outcome:'skip-no-live-forwarding'});return;}
    const native=controllerRows(await client.siteRequest('stat/guest')).filter(g=>g.mac===mac);
-   if(native.some(g=>typeof g.expired!=='boolean')||native.filter(g=>g.expired===false).length>1)throw Error('Ambiguous native grants');
+   // Several live grants are revoked together by MAC; they are not an exemption (F-9b69a82cb1).
+   if(native.some(g=>typeof g.expired!=='boolean'))throw Error('Ambiguous native grants');
    if(!apply){results.push({mac,outcome:'would-revoke-unregistered-or-no-connect'});return;}
    await guard();
    // Remove old guest attestations before the native grant, so a stale browser
@@ -89,7 +95,7 @@ async function tick(){
    // One nudge per MAC for this session, never repeated on every observer tick.
    await guard();
    const marker=nudgeMarker(mac);
-   if(await redis.set(marker,'1','EX',43200,'NX')==='OK')await disconnectApGuest({...input(ap),mac,wlanId,ssid:session.ssid,controllerVaps:ap.vap_table,assertLease:guard});
+   if(await redis.set(marker,'1','EX',43200,'NX')==='OK')for(const {ap,wlanId} of live)await disconnectApGuest({...input(ap),mac,wlanId,ssid:session.ssid,controllerVaps:ap.vap_table,assertLease:guard});
    await guard();
    if(first.record){const prior=parseGuestSession(first.record.value);await saveGuestSession(key,{...prior,state:'revoked',expiresAt:0,nativeExpiresAt:0,authorizationPendingUntil:0,resetRequired:true,revokedAt:Date.now()});}
    results.push({mac,outcome:'revoked-and-prompted'});

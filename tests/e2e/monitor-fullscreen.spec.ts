@@ -4,12 +4,12 @@ for (const fallback of [false, true]) {
   test(`monitor ${fallback ? "fallback" : "native"} fullscreen remains light and returns focus on Escape`, async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.addInitScript(({ fallback }) => {
-      localStorage.setItem("token", `test.${btoa(JSON.stringify({ exp: 4102444800, role: "VIEWER" }))}.test`);
+      localStorage.setItem("token", `test.${btoa(JSON.stringify({ exp: 4102444800, role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} }))}.test`);
       if (fallback) Object.defineProperty(Element.prototype, "requestFullscreen", { configurable: true, value: () => Promise.reject(new Error("Unavailable")) });
     }, { fallback });
     await page.route("**/api/**", route => {
       const pathname = new URL(route.request().url()).pathname;
-      if (pathname === "/api/auth/me") return route.fulfill({ json: { success: true, data: { id: "qa", username: "qa", role: "VIEWER" } } });
+      if (pathname === "/api/auth/me") return route.fulfill({ json: { success: true, data: { id: "qa", username: "qa", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} } } });
       if (pathname.endsWith("/overview")) return route.fulfill({ json: { success: true, data: { targets: [], connections: [], sites: [], collector: { quality: "missing" } } } });
       if (pathname.endsWith("/events")) return route.fulfill({ json: { success: true, quality: "fresh", data: { history: [], problems: [] } } });
       return route.fulfill({ json: { success: true, data: [] } });
@@ -36,10 +36,10 @@ for (const fallback of [false, true]) {
 }
 
 test("MikroTik management keeps hardware fields missing and light until the source supplies them", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("token", `test.${btoa(JSON.stringify({ exp: 4102444800, role: "VIEWER" }))}.test`));
+  await page.addInitScript(() => localStorage.setItem("token", `test.${btoa(JSON.stringify({ exp: 4102444800, role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} }))}.test`));
   await page.route("**/api/**", route => {
     const pathname = new URL(route.request().url()).pathname;
-    const data = pathname === "/api/auth/me" ? { id: "qa", username: "qa", role: "VIEWER" }
+    const data = pathname === "/api/auth/me" ? { id: "qa", username: "qa", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} }
       : pathname === "/api/network/connections" ? [{ id: "router", name: "Router nguồn", isDefault: true, config: {} }]
       : pathname === "/api/mikrotik/system" ? { resource: null, routerboard: null, identity: null, logs: [] } : [];
     return route.fulfill({ json: { success: true, data } });

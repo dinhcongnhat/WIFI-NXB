@@ -2,11 +2,13 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { AccessError } from '@/lib/api-access';
 import { decryptCredentials, encryptCredentials, redactSecrets, type ConnectionCredentials } from './secrets';
+import { assertSafeDeviceUrl } from './egress';
 export type NetworkProvider='UNIFI'|'MIKROTIK';
 export interface ResolvedConnection {id:string;provider:NetworkProvider;name:string;baseUrl:string;username:string|null;config:Record<string,unknown>;credentials:ConnectionCredentials;version:string|null;isDefault:boolean}
 export function normalizeBaseUrl(input:string):string {
   let url:URL;try{url=new URL(input.trim());}catch{throw new AccessError(400,'Địa chỉ phải có giao thức http:// hoặc https://.');}
   if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.hash||url.search||!url.hostname||url.pathname!=='/')throw new AccessError(400,'Địa chỉ kết nối chỉ gồm giao thức, máy chủ và cổng; không chứa mật khẩu hoặc đường dẫn.');
+  assertSafeDeviceUrl(url.origin);
   return url.origin;
 }
 export function publicConnection(row:any){
@@ -39,7 +41,7 @@ export async function importLegacyConnection(provider:NetworkProvider) {
       const current=await tx.networkConnection.findFirst({where:{provider},orderBy:{createdAt:'asc'}});if(current)return current;
       const marker=await tx.systemSetting.findUnique({where:{key:migrationKey}});
       if((marker?.value as {completed?:boolean}|null)?.completed)return null;
-      const imported=await tx.networkConnection.create({data:{provider,name:provider==='UNIFI'?'UniFi Controller':'MikroTik mặc định',baseUrl:normalizeBaseUrl(baseUrl!),username:data.username||(provider==='UNIFI'?process.env.UNIFI_USERNAME:process.env.MIKROTIK_USERNAME||process.env.MIKROTIK_USER)||null,encryptedCredentials,isDefault:true,config:{site:data.site||process.env.UNIFI_SITE||'default',allowInsecure:data.allowInsecure??(provider==='UNIFI')} as Prisma.InputJsonValue}});
+      const imported=await tx.networkConnection.create({data:{provider,name:provider==='UNIFI'?'UniFi Controller':'MikroTik mặc định',baseUrl:normalizeBaseUrl(baseUrl!),username:data.username||(provider==='UNIFI'?process.env.UNIFI_USERNAME:process.env.MIKROTIK_USERNAME||process.env.MIKROTIK_USER)||null,encryptedCredentials,isDefault:true,config:{site:data.site||process.env.UNIFI_SITE||'default',allowInsecure:data.allowInsecure===true} as Prisma.InputJsonValue}});
       if(setting){const {password,apiKey,...metadata}=data;await tx.systemSetting.update({where:{key},data:{value:{...metadata,migratedConnectionId:imported.id} as Prisma.InputJsonValue}});}
       await tx.systemSetting.upsert({where:{key:migrationKey},create:{key:migrationKey,value:{completed:true,connectionId:imported.id}},update:{value:{completed:true,connectionId:imported.id}}});
       return imported;
@@ -83,14 +85,18 @@ export async function saveConnection(input:SaveConnectionInput,actor:{id:string;
     if(current&&current.provider!==input.provider)throw new AccessError(400,'Không thể thay nhà cung cấp của kết nối.');
     if(input.provider==='UNIFI'&&!current&&await tx.networkConnection.findFirst({where:{provider:'UNIFI'}}))throw new AccessError(409,'Hệ thống hiện quản lý một UniFi Controller. Hãy sửa kết nối hiện có.');
     if(current?.isDefault&&input.isDefault===false)throw new AccessError(400,'Hãy đặt một kết nối khác làm mặc định trước.');
-    const credentials=current?decryptCredentials(current.encryptedCredentials):{};
+    // Stored secrets follow the destination they were issued for: a new origin or a TLS downgrade needs them re-entered (F-bcc3380798).
+    const tlsDowngrade=(current?.config as Record<string,unknown>|null)?.allowInsecure!==true&&config.allowInsecure===true;
+    const credentials=current&&current.baseUrl===baseUrl&&!tlsDowngrade?decryptCredentials(current.encryptedCredentials):{};
     for(const k of ['password','apiKey'] as const){const value=input.credentials?.[k];if(value!==undefined&&typeof value!=='string')throw new AccessError(400,'Thông tin xác thực không hợp lệ.');if(value?.trim())credentials[k]=value;}
     if(!credentials.password&&!credentials.apiKey)throw new AccessError(400,'Cần mật khẩu thiết bị hoặc UniFi API key.');
     const encryptedCredentials=encryptCredentials(credentials);
     const first=!(await tx.networkConnection.findFirst({where:{provider:input.provider}}));
     const isDefault=input.isDefault===true||current?.isDefault||first;
     if(isDefault)await tx.networkConnection.updateMany({where:{provider:input.provider,isDefault:true,...(current?{id:{not:current.id}}:{})},data:{isDefault:false}});
-    const data={name,baseUrl,username:input.username?.trim()||null,encryptedCredentials,config:{...((current?.config||{}) as Record<string,unknown>),...config} as Prisma.InputJsonValue,isDefault,status:'unknown',lastError:null};
+    const mergedConfig={...((current?.config||{}) as Record<string,unknown>),...config};
+    if(!current&&mergedConfig.allowInsecure===undefined)mergedConfig.allowInsecure=false;
+    const data={name,baseUrl,username:input.username?.trim()||null,encryptedCredentials,config:mergedConfig as Prisma.InputJsonValue,isDefault,status:'unknown',lastError:null};
     const saved=current?await tx.networkConnection.update({where:{id:current.id},data}):await tx.networkConnection.create({data:{...data,provider:input.provider}});
     const migrationKey=`networkImport:${input.provider}`;
     await tx.systemSetting.upsert({where:{key:migrationKey},create:{key:migrationKey,value:{completed:true,connectionId:saved.id}},update:{value:{completed:true,connectionId:saved.id}}});

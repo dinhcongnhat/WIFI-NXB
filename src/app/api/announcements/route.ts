@@ -51,6 +51,11 @@ async function handlePOST(req: NextRequest) {
     };
 
     if (action === 'create' || action === 'reset-wifi') {
+      const identity = await getIdentity(req);
+      // Reset WiFi disconnects every gateway user: Superadmin only, whatever withPermission inferred.
+      if (action === 'reset-wifi' && identity.role !== 'SUPERADMIN') {
+        return NextResponse.json({ success: false, error: 'Tài khoản không có quyền thực hiện thao tác này.' }, { status: 403 });
+      }
       if (!title) {
         return NextResponse.json(
           { success: false, error: 'Tiêu đề thông báo không được để trống' },
@@ -63,7 +68,7 @@ async function handlePOST(req: NextRequest) {
         data: {
           title,
           message: message || null,
-          createdBy: (await getIdentity(req)).username,
+          createdBy: identity.username,
         },
       });
 

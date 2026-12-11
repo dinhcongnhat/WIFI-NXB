@@ -106,6 +106,7 @@ export default function UnifiFirewallPage() {
         body: JSON.stringify({
           type: 'firewall',
           action: 'create',
+          ruleAction: fwFormData.action,
           name: fwFormData.name,
           ruleset: fwFormData.ruleset,
           src_ip: fwFormData.src_ip,
@@ -214,24 +215,22 @@ export default function UnifiFirewallPage() {
       />
 
       {/* Tabs */}
-      <div className="flex gap-4 mb-6">
+      <div className="ui-pill-tabs mb-5" role="tablist" aria-label="Phân mục tường lửa UniFi">
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'rules'}
           onClick={() => setActiveTab('rules')}
-          className={`px-4 py-2 rounded-lg font-medium transition-colors ${
-            activeTab === 'rules'
-              ? 'bg-blue-600 text-white'
-              : 'bg-white text-slate-600 hover:bg-slate-100'
-          }`}
+          className={activeTab === 'rules' ? 'is-active' : undefined}
         >
           Firewall Rules ({firewallRules.length})
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'portforwards'}
           onClick={() => setActiveTab('portforwards')}
-          className={`px-4 py-2 rounded-lg font-medium transition-colors ${
-            activeTab === 'portforwards'
-              ? 'bg-blue-600 text-white'
-              : 'bg-white text-slate-600 hover:bg-slate-100'
-          }`}
+          className={activeTab === 'portforwards' ? 'is-active' : undefined}
         >
           Port Forwards ({portForwards.length})
         </button>
@@ -240,7 +239,7 @@ export default function UnifiFirewallPage() {
       {activeTab === 'rules' ? (
         <>
           {/* Stats */}
-          <div className="grid grid-cols-3 gap-4 mb-6">
+          <div className="grid grid-cols-3 gap-2 sm:gap-4 mb-6">
             <div className="bg-white rounded-xl border border-slate-200 p-4 text-center">
               <p className="text-2xl font-bold text-slate-900">{firewallRules.length}</p>
               <p className="text-xs text-slate-500">Tổng Rules</p>
@@ -257,6 +256,7 @@ export default function UnifiFirewallPage() {
 
           {/* Rules List */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr className="bg-slate-50">
@@ -330,12 +330,14 @@ export default function UnifiFirewallPage() {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </>
       ) : (
         <>
           {/* Port Forwards List */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr className="bg-slate-50">
@@ -388,6 +390,7 @@ export default function UnifiFirewallPage() {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </>
       )}
@@ -406,7 +409,7 @@ export default function UnifiFirewallPage() {
               initial={{ scale: 0.95 }}
               animate={{ scale: 1 }}
               exit={{ scale: 0.95 }}
-              className="bg-white rounded-xl w-full max-w-lg overflow-hidden"
+              className="bg-white rounded-xl w-full max-w-lg max-h-[90dvh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">

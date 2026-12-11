@@ -53,20 +53,49 @@ async function handleGET(req: NextRequest) {
   }
 }
 
+/** Operator-editable fields per object (security audit F-0e4195dca5); anything else never reaches the controller. */
+const SETTINGS_FIELDS: Record<string, readonly string[]> = {
+  network: ['name', 'purpose', 'vlanId', 'vlanEnabled', 'ipSubnet', 'ipSubnetGw', 'dhcpdEnabled', 'dhcpdStart', 'dhcpdStop', 'dhcpdLease', 'domainName', 'dnsServer1', 'dnsServer2', 'enabled', 'isNat', 'igmpSnooping'],
+  usergroup: ['name', 'bandwidthPolicyDown', 'bandwidthPolicyUp', 'qosRateMarkDownEnabled'],
+  firewall: ['name', 'enabled', 'ruleset', 'src_ip', 'src_mac', 'src_network', 'src_cidr', 'src_port', 'dst_ip', 'dst_mac', 'dst_network', 'dst_cidr', 'dst_port', 'protocols', 'logging'],
+  portforward: ['name', 'src_ip', 'src_port', 'dst_ip', 'dst_port', 'protocol', 'log', 'enabled'],
+  dhcp: ['ip', 'mac', 'name', 'leasetime'],
+  dpi: ['enabled'],
+};
+const FIREWALL_ACTIONS = ['accept', 'drop', 'reject'];
+function settingsFields(type: string, input: Record<string, unknown>): Record<string, unknown> {
+  const keys = Object.hasOwn(SETTINGS_FIELDS, type) ? SETTINGS_FIELDS[type] : [];
+  const data: Record<string, unknown> = {};
+  for (const key of keys) if (Object.hasOwn(input, key)) data[key] = input[key];
+  // The CRUD verb is `action`, so the firewall rule's own action travels as `ruleAction`.
+  if (type === 'firewall' && input.ruleAction !== undefined) {
+    if (typeof input.ruleAction !== 'string' || !FIREWALL_ACTIONS.includes(input.ruleAction)) throw new Error('Hành động tường lửa không hợp lệ.');
+    data.action = input.ruleAction;
+  }
+  return data;
+}
+
 async function handlePOST(req: NextRequest) {
   try {
+    const body = await req.json();
+    const { action, type, id, ...input } = body;
+    let data: Record<string, unknown>;
+    try {
+      data = settingsFields(String(type), input);
+      if (type === 'firewall' && action === 'create' && !data.action) throw new Error('Chọn hành động cho quy tắc tường lửa (accept, drop hoặc reject).');
+    } catch (error) {
+      return NextResponse.json({ success: false, error: (error as Error).message }, { status: 400 });
+    }
+
     const client = await getUnifiClientFromRequest(req);
     await client.login();
-
-    const body = await req.json();
-    const { action, type, id, ...data } = body;
 
     let result: boolean | unknown = null;
 
     switch (type) {
       case 'network':
         if (action === 'create') {
-          result = await client.createNetwork(data as Parameters<typeof client.createNetwork>[0]);
+          result = await client.createNetwork(data as unknown as Parameters<typeof client.createNetwork>[0]);
         } else if (action === 'update' && id) {
           result = await client.updateNetwork(id, data);
         } else if (action === 'delete' && id) {
@@ -75,7 +104,7 @@ async function handlePOST(req: NextRequest) {
         break;
       case 'usergroup':
         if (action === 'create') {
-          result = await client.createUserGroup(data as Parameters<typeof client.createUserGroup>[0]);
+          result = await client.createUserGroup(data as unknown as Parameters<typeof client.createUserGroup>[0]);
         } else if (action === 'update' && id) {
           result = await client.updateUserGroup(id, data);
         } else if (action === 'delete' && id) {
@@ -84,7 +113,7 @@ async function handlePOST(req: NextRequest) {
         break;
       case 'firewall':
         if (action === 'create') {
-          result = await client.createFirewallRule(data as Parameters<typeof client.createFirewallRule>[0]);
+          result = await client.createFirewallRule(data as unknown as Parameters<typeof client.createFirewallRule>[0]);
         } else if (action === 'update' && id) {
           result = await client.updateFirewallRule(id, data);
         } else if (action === 'delete' && id) {
@@ -93,7 +122,7 @@ async function handlePOST(req: NextRequest) {
         break;
       case 'portforward':
         if (action === 'create') {
-          result = await client.createPortForward(data as Parameters<typeof client.createPortForward>[0]);
+          result = await client.createPortForward(data as unknown as Parameters<typeof client.createPortForward>[0]);
         } else if (action === 'update' && id) {
           result = await client.updatePortForward(id, data);
         } else if (action === 'delete' && id) {
@@ -102,13 +131,13 @@ async function handlePOST(req: NextRequest) {
         break;
       case 'dhcp':
         if (action === 'create') {
-          result = await client.createDhcpReservation(data as Parameters<typeof client.createDhcpReservation>[0]);
+          result = await client.createDhcpReservation(data as unknown as Parameters<typeof client.createDhcpReservation>[0]);
         } else if (action === 'delete' && id) {
           result = await client.deleteDhcpReservation(id);
         }
         break;
       case 'dpi':
-        if (data.enabled !== undefined) {
+        if (typeof data.enabled === 'boolean') {
           const siteId = client.getCurrentSite();
           result = await client.setDpiEnabled(siteId, data.enabled);
         }

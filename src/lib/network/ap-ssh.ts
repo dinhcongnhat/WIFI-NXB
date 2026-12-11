@@ -12,6 +12,7 @@ import type {AssociationHint} from './unifi-association-hints';
 interface Channel extends Duplex {stderr:Readable}
 interface Ssh extends EventEmitter {connect(options:Record<string,unknown>):void;exec(command:string,callback:(error:Error|undefined,stream:Channel)=>void):void;end():void;destroy():void}
 const {Client}=require('ssh2') as {Client:new()=>Ssh};
+/** `requirePinned` defaults to true: AP credentials are only ever sent to an already pinned host key. */
 export interface ManagedApConnection {connectionId:string;site:string;apMac:string;host:string;username:string;password:string;requirePinned?:boolean;assertLease?:()=>Promise<void>;deadlineMs?:number;priority?:ApWorkPriority;mode?:ApWorkMode}
 export interface ApGuestPurge extends ManagedApConnection {mac:string}
 export function guestMacDeleteInput(mac:string):string{return `del guest_authorized_mac ${canonicalDeviceMac(mac)}\n`;}
@@ -57,7 +58,7 @@ async function performManagedAp<T>(input:ManagedApConnection,work:(run:(command:
  if(isIP(input.host)!==4||!(/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(input.host))||![input.connectionId,input.site].every(v=>/^[a-zA-Z\d_-]{1,100}$/.test(v))||!input.username||!input.password)throw Error('Invalid managed AP connection');
  const key=`unifi:ap-host:${input.connectionId}:${input.site}:${apMac}`;const stored=await prisma.systemSetting.findUnique({where:{key}});const expected=(stored?.value as {sha256?:unknown}|undefined)?.sha256;
  if(stored&&(typeof expected!=='string'||!/^[a-f\d]{64}$/.test(expected)))throw Error('Invalid AP SSH host identity');
- if(input.requirePinned&&!stored)throw Error('Managed AP requires an existing SSH host identity');
+ if(input.requirePinned!==false&&!stored)throw Error('Managed AP requires an existing SSH host identity');
  const connection=new Client();let fingerprint='',expired=false;
  const run=(command:string,stdin='')=>new Promise<string>((resolve,reject)=>{
   if(expired){reject(Error('AP observation deadline exceeded'));return;}
@@ -87,6 +88,13 @@ async function withManagedAp<T>(input:ManagedApConnection,work:(run:(command:str
  const started=Date.now(),budget=input.deadlineMs??15000;
  const release=await acquireApWork(`${input.connectionId}:${input.site}:${canonicalDeviceMac(input.apMac)}`,input.priority??'interactive',input.mode??'write',budget);
  try{const remaining=budget-(Date.now()-started);if(remaining<500)throw Error('AP observation deadline exceeded');return await performManagedAp({...input,deadlineMs:remaining},work,identityCommand);}finally{await release();}
+}
+/**
+ * Operator-initiated onboarding (scripts/pin-ap-host-keys.ts): trust-on-first-use for one AP whose
+ * host key is not pinned yet. Runtime and portal paths never pin; they require an existing pin.
+ */
+export async function pinManagedApHostKey(input:ManagedApConnection):Promise<void>{
+ await withManagedAp({...input,requirePinned:false,mode:'write',priority:'background'},async()=>undefined);
 }
 /** U7 guest forwarding uses this MAC set; a station flag alone can be stale. */
 export function parseGuestAuthorizedMacs(output:string):string[]{

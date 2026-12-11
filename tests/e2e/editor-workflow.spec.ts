@@ -6,7 +6,7 @@ async function fixture(page:Page) {
   await page.addInitScript(()=>{localStorage.setItem('token',`audit.${btoa(JSON.stringify({exp:4102444800}))}.audit`);localStorage.setItem('username','audit');});
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;
-    if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'ADMIN'}}});
+    if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'SUPERADMIN'}}});
     const template={id:'edit-test',name:'Bản nháp kiểm thử',status:'draft',updatedAt:'2026-11-11T00:00:00Z',_count:{campaigns:0},layoutJson:saved,draftVersion:version,campaigns:[]};
     if(path==='/api/templates/edit-test'){
       if(route.request().method()==='PUT'){saved=route.request().postDataJSON().layoutJson;version++;}

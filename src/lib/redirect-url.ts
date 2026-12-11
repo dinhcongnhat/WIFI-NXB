@@ -29,7 +29,8 @@ export function normalizeRedirectUrl(raw: unknown): string | null {
 
   try {
     const parsed = new URL(candidate);
-    if (!HTTP_PROTOCOLS.has(parsed.protocol)) {
+    // Userinfo is refused like the downstream redirect guards do (F-e8328bac20).
+    if (!HTTP_PROTOCOLS.has(parsed.protocol) || parsed.username || parsed.password) {
       return null;
     }
 

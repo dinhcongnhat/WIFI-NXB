@@ -79,3 +79,12 @@ it('does not expire existing sessions at activation or carry the nightly MAC slo
 it('does not alter an ordinary non-work native deadline merely by enabling nightly work resets',()=>{
  vi.stubEnv('UNIFI_WORK_RESET_NIGHTLY_ENABLED','true');vi.stubEnv('UNIFI_WORK_RESET_NIGHTLY_STARTED_AT','2026-11-09T13:00:00Z');const night=Date.UTC(2026,10,9,17,59);vi.setSystemTime(night-3600000);expect(nativeWorkSessionDeadline({},night+3600000)).toBe(night+3600000);
 });
+it('F-18d0de30bc: nightly mode rotates at the nightly cutoff under rolling reset, and gateway campaigns ignore the UniFi rolling base',async()=>{
+ vi.stubEnv('UNIFI_WORK_RESET_NIGHTLY_ENABLED','false');
+ rows.set('campaignHotspot:sessionPolicy:c',{...policy,workResetMode:'nightly'});
+ vi.setSystemTime(Date.UTC(2026,10,12,10));
+ const day1=await reset.campaignResetEpoch(db,'c',a),gateway1=await reset.campaignResetEpoch(db,'c',a,{gateway:true});
+ vi.setSystemTime(Date.UTC(2026,10,13,10));
+ expect(await reset.campaignResetEpoch(db,'c',a)).not.toBe(day1);
+ expect(await reset.campaignResetEpoch(db,'c',a,{gateway:true})).not.toBe(gateway1);
+});

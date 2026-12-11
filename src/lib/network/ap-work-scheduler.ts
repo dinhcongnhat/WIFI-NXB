@@ -19,10 +19,13 @@ export class ApWorkScheduler {
  }
  private drain(){
   this.queue.sort((a,b)=>Number(a.priority==='background')-Number(b.priority==='background'));
+  // Write-pending barrier: once a revocation waits on an AP, new reads queue behind it.
+  const writesWaiting=new Set(this.queue.filter(entry=>entry.mode==='write').map(entry=>entry.key));
   for(let i=0;i<this.queue.length;){
    const entry=this.queue[i],ap=this.aps.get(entry.key)??{reads:0,write:false};
-   if(this.active>=this.limits.active||(entry.priority==='background'&&this.background>=this.limits.background)||ap.write||(entry.mode==='write'?ap.reads>0:ap.reads>=this.limits.readsPerAp)){i++;continue;}
+   if(this.active>=this.limits.active||(entry.priority==='background'&&this.background>=this.limits.background)||ap.write||(entry.mode==='write'?ap.reads>0:ap.reads>=this.limits.readsPerAp||writesWaiting.has(entry.key))){i++;continue;}
    this.queue.splice(i,1);if(entry.timer)clearTimeout(entry.timer);this.active++;if(entry.priority==='background')this.background++;
+   if(entry.mode==='write'&&!this.queue.some(item=>item.mode==='write'&&item.key===entry.key))writesWaiting.delete(entry.key);
    if(entry.mode==='write')ap.write=true;else ap.reads++;this.aps.set(entry.key,ap);let released=false;
    entry.resolve(()=>{if(released)return;released=true;this.active--;if(entry.priority==='background')this.background--;if(entry.mode==='write')ap.write=false;else ap.reads--;if(!ap.write&&!ap.reads)this.aps.delete(entry.key);this.drain();});
   }

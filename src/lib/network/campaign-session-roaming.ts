@@ -1,3 +1,4 @@
+import {assertManagedMeetingAdmission} from '@/lib/attendance/meeting-admission';
 import {nativeWorkSessionDeadline} from './campaign-session-policy';
 import {prisma} from '@/lib/prisma';
 import {normalizeSsid} from './campaign-hotspot-policy';
@@ -37,6 +38,8 @@ export async function resumeTimedGuest(scope:CampaignSessionScope,client:Session
     }
     return 'ineligible';
    }
+   // Live meeting, target AP and admission, exactly as the first grant checked them (F-0ddc88d133).
+   if(!await assertManagedMeetingAdmission({campaignId:prior.campaignId,site:scope.site,ssid:scope.ssid,mac:scope.mac,apMac:scope.apMac}).catch(()=>false))return 'ineligible';
   }
   const policy=readSessionPolicyConfig((await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(scope.campaignId)}}))?.value);
   const deadline=Math.min(workSessionDeadline(prior,policy),campaignEnd.getTime());

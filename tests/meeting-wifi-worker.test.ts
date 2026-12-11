@@ -32,6 +32,19 @@ describe('independent meeting WiFi scheduler',()=>{
   await runMeetingWifiTick();expect(lastStatus().status).toBe('applying');
  });
  it('waits for the owned custom portal before enabling broadcast',async()=>{mocks.wlans.mockResolvedValue([{_id:'meeting-wlan',name:'WIFI PHÒNG HỌP ',is_guest:false},{_id:'daily-wlan',name:'NXBST-2026'}]);await runMeetingWifiTick();expect(lastStatus().sites[0].message).toContain('cổng WiFi');expect(mocks.db.systemSetting.upsert).not.toHaveBeenCalled();expect(mocks.devices.mock.calls.every(call=>call[1]!=='PUT')).toBe(true);});
+ it('F-6aa634d269: queues an ended meeting for access cleanup while the next back-to-back meeting keeps the room WiFi',async()=>{
+  const applied={meeting:true,daily:false};
+  mocks.adapter.mockReturnValue({validate:vi.fn(),read:vi.fn(async()=>applied),desired:()=>applied,write:vi.fn()});
+  const ownership={version:1,owners:['ended-a'],consentOwners:['ended-a'],phase:'active',preparedAt:Date.now(),before:{meeting:false,daily:true},applied};
+  mocks.db.systemSetting.findMany.mockImplementation(async({where}:any)=>where.key.startsWith==='attendance:meeting-wifi:owned:'?[{key:'attendance:meeting-wifi:owned:connection:default',value:ownership}]:[]);
+  mocks.db.systemSetting.deleteMany=vi.fn(async()=>({count:1}));
+  await runMeetingWifiTick();
+  const cleanupWrite=mocks.db.systemSetting.upsert.mock.calls.find(([args]:any)=>String(args.where.key).includes('cleanup'));
+  expect(cleanupWrite?.[0].create.value).toEqual({version:1,meetingIds:['ended-a']});
+  expect(mocks.cleanup).toHaveBeenCalledWith(expect.objectContaining({endedMeetingIds:['ended-a']}));
+  const saved=mocks.db.systemSetting.upsert.mock.calls.map(([args]:any)=>args).find((args:any)=>args.where.key==='attendance:meeting-wifi:owned:connection:default');
+  expect(saved.create.value.consentOwners).toEqual(['meeting']);
+ });
  it('does no controller reads or writes on frontend processes',async()=>{process.env.APP_SERVER_MODE='frontend';await runMeetingWifiTick();expect(mocks.resolve).not.toHaveBeenCalled();expect(mocks.db.attendanceSession.findMany).not.toHaveBeenCalled();});
 });
 

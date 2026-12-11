@@ -32,6 +32,17 @@ beforeEach(() => {
   store.persisted.length = 0;
   store.queued.length = 0;
 });
+describe("operational log hardening (audit F-41573f0da9, F-b87ce0e661)", () => {
+  it("strips NUL, control characters and lone surrogates", () => {
+    expect(redactLog("a\u0000b\u001b[31mc\ud800d\tok")).toBe("ab[31mc\ufffdd\tok");
+  });
+  it("redacts any-scheme URL credentials and stays linear on colon-heavy input", () => {
+    expect(redactLog("ftp://user:pw@host/x")).toBe("ftp://[REDACTED]@host/x");
+    const started = Date.now();
+    redactLog("http://" + ":".repeat(60000));
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
 describe("operational log secret redaction", () => {
   it("removes network secret fields and quoted textual values before queueing and persistence", async () => {
     const secrets = [

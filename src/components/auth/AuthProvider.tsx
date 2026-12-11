@@ -1,18 +1,23 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { usePathname } from 'next/navigation';
 import { api } from '@/lib/api';
-import { type AdminRole, isAdminRole, hasPermission } from '@/lib/permissions';
+import { type AdminRole, type FeaturePermissions, isAdminRole, normalizePermissions } from '@/lib/permissions';
+import { adminPageFor, canOpenAdminPage } from '@/components/admin/navigation';
 
 interface AuthState {
   token: string | null;
   username: string | null;
   loading: boolean;
-  role: AdminRole;
+  role: AdminRole | null;
+  permissions: FeaturePermissions;
 }
 
 interface AuthContextType extends AuthState {
+  /** Edit access to the feature that owns the current page. */
   canOperate: boolean;
+  /** Superadmin: accounts, system settings, raw API. */
   canAdmin: boolean;
   login: (username: string, password: string, code?:string) => Promise<'ready'|'mfa-required'>;
   logout: () => Promise<void>;
@@ -50,7 +55,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     token: null,
     username: null,
     loading: true,
-    role: 'VIEWER',
+    role: null,
+    permissions: {},
   });
 
   useEffect(() => {
@@ -60,7 +66,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (isTokenExpired(token)) {
       localStorage.removeItem('token');
       localStorage.removeItem('username');
-      setState({ token: null, username: null, loading: false, role: 'VIEWER' });
+      setState({ token: null, username: null, loading: false, role: null, permissions: {} });
       return;
     }
 
@@ -68,18 +74,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       token,
       username,
       loading: true,
-      role: 'VIEWER',
+      role: null,
+      permissions: {},
     });
     let active = true;
-    api.get<{data:{role:AdminRole;username:string}}>('/api/auth/me', token || undefined).then(res => {
-      if(active && isAdminRole(res.data?.role)) setState(current => ({...current, role:res.data.role,username:res.data.username}));
+    api.get<{data:{role:AdminRole;username:string;permissions:FeaturePermissions}}>('/api/auth/me', token || undefined).then(res => {
+      if(active && isAdminRole(res.data?.role)) setState(current => ({...current, role:res.data.role,username:res.data.username,permissions:normalizePermissions(res.data.permissions)}));
     }).catch(() => {}).finally(() => {if(active)setState(current=>({...current,loading:false}));});
     return () => {active=false;};
   }, []);
 
   useEffect(() => {
     const handleUnauthorized = () => {
-      setState({ token: null, username: null, loading: false, role: 'VIEWER' });
+      setState({ token: null, username: null, loading: false, role: null, permissions: {} });
     };
 
     window.addEventListener('auth:unauthorized', handleUnauthorized);
@@ -89,14 +96,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(async (username: string, password: string, code?:string) => {
-    const res = await api.post<{ success: boolean; data: { token: string; username: string; role:AdminRole;mfaRequired?:boolean } }>(
+    const res = await api.post<{ success: boolean; data: { token: string; username: string; role:AdminRole;permissions:FeaturePermissions;mfaRequired?:boolean } }>(
       '/api/auth/login',
       { username, password,...(code?{code}:{}) }
     );
     if(res.data.mfaRequired)return 'mfa-required' as const;
     localStorage.setItem('token', res.data.token);
     localStorage.setItem('username', res.data.username);
-    setState({ token: res.data.token, username: res.data.username, loading: false, role:isAdminRole(res.data.role)?res.data.role:'VIEWER' });
+    setState({ token: res.data.token, username: res.data.username, loading: false, role:isAdminRole(res.data.role)?res.data.role:null, permissions:normalizePermissions(res.data.permissions) });
     return 'ready' as const;
   }, []);
 
@@ -106,11 +113,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {}
     localStorage.removeItem('token');
     localStorage.removeItem('username');
-    setState({ token: null, username: null, loading: false, role: 'VIEWER' });
+    setState({ token: null, username: null, loading: false, role: null, permissions: {} });
   }, []);
 
+  // Null outside the App Router (isolated component renders).
+  const pathname = usePathname() ?? '';
+  const canOperate = canOpenAdminPage(adminPageFor(pathname), state.role, state.permissions, 'edit');
+
   return (
-    <AuthContext.Provider value={{ ...state, canOperate:hasPermission(state.role, 'operate'),canAdmin:hasPermission(state.role, 'admin'), login, logout }}>
+    <AuthContext.Provider value={{ ...state, canOperate, canAdmin: state.role === 'SUPERADMIN', login, logout }}>
       {children}
     </AuthContext.Provider>
   );

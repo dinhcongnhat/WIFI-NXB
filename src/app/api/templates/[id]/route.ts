@@ -104,6 +104,9 @@ async function handleDELETE(
   }
 
   try {
+    // Campaign.template cascades to campaigns and their access logs: never delete a referenced template.
+    const campaigns = await prisma.campaign.count({ where: { templateId: params.id } });
+    if (campaigns) return NextResponse.json({ success: false, error: 'Mẫu đang được dùng bởi chiến dịch. Hãy đổi mẫu của chiến dịch trước khi xóa.' }, { status: 409 });
     const references = await prisma.attendanceSession.count({ where: { templateId: params.id } });
     if (references) return NextResponse.json({ success: false, error: 'Mẫu đang được dùng trực tiếp bởi buổi điểm danh. Hãy đổi mẫu hoặc xóa buổi điểm danh trước.' }, { status: 409 });
     await prisma.template.delete({ where: { id: params.id } });

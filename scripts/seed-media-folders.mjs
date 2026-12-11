@@ -14,14 +14,20 @@ function formatEndpoint(raw) {
   return u;
 }
 
+function requiredEnv(name) {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is required`);
+  return value;
+}
+
 const BUCKET = process.env.MINIO_BUCKET || 'wifimarketing';
 const endpoint = formatEndpoint(process.env.MINIO_ENDPOINT);
 const s3Client = new S3Client({
   endpoint,
   region: 'us-east-1',
   credentials: {
-    accessKeyId: process.env.MINIO_ACCESS_KEY || 'minioadmin',
-    secretAccessKey: process.env.MINIO_SECRET_KEY || 'minioadmin',
+    accessKeyId: requiredEnv('MINIO_ACCESS_KEY'),
+    secretAccessKey: requiredEnv('MINIO_SECRET_KEY'),
   },
   forcePathStyle: true,
 });

@@ -69,6 +69,15 @@ vi.mock('@/lib/attendance/live-presence', async () => {
   return { readRoomAttendancePresence: async (input: { clients: any[]; devices: any[] }) => ({ clients: observedClients(input.clients, input.devices), healthy: true }) };
 });
 vi.mock('@/lib/auth', () => ({ authenticateRequest: mocks.auth }));
+// Attendance needs a verified network (security audit F-c1aba02a01): the controller agrees with the database here.
+vi.mock('@/lib/network/campaign-hotspot', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/network/campaign-hotspot')>(),
+  inspectUnifiPortal: async (context: any) => {
+    const [{ resolvePortalRuntime }, { prisma }] = await Promise.all([import('@/lib/attendance/runtime'), import('@/lib/prisma')]);
+    const runtime = await resolvePortalRuntime(prisma as any, context);
+    return { liveVerified: false, campaign: { id: runtime.campaign?.id }, connectionId: 'test-controller', resolvedApMac: context.apMac };
+  },
+}));
 vi.mock('@/lib/redis', () => ({
   redis: mocks.redis,
   isVideoWatched: vi.fn(async () => true),
@@ -134,8 +143,8 @@ describe('meeting attendance new policies (early check-in, break time, open-ende
     vi.stubEnv('PORTAL_SOURCE_BINDING_ENABLED','false');
     vi.useFakeTimers();
     mocks.settingsStore.clear();
-    mocks.auth.mockReturnValue({ id: 'admin-1', username: 'admin', role: 'ADMIN' });
-    mocks.db.admin.findUnique.mockResolvedValue({ id: 'admin-1', username: 'admin', role: 'ADMIN', disabled: false });
+    mocks.auth.mockReturnValue({ id: 'admin-1', username: 'admin', role: 'SUPERADMIN' });
+    mocks.db.admin.findUnique.mockResolvedValue({ id: 'admin-1', username: 'admin', role: 'SUPERADMIN', disabled: false });
     mocks.db.template.findUnique.mockResolvedValue(readyTemplate);
     mocks.db.campaign.findMany.mockResolvedValue([]);
     mocks.db.campaign.findFirst.mockResolvedValue(null);
@@ -295,7 +304,7 @@ describe('meeting attendance new policies (early check-in, break time, open-ende
     const apMac = MEETING_ROOM_APS[0].mac;
     const attendeeMac = 'aa:bb:cc:11:22:33';
     const portalRes = await portal(
-      req(`/api/portal?ssid=${encodeURIComponent(MEETING_ROOM_SSID)}&apMac=${encodeURIComponent(apMac)}&mac=${attendeeMac}`)
+      req(`/api/portal?unifiSite=default&ssid=${encodeURIComponent(MEETING_ROOM_SSID)}&apMac=${encodeURIComponent(apMac)}&mac=${attendeeMac}`)
     );
     expect(portalRes.status).toBe(200);
     const portalData = (await portalRes.json()).data;
@@ -420,6 +429,18 @@ describe('meeting attendance new policies (early check-in, break time, open-ende
     expect(reg.intervals[0].joinedAt).toEqual(t0830);
     expect(reg.intervals[0].leftAt).toEqual(t1200);
     expect(reg.intervals[0].durationSeconds).toBe(11700);
+
+    // 24/11: an ended meeting's end time can be moved EARLIER and the report is re-trimmed.
+    const t1100 = new Date(t1200.getTime() - 3600000);
+    const later = await updateSession(req('/api/attendance/sessions/session-1', 'PATCH', { status: 'ENDED', endTime: new Date(t1200.getTime() + 60000).toISOString() }), { params: Promise.resolve({ id: 'session-1' }) });
+    expect(later.status).toBe(409);
+    const earlier = await updateSession(req('/api/attendance/sessions/session-1', 'PATCH', { status: 'ENDED', endTime: t1100.toISOString() }), { params: Promise.resolve({ id: 'session-1' }) });
+    expect(earlier.status).toBe(200);
+    const re = (await earlier.json()).data;
+    expect(new Date(re.endedAt).toISOString()).toBe(t1100.toISOString());
+    expect(reg.intervals[0].leftAt).toEqual(t1100);
+    expect(reg.totalPresentSeconds).toBe(11700 - 3600);
+    expect(reg.lastSeenAt).toEqual(t1100);
   });
 
   it('handles edge cases: pre-start departure without false grace presence, break-end offline transition, portal re-submission, and retroactive end state restoration', async () => {
@@ -459,8 +480,8 @@ describe('meeting attendance new policies (early check-in, break time, open-ende
     const normalMac = 'aa:bb:cc:00:00:02';
 
     // Attendee 1 & 2 both check in at 08:00 (before 08:30)
-    const pEarly = (await (await portal(req(`/api/portal?ssid=${encodeURIComponent(MEETING_ROOM_SSID)}&apMac=${encodeURIComponent(apMac)}&mac=${earlyLeaveMac}`))).json()).data;
-    const pMain = (await (await portal(req(`/api/portal?ssid=${encodeURIComponent(MEETING_ROOM_SSID)}&apMac=${encodeURIComponent(apMac)}&mac=${normalMac}`))).json()).data;
+    const pEarly = (await (await portal(req(`/api/portal?unifiSite=default&ssid=${encodeURIComponent(MEETING_ROOM_SSID)}&apMac=${encodeURIComponent(apMac)}&mac=${earlyLeaveMac}`))).json()).data;
+    const pMain = (await (await portal(req(`/api/portal?unifiSite=default&ssid=${encodeURIComponent(MEETING_ROOM_SSID)}&apMac=${encodeURIComponent(apMac)}&mac=${normalMac}`))).json()).data;
 
     const s1 = await submit(
       req('/api/attendance/portal/submit', 'POST', {
@@ -531,7 +552,7 @@ describe('meeting attendance new policies (early check-in, break time, open-ende
 
     // At 10:00, Attendee 2 re-submits portal form on reconnect -> must preserve firstSeenAt = 08:30 and reopen PRESENT interval
     vi.setSystemTime(t1000);
-    const pMainReconnect = (await (await portal(req(`/api/portal?ssid=${encodeURIComponent(MEETING_ROOM_SSID)}&apMac=${encodeURIComponent(apMac)}&mac=${normalMac}`))).json()).data;
+    const pMainReconnect = (await (await portal(req(`/api/portal?unifiSite=default&ssid=${encodeURIComponent(MEETING_ROOM_SSID)}&apMac=${encodeURIComponent(apMac)}&mac=${normalMac}`))).json()).data;
     const s2Reconnect = await submit(
       req('/api/attendance/portal/submit', 'POST', {
         sessionId: 'session-1',
@@ -579,7 +600,7 @@ describe('meeting attendance new policies (early check-in, break time, open-ende
     expect(mainReg.lastSeenAt).toEqual(t1400);
 
     const lateMac = 'aa:bb:cc:00:00:03';
-    const pLate = (await (await portal(req(`/api/portal?ssid=${encodeURIComponent(MEETING_ROOM_SSID)}&apMac=${encodeURIComponent(apMac)}&mac=${lateMac}`))).json()).data;
+    const pLate = (await (await portal(req(`/api/portal?unifiSite=default&ssid=${encodeURIComponent(MEETING_ROOM_SSID)}&apMac=${encodeURIComponent(apMac)}&mac=${lateMac}`))).json()).data;
     const sLate = await submit(
       req('/api/attendance/portal/submit', 'POST', {
         sessionId: 'session-1',

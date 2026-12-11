@@ -6,13 +6,13 @@ import { usePathname } from 'next/navigation';
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { adminNavigation, roleLabels } from './navigation';
+import { adminNavigation, canOpenAdminPage, roleLabels } from './navigation';
 
 interface Props { open: boolean; onClose: () => void }
 
 export default function AdminSidebar({ open, onClose }: Props) {
   const pathname = usePathname();
-  const { canAdmin, role, username } = useAuth();
+  const { canAdmin, role, permissions, username } = useAuth();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     unifi: pathname.startsWith('/admin/unifi'), mikrotik: pathname.startsWith('/admin/mikrotik'),
   });
@@ -60,14 +60,15 @@ export default function AdminSidebar({ open, onClose }: Props) {
     <aside ref={panel} id="admin-sidebar" className={`admin-sidebar ${open ? 'is-open' : ''}`} aria-label="Điều hướng quản trị" role={open ? 'dialog' : undefined} aria-modal={open || undefined}>
       <div className="admin-sidebar-brand">
         <Link href="/admin" onClick={onClose} className="admin-brand-link">
-          <Image src="/logo.png" alt="" width={36} height={36} priority />
+          <Image src="/logo.png" alt="" width={36} height={36} style={{ width: 36, height: 36 }} priority />
           <span><strong>WiFi Marketing</strong><small>Quản trị mạng và truy cập</small></span>
         </Link>
         <button ref={closeButton} onClick={onClose} className="admin-icon-button admin-mobile-only" aria-label="Đóng trình đơn"><X /></button>
       </div>
       <nav className="admin-navigation" aria-label="Điều hướng chính">
         {adminNavigation.map(group => {
-          const items = group.items.filter(item => !item.adminOnly || canAdmin);
+          // Only granted features; personal security sits in the header for non-Superadmins.
+          const items = group.items.filter(item => item.self ? canAdmin : canOpenAdminPage(item, role, permissions));
           if (!items.length) return null;
           const Icon = group.icon;
           return <div key={group.id} className="admin-nav-group">
@@ -85,7 +86,7 @@ export default function AdminSidebar({ open, onClose }: Props) {
           </div>;
         })}
       </nav>
-      <div className="admin-sidebar-footer"><strong>{username}</strong><span>{roleLabels[role || 'VIEWER']}</span></div>
+      <div className="admin-sidebar-footer"><strong>{username}</strong><span>{role ? roleLabels[role] : ''}</span></div>
     </aside>
   </>;
 }

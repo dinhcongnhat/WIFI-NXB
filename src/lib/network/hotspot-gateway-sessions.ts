@@ -31,6 +31,20 @@ export async function listGatewaySessions(filter:{state?:GatewaySession['state']
  return rows.flatMap(row=>{const s=parse(row.value);return s&&(!filter.state||s.state===filter.state)&&(!filter.campaignId||s.campaignId===filter.campaignId)?[s]:[];});
 }
 
+/** Admin Reset WiFi after this grant: the session is stale whatever its expiresAt (F-33e5914469). */
+async function resetAfter(session:GatewaySession):Promise<boolean>{
+ const value=(await prisma.systemSetting.findUnique({where:{key:campaignResetKey(session.campaignId)}}))?.value as {resetAt?:unknown}|undefined;
+ return Number.isFinite(value?.resetAt)&&session.authorizedAt<Number(value!.resetAt);
+}
+/** Why an active non-meeting session must end now, or null (F-898e0141fa). */
+async function campaignRevocation(session:GatewaySession,now:number):Promise<string|null>{
+ const c=await prisma.campaign.findUnique({where:{id:session.campaignId},select:{active:true,endTime:true,ssid:true}});
+ if(!c)return 'campaign-deleted';
+ if(!c.active)return 'campaign-inactive';
+ if(c.ssid.trim()!==session.ssid)return 'campaign-ssid-changed';
+ return new Date(c.endTime).getTime()<=now?'campaign-ended':null;
+}
+
 /** Ledger first, then the router: the orphan sweep never sees a grant without its ledger row. */
 export async function grantGatewaySession(input:{campaignId:string;network:GatewayNetwork;mac:string;ip:string;minutes:number;expiresAt?:number;resetEpoch?:string}):Promise<GatewaySession>{
  const now=Date.now();
@@ -54,11 +68,17 @@ export async function resumeGatewaySession(ip:string,network:GatewayNetwork,now=
  const row=await prisma.systemSetting.findUnique({where:{key:gatewaySessionKey(network.server,mac)}});
  const session=row?parse(row.value):null;
  if(!session||session.state!=='active'||session.server!==network.server||session.expiresAt-now<60000)return false;
- const campaign=session.campaignId.startsWith('meeting_')?null:await prisma.campaign.findUnique({where:{id:session.campaignId},select:{active:true,endTime:true,ssid:true}});
- if(!session.campaignId.startsWith('meeting_')&&(!campaign||!campaign.active||campaign.endTime.getTime()<=now||campaign.ssid.trim()!==network.ssid))return false;
+ if(session.ssid!==network.ssid||await resetAfter(session))return false;
+ if(!session.campaignId.startsWith('meeting_')&&await campaignRevocation(session,now))return false;
  if(session.campaignId.startsWith('meeting_')){
   const id=session.campaignId.slice(8),m=await prisma.attendanceSession.findUnique({where:{id},select:{status:true,endTime:true}});
   if(!m||!['ACTIVE','READY'].includes(m.status)||new Date(m.endTime).getTime()<=now)return false;
+  // Same admission as the grant and the tick: registration or guest admission, room WiFi managed (F-37bb504951).
+  const [{readMeetingSettings},{hasMeetingGuestAdmission}]=await Promise.all([import('@/lib/attendance/meeting-settings'),import('@/lib/attendance/meeting-guests')]);
+  const settings=await readMeetingSettings(prisma,id);
+  if(!settings.manageRoomWifi||!settings.attendanceEnabled)return false;
+  const registration=await prisma.attendanceRegistration.findFirst({where:{sessionId:id,primaryMac:mac},select:{id:true}});
+  if(!registration&&!await hasMeetingGuestAdmission(id,mac))return false;
  }
  await save({...session,ip});
  await loginHotspotGuest({mac,ip,network,minutes:Math.ceil((session.expiresAt-now)/60000)});
@@ -85,9 +105,10 @@ const defaultKicker:Kicker=async macs=>{
 let kicker:Kicker=defaultKicker;
 export function setGatewayKickerForTests(fn?:Kicker):void{kicker=fn??defaultKicker;}
 
+/** Ledger first: if the router call fails the login has no live row and the orphan sweep retries it. */
 async function revoke(session:GatewaySession,reason:string):Promise<void>{
+ if(session.authorizedAt)await save({...session,state:'revoked',revokedAt:Date.now(),revokeReason:reason});
  await revokeHotspotGuest(session.mac);
- await save({...session,state:'revoked',revokedAt:Date.now(),revokeReason:reason});
 }
 
 /** Admin "Reset WiFi" / "Ngắt tất cả" for a gateway campaign. */
@@ -131,9 +152,14 @@ export async function runGatewaySessionTick(now=Date.now()):Promise<{expired:num
  try{
   const active=await listGatewaySessions({state:'active'});
   const due:{session:GatewaySession;reason:string}[]=[];
-  const meetingState=new Map<string,boolean>();
+  const meetingState=new Map<string,boolean>(),campaignState=new Map<string,string|null>();
   for(const session of active){
    if(session.expiresAt<=now){due.push({session,reason:'expired'});continue;}
+   if(await resetAfter(session)){due.push({session,reason:'admin-reset'});continue;}
+   if(!session.campaignId.startsWith('meeting_')){
+    if(!campaignState.has(session.campaignId))campaignState.set(session.campaignId,await campaignRevocation(session,now));
+    const reason=campaignState.get(session.campaignId);if(reason){due.push({session,reason});continue;}
+   }
    if(session.campaignId.startsWith('meeting_')){
     const id=session.campaignId.slice(8);
     if(!meetingState.has(id)){const m=await prisma.attendanceSession.findUnique({where:{id},select:{status:true,endTime:true}});meetingState.set(id,!!m&&['ACTIVE','READY'].includes(m.status)&&new Date(m.endTime).getTime()>now);}
@@ -155,6 +181,8 @@ export async function runGatewaySessionTick(now=Date.now()):Promise<{expired:num
     else{const c=await prisma.campaign.findUnique({where:{id:session.campaignId},select:{endTime:true}});ends.set(session.campaignId,c?.endTime?new Date(c.endTime).getTime():null);policies.set(session.campaignId,(await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(session.campaignId)}}))?.value);}
    }
    const end=ends.get(session.campaignId);if(!end)continue;
+   // Campaign/meeting end moved earlier: the ledger follows it, so the tick revokes on time.
+   if(end<session.expiresAt){await save({...session,expiresAt:end});continue;}
    const deadline=gatewaySessionDeadline({campaignId:session.campaignId,campaignEnd:end,mac:session.mac,authorizedAt:session.authorizedAt},policies.get(session.campaignId));
    if(deadline<=session.expiresAt+60000)continue;
    const network=networks.find(n=>n.server===session.server);if(!network)continue;
@@ -181,16 +209,19 @@ export async function runGatewaySessionTick(now=Date.now()):Promise<{expired:num
    }
   }
 
-  // Exempt devices: permanent bypass on every gateway server, managed by comment.
+  // Exempt devices: permanent bypass on gateway servers, managed by comment. Never on a room
+  // whose meeting requires attendance: exemption skips the guest portal, not registration (F-f83ad40964).
   const exempt=new Set((await listDeviceExemptions()).filter(d=>d.enabled).map(d=>normalizeMac(d.mac)));
+  const meetingSsids=new Set((await prisma.attendanceSession.findMany({where:{status:{in:['ACTIVE','READY']},endTime:{gt:new Date(now)}},select:{ssid:true}})).map(m=>m.ssid.trim()));
+  const bypassNetworks=networks.filter(n=>!meetingSsids.has(n.ssid));
   const existing=(await router.rawRequest(`/ip/hotspot/ip-binding?comment=${encodeURIComponent(BYPASS_COMMENT)}`,'GET')) as Record<string,unknown>[];
   const present=new Set<string>();
   for(const row of Array.isArray(existing)?existing:[]){
    const mac=normalizeMac(String(row['mac-address']??'')),key=`${row.server}|${mac}`;
-   if(!exempt.has(mac)||!networks.some(n=>n.server===row.server)||present.has(key)){await router.rawRequest(`/ip/hotspot/ip-binding/${encodeURIComponent(String(row['.id']))}`,'DELETE');bindings++;continue;}
+   if(!exempt.has(mac)||!bypassNetworks.some(n=>n.server===row.server)||present.has(key)){await router.rawRequest(`/ip/hotspot/ip-binding/${encodeURIComponent(String(row['.id']))}`,'DELETE');bindings++;continue;}
    present.add(key);
   }
-  for(const mac of exempt)for(const network of networks){
+  for(const mac of exempt)for(const network of bypassNetworks){
    if(present.has(`${network.server}|${mac}`))continue;
    await router.rawRequest('/ip/hotspot/ip-binding','PUT',{'mac-address':mac.toUpperCase(),server:network.server,type:'bypassed',comment:BYPASS_COMMENT});bindings++;
   }

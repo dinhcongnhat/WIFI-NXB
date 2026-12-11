@@ -1,7 +1,9 @@
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
-const m=vi.hoisted(()=>({clients:vi.fn(),devices:vi.fn(),login:vi.fn(),siteRequest:vi.fn(),unauthorize:vi.fn(),kick:vi.fn(),db:{} as any,redis:{get:vi.fn(),set:vi.fn(),publish:vi.fn()}}));
+const m=vi.hoisted(()=>({purge:vi.fn(async()=>[] as string[]),clients:vi.fn(),devices:vi.fn(),login:vi.fn(),siteRequest:vi.fn(),unauthorize:vi.fn(),kick:vi.fn(),db:{} as any,redis:{get:vi.fn(),set:vi.fn(),publish:vi.fn()}}));
 vi.mock('../src/lib/prisma',()=>({prisma:new Proxy({},{get:(_,key)=>m.db[key]})}));
 vi.mock('../src/lib/redis',()=>({redis:m.redis}));
+vi.mock('../src/lib/network/unifi-guest-cache',()=>({clearUniFiGuestCache:m.purge}));
+vi.mock('../src/lib/network/connections',()=>({resolveConnection:async()=>({id:'conn'})}));
 vi.mock('../src/lib/settings',()=>({getUnifiConfig:async()=>({controllerUrl:'https://controller.test',username:'test',password:'test',site:'default'})}));
 vi.mock('../src/lib/unifi',()=>({UnifiClient:class{login=m.login;getClients=m.clients;getDevices=m.devices;siteRequest=m.siteRequest;unauthorizeGuest=m.unauthorize;kickClient=m.kick;}}));
 import {runAttendanceMonitorTick} from '../src/lib/attendance/monitor';
@@ -61,6 +63,24 @@ describe('controller-driven attendance monitor',()=>{
 
    expect(m.unauthorize).toHaveBeenCalledWith(mac);
    expect(m.kick).toHaveBeenCalledWith(mac);
+   // F-81f646ccdb: the room AP's guest_authorized_mac entry is purged after the native revoke.
+   expect(m.purge).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({mac,connectionId:'conn'}),[expect.any(String)]);
+   expect(m.purge.mock.invocationCallOrder[0]).toBeGreaterThan(m.unauthorize.mock.invocationCallOrder[0]);
+  });
+  it('F-eccc100ac0: enforces during early check-in and without a stored wlanConfId, without touching attendance state',async()=>{
+   const mac='22:33:44:55:66:77';
+   session.ssid='WIFI PHÒNG HỌP';session.wlanConfId=null;session.status='READY';session.startTime=new Date(now.getTime()+600000);
+   session.targetApMacs=['ap-room'];
+   m.db.systemSetting.findUnique.mockImplementation(async({where}:any)=>where.key==='attendance:meeting:meeting'?{value:{version:1,attendanceEnabled:true,manageRoomWifi:true}}:null);
+   m.clients.mockResolvedValue([{mac,ssid:session.ssid,essid:session.ssid,apMac:'ap-room',ap_mac:'ap-room',wlanconf_id:'room-wlan',authorized:true,isWired:false,connected:true}]);
+   m.siteRequest.mockImplementation(async(path:string)=>({data:path==='rest/wlanconf'?[{_id:'room-wlan',name:'WIFI PHÒNG HỌP'},{_id:'daily',name:'NXBST-2026'}]:[{mac,expired:false}]}));
+
+   await runAttendanceMonitorTick();
+
+   expect(m.unauthorize).toHaveBeenCalledWith(mac);
+   expect(m.kick).toHaveBeenCalledWith(mac);
+   expect(session.status).toBe('READY');
+   expect(m.db.attendanceRegistration.update).not.toHaveBeenCalled();
   });
 });
 describe('observation accounting',()=>{

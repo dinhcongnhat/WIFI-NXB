@@ -7,15 +7,17 @@ import { hasPublishedGate, parseDevice, PortalContextError, requiresSignedPortal
 import { normalizeRedirectUrl, resolvePortalFallbackUrl } from '@/lib/redirect-url';
 import { buildLegacyHotspotLoginRedirect } from '@/lib/network/legacy-hotspot-redirect';
 
-import {GuestClientPendingError,GuestPortalChangedError} from '@/lib/network/campaign-hotspot-policy';
+import {GuestClientPendingError,GuestPortalChangedError,normalizeMac,validMac} from '@/lib/network/campaign-hotspot-policy';
 import {changedPortalResponse} from '@/lib/network/portal-connection-pending';
 import { authorizeUnifiPortal, CampaignHotspotError, isUnifiPortalRequest } from '@/lib/network/campaign-hotspot';
-import {assertPortalRequestSource} from '@/lib/network/portal-source';
+import {assertPortalRequestSource,resolveSealedRequestSource} from '@/lib/network/portal-source';
+import {gatewayForIp} from '@/lib/network/hotspot-gateway';
 import {createPortalRequestTiming} from '@/lib/portal-request-timing';
+import { withSourceRateLimit } from '@/lib/request-rate-limit';
 
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const timing=createPortalRequestTiming('login');
   try {
     const body = await req.json();
@@ -49,6 +51,8 @@ export async function POST(req: NextRequest) {
     const campaignId = firstString(body?.campaignId, body?.['campaign-id']);
     const portalSessionId = firstString(body?.portalSessionId, body?.sessionId);
     const unifiSite = firstString(body?.unifiSite, body?.site);
+    // MikroTik gateway clients are named by the router at /api/connect, never by this body (F-5f8f6bc864).
+    if (gatewayForIp(resolveSealedRequestSource(req))) return NextResponse.json({ success: false, error: 'Signed portal session required' }, { status: 403 });
     const unifiRequest = isUnifiPortalRequest(portalSessionId, unifiSite);
     if (unifiRequest && (!portalSessionId || !mac)) throw new CampaignHotspotError('Signed UniFi portal session required');
     if(unifiRequest)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
@@ -86,8 +90,11 @@ export async function POST(req: NextRequest) {
     if(unifiRequest)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
     const unifiAuthorization = unifiRequest ? await timing.measure('authorization',()=>authorizeUnifiPortal(portalSessionId)) : null;
 
+    // Only a signed portal session (verified by resolvePortalAccess) may name a device in
+    // WifiUser/Log: unsigned legacy bodies could overwrite any MAC's record (F-5f8f6bc864).
+    const recordable = !!portalSessionId && validMac(normalizeMac(mac));
     // Upsert wifi user
-    if (mac) {
+    if (recordable) {
       await prisma.wifiUser.upsert({
         where: { mac },
         update: { ip: ip || undefined, phone: phone || undefined },
@@ -96,7 +103,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Log the login
-    if (campaign && !isMeetingCampaignId(campaign.id) && mac) {
+    if (campaign && !isMeetingCampaignId(campaign.id) && recordable) {
       await prisma.log.create({
         data: {
           mac,
@@ -151,3 +158,4 @@ export async function POST(req: NextRequest) {
     );
   } finally {timing.finish();}
 }
+export const POST = withSourceRateLimit('portalWrite', handlePOST);

@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,it,expect,vi} from 'vitest';
-const m=vi.hoisted(()=>({rows:new Map<string,any>(),kv:new Map<string,string>(),authorize:vi.fn(),pulse:vi.fn(),blocking:vi.fn(),blocks:vi.fn(),health:vi.fn(),association:vi.fn()}));
-vi.mock('@/lib/prisma',()=>({prisma:{systemSetting:{findUnique:async({where}:any)=>m.rows.get(where.key)??null}}}));
+const m=vi.hoisted(()=>({campaign:null as any,rows:new Map<string,any>(),kv:new Map<string,string>(),authorize:vi.fn(),pulse:vi.fn(),blocking:vi.fn(),blocks:vi.fn(),health:vi.fn(),association:vi.fn()}));
+vi.mock('@/lib/prisma',()=>({prisma:{systemSetting:{findUnique:async({where}:any)=>m.rows.get(where.key)??null},campaign:{findUnique:async()=>m.campaign}}}));
 vi.mock('@/lib/redis',()=>({redis:{get:async(k:string)=>m.kv.get(k)??null,set:vi.fn(async(k:string,v:string,...args:any[])=>{if(args.includes('NX')&&m.kv.has(k))return null;m.kv.set(k,v);return 'OK';})}}));
 vi.mock('@/lib/network/campaign-sessions',()=>({sessionKey:(s:any)=>`session:${s.mac}`,parseGuestSession:(s:any)=>s,withGuestLease:async(_k:string,fn:any)=>fn(async()=>{}),authorizeTimedGuest:m.authorize}));
 vi.mock('@/lib/network/unifi-guest-pulse',()=>({ownedGuestPulseBlocking:m.blocking,readBlockingGuestPulses:m.blocks,pulseUniFiGuest:m.pulse}));
@@ -15,7 +15,7 @@ afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs();});
 it('retries only accepted still-valid pending consent, preserving original generation and deadline',async()=>{
  const s={...scope,version:1 as const,state:'pending' as const,authorizedAt:Date.now()-120000,expiresAt:Date.now()+3600000,authorizationPendingUntil:Date.now()-60000,authorizationResetEpoch:'epoch'};
  await recoverPendingPortalGrant(s,client,new Date(s.expiresAt),async()=>station);await recoverPendingPortalGrant(s,client,new Date(s.expiresAt),async()=>station);
- expect(m.authorize).toHaveBeenCalledTimes(1);expect(m.authorize.mock.calls[0].slice(5)).toEqual(['epoch',s]);
+ expect(m.authorize).toHaveBeenCalledTimes(1);expect(m.authorize.mock.calls[0].slice(5,7)).toEqual(['epoch',s]);
  for(const patch of [{state:'revoked'},{resetRequired:true},{expiresAt:0},{authorizationPendingUntil:0},{authorizationResetEpoch:undefined}])await recoverPendingPortalGrant({...s,...patch} as any,client,new Date(s.expiresAt),async()=>station);
  expect(m.authorize).toHaveBeenCalledTimes(1);
 });
@@ -57,4 +57,14 @@ it('reserves one discovery pulse per AP even for different MAC leases in the sam
 it('restarts the observation window after a long sleep instead of disconnecting on wake',async()=>{
  await observePortalDiscovery(scope,station,client);vi.setSystemTime(Date.now()+180000);station.apRxBytes++;station.apTrafficObservedAt=Date.now();
  expect(await observePortalDiscovery(scope,station,client)).toBe('waiting');expect(m.pulse).not.toHaveBeenCalled();
+});
+
+it('F-841a667ac2: recovery re-checks the campaign before the native grant',async()=>{
+ const s={...scope,version:1 as const,state:'pending' as const,authorizedAt:Date.now()-120000,expiresAt:Date.now()+3600000,authorizationPendingUntil:Date.now()-60000,authorizationResetEpoch:'epoch'};
+ await recoverPendingPortalGrant(s,client,new Date(s.expiresAt),async()=>station);
+ const beforeNative=m.authorize.mock.calls[0][8] as ()=>Promise<void>;
+ for(const campaign of [null,{active:false,endTime:new Date(Date.now()+3600000),ssid:'Open',wlanConfId:'w'},{active:true,endTime:new Date(Date.now()-1),ssid:'Open',wlanConfId:'w'},{active:true,endTime:new Date(Date.now()+3600000),ssid:'Other',wlanConfId:'w'},{active:true,endTime:new Date(Date.now()+3600000),ssid:'Open',wlanConfId:'w2'}]){
+  m.campaign=campaign;await expect(beforeNative()).rejects.toMatchObject({status:403});
+ }
+ m.campaign={active:true,endTime:new Date(Date.now()+3600000),ssid:'Open',wlanConfId:'w'};await expect(beforeNative()).resolves.toBeUndefined();
 });

@@ -17,13 +17,14 @@ import { GuestClientPendingError } from '@/lib/network/campaign-hotspot-policy';
 import {resumeTimedGuest} from '@/lib/network/campaign-session-roaming';
 import {readUnifiPortalAssociation} from '@/lib/network/unifi-portal-association';
 import {assertPortalRequestSource,resolveSealedRequestSource} from '@/lib/network/portal-source';
-import {gatewayForIp,readHotspotSession,resolveHotspotHost} from '@/lib/network/hotspot-gateway';
+import {gatewayForIp,isGatewaySsid,readHotspotSession,resolveHotspotHost} from '@/lib/network/hotspot-gateway';
 import {resumeGatewaySession} from '@/lib/network/hotspot-gateway-sessions';
 import {createPortalRequestTiming} from '@/lib/portal-request-timing';
+import { withSourceRateLimit } from '@/lib/request-rate-limit';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const timing=createPortalRequestTiming('portal');
   try {
     const { searchParams } = new URL(req.url);
@@ -37,7 +38,11 @@ export async function GET(req: NextRequest) {
     const ip = gateway ? gatewayIp! : pickFirst('ip', 'IP', 'ip-address', 'client-ip');
     let apMac = gateway ? '' : pickFirst('apMac', 'ap-mac', 'ap', 'AP');
     const unifiSite = gateway ? '' : pickFirst('unifiSite', 'site');
-    if(unifiSite)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
+    // Without a sealed gateway or a UniFi site nothing proves the visitor's network:
+    // bind any MAC to its source, refuse gateway SSIDs and never resolve meetings (F-c1aba02a01).
+    const verifiedNetwork = !!gateway || !!unifiSite;
+    if(!verifiedNetwork && isGatewaySsid(ssid))throw new CampaignHotspotError('Không xác minh được nguồn kết nối WiFi. Vui lòng thử lại.',403);
+    if(unifiSite || (!gateway && mac))await timing.measure('source',()=>assertPortalRequestSource(req,mac));
     const templateId = unifiSite || gateway ? '' : pickFirst('templateId', 'template_id', 'template', 'id');
     const unifi = unifiSite ? await timing.measure('context',()=>inspectUnifiPortal({ mac, ssid, apMac, unifiSite },true,true)) : null;
     if(unifi)apMac=unifi.resolvedApMac||apMac;
@@ -52,27 +57,27 @@ export async function GET(req: NextRequest) {
       unifiSite,
       device: parseDevice(searchParams.get('device')),
       ...(gateway ? { gateway: gateway.server } : {}),
+      ...(verifiedNetwork ? {} : { attendance: false }),
     }));
+    // Campaign, meeting conflict and AP scope must match before any auto-authorization (F-40192630e0).
+    if (unifi && runtime.campaign?.id !== unifi.campaign.id) throw new CampaignHotspotError('Portal campaign does not match the live network');
+    const unifiAutoAuthorize = !!unifi?.liveVerified && !runtime.attendanceAmbiguous && !runtime.attendanceScopeExcluded;
     if(gateway&&!runtime.attendanceSession&&runtime.campaign){
       // Already authorized on the router: reopening the portal goes straight on.
       const active=await readHotspotSession(ip,gateway).catch(()=>null)??(await resumeGatewaySession(ip,gateway).catch(()=>false)?await readHotspotSession(ip,gateway).catch(()=>null):null);
       if(active?.mac===mac)return NextResponse.json({success:true,data:{bypass:true,redirectUrl:normalizeRedirectUrl(runtime.campaign.redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)}},{headers:{'Cache-Control':'no-store'}});
     }
 
-    if(unifi?.liveVerified && !runtime.strictMeetingAttendanceRequired && await readDeviceExemption({connectionId:unifi.connectionId,site:unifiSite,mac}) && !await isGuestResetRequired({connectionId:unifi.connectionId,site:unifiSite,mac})){
+    if(unifi && unifiAutoAuthorize && !runtime.strictMeetingAttendanceRequired && await readDeviceExemption({connectionId:unifi.connectionId,site:unifiSite,mac}) && !await isGuestResetRequired({connectionId:unifi.connectionId,site:unifiSite,mac})){
       await timing.measure('authorization',()=>authorizeTimedGuest({campaignId:unifi.campaign.id,connectionId:unifi.connectionId,site:unifiSite,wlanId:unifi.wlan._id,ssid,mac,apMac},unifi.client,new Date(unifi.campaign.endTime),async()=>validGuestClient({mac,ssid,apMac,unifiSite},controllerRows(await unifi.client.siteRequest('stat/sta')),unifiSite),true));
       return NextResponse.json({success:true,data:{bypass:true,redirectUrl:normalizeRedirectUrl((unifi.campaign as {redirectUrl?:string|null}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)}},{headers:{'Cache-Control':'no-store'}});
     }
-    if(unifi?.liveVerified && (!runtime.strictMeetingAttendanceRequired || runtime.isAlreadyRegistered || runtime.isGuest)){
+    if(unifi && unifiAutoAuthorize && (!runtime.strictMeetingAttendanceRequired || runtime.isAlreadyRegistered || runtime.isGuest)){
       const resumed=await timing.measure('authorization',()=>resumeTimedGuest({campaignId:unifi.campaign.id,connectionId:unifi.connectionId,site:unifiSite,wlanId:unifi.wlan._id,ssid,mac,apMac},unifi.client,new Date(unifi.campaign.endTime),confirm=>readUnifiPortalAssociation(unifi.client,unifi.connectionId,{mac,ssid,apMac,unifiSite},unifi.wlan._id,undefined,confirm)));
       if(resumed==='authorized')return NextResponse.json({success:true,data:{bypass:true,redirectUrl:normalizeRedirectUrl((unifi.campaign as {redirectUrl?:string|null}).redirectUrl)||resolvePortalFallbackUrl(process.env.NEXT_PUBLIC_APP_URL)}},{headers:{'Cache-Control':'no-store'}});
       if(resumed==='pending')throw new GuestClientPendingError();
     }
     const preset = pickFirst('preset', 'presetId');
-
-
-
-    if (unifi && runtime.campaign?.id !== unifi.campaign.id) throw new CampaignHotspotError('Portal campaign does not match the live network');
 
     let layout = runtime.layout ? normalizeStoredMedia(runtime.layout) : null;
     if (!layout || (!isTemplateDocumentV2(layout) && !isTemplateConfig(layout))) {
@@ -125,4 +130,4 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
   } finally {timing.finish();}
 }
-
+export const GET = withSourceRateLimit('portalRead', handleGET);

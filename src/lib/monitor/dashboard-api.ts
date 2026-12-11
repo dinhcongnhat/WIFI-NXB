@@ -68,6 +68,7 @@ export const metricsBatch = withPermission("read", async (req: NextRequest) => {
         return metricSeries(target, metric, seconds, items, end);
       },
       15,
+      end !== undefined,
     );
     if (metric === "available" && q.get("slaTargetId") === target.id) {
       const slaResult = await cachedSource(
@@ -171,6 +172,7 @@ export const summary = withPermission("read", async (req: NextRequest) => {
           };
         },
         30,
+        end !== undefined,
       )),
     }),
   );
@@ -248,6 +250,7 @@ export const top = withPermission("read", async (req: NextRequest) => {
         };
       },
       15,
+      end !== undefined,
     );
     return response;
   });
@@ -342,6 +345,8 @@ export const histogram = withPermission("read", async (req: NextRequest) => {
           sampledAt: new Date().toISOString(),
         };
       },
+      0,
+      end !== undefined,
     ),
   );
 });

@@ -12,6 +12,8 @@ import type {
   VideoGateTextGroup,
 } from '@/types';
 import type { FormFieldDefinition } from '@/types/attendance';
+/** Stored template values are untyped JSON; only strings are trimmed (F-5bc62b9947). */
+const gateText = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
 export type EditableGateScreen = 'video_gate' | 'attendance_gate';
 export type AnyGateTextGroup = VideoGateTextGroup | AttendanceGateTextGroup;
@@ -456,7 +458,7 @@ export function resolveGateShadow(shadow?: ShadowSize, themeDefaultShadow?: stri
 }
 
 export function resolveGateOverlayBlur(overlayBlur?: string): string | undefined {
-  if (!overlayBlur || overlayBlur === 'none' || overlayBlur === 'blur(0px)' || overlayBlur === '0px') {
+  if (typeof overlayBlur !== 'string' || !overlayBlur || overlayBlur === 'none' || overlayBlur === 'blur(0px)' || overlayBlur === '0px') {
     return undefined;
   }
   const trimmed = overlayBlur.trim();
@@ -500,10 +502,10 @@ export function resolveGateAppearanceStyle(
   const cardBoxShadow = resolveGateShadow(element.shadow, theme.cardBoxShadow);
   const backdropBlurCss = resolveGateOverlayBlur(element.overlayBlur);
 
-  const primaryButtonBg = element.buttonBgColor?.trim() || theme.buttonBg;
+  const primaryButtonBg = gateText(element.buttonBgColor) || theme.buttonBg;
   const primaryButtonColor =
     element.typography?.primaryButton?.color?.trim() ||
-    element.buttonTextColor?.trim() ||
+    gateText(element.buttonTextColor) ||
     theme.buttonColor;
 
   const inputBgColor = app.inputBgColor?.trim() || theme.inputBgColor;
@@ -677,8 +679,8 @@ export function computeVideoFrameDimensions(options: {
   const effectiveMaxH = viewportMaxH ? Math.min(configuredMaxH, viewportMaxH) : configuredMaxH;
 
   const rawFrameWidth =
-    (options.isDesktop
-      ? options.frameWidthDesktop || options.frameWidth
+    gateText(options.isDesktop
+      ? gateText(options.frameWidthDesktop) || options.frameWidth
       : options.frameWidth) || '100%';
 
   let widthPx: number | undefined;
@@ -753,10 +755,10 @@ export function resolveAttendanceFormFields(
 ): FormFieldDefinition[] {
   if (!element) return fields;
   const nameKey = session?.nameFieldKey || 'fullname';
-  const nameLabel = element.nameLabel?.trim();
-  const namePlaceholder = element.namePlaceholder?.trim();
-  const departmentLabel = element.departmentLabel?.trim();
-  const departmentPlaceholder = element.departmentPlaceholder?.trim();
+  const nameLabel = gateText(element.nameLabel);
+  const namePlaceholder = gateText(element.namePlaceholder);
+  const departmentLabel = gateText(element.departmentLabel);
+  const departmentPlaceholder = gateText(element.departmentPlaceholder);
 
   return fields.map((field) => {
     if (field.id === nameKey) {
@@ -798,6 +800,7 @@ const VALID_DECORATIONS = new Set<string>(['none', 'underline']);
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
+const GATE_STRING_FIELDS = ['frameWidth', 'frameWidthDesktop', 'overlayBlur', 'buttonBgColor', 'buttonTextColor', 'nameLabel', 'namePlaceholder', 'departmentLabel', 'departmentPlaceholder'] as const;
 
 export function validateGateElementConfig(
   element: Record<string, unknown>,
@@ -809,6 +812,11 @@ export function validateGateElementConfig(
   if (screen !== 'video_gate' && screen !== 'attendance_gate') return errors;
 
   const prefix = `${screenLabel} (${deviceLabel})`;
+
+  // Renderers call string methods on these: a number or object would crash the guest page (F-5bc62b9947).
+  for (const field of GATE_STRING_FIELDS) {
+    if (element[field] !== undefined && typeof element[field] !== 'string') errors.push(`${prefix}: trường ${field} phải là chuỗi.`);
+  }
 
   if (element.shadow !== undefined && (typeof element.shadow !== 'string' || !VALID_SHADOWS.has(element.shadow))) {
     errors.push(`${prefix}: giá trị shadow không hợp lệ.`);

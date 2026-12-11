@@ -1,3 +1,5 @@
 import {NextRequest} from 'next/server';
 import {handleVideoAdvertisement} from '@/lib/video-ad-route';
-export async function POST(req:NextRequest){return handleVideoAdvertisement(req,false);}
+import { withSourceRateLimit } from '@/lib/request-rate-limit';
+async function handlePOST(req:NextRequest){return handleVideoAdvertisement(req,false);}
+export const POST = withSourceRateLimit('portalWrite', handlePOST);

@@ -89,3 +89,46 @@ Code: 1911 test pass; image `wifimarketing:tuning-20261123` (container cũ giữ
 - Mạng khách VLAN 11 (192.168.8.0/22) và VLAN 20 (192.168.16.0/21) **giữ** option 114.
 - Máy nhân viên nhận cấu hình mới khi gia hạn IP (lease 8 h). Trong thời gian chờ, máy nào còn hỏi `/api/captive` vẫn được trả `captive:false` ngay nhờ bản sửa code.
 - Rollback: `/ip dhcp-server network set [find address="192.168.0.0/22"] dhcp-option=nxb-capport-114`.
+
+## 7. Rà soát lại trước ngày làm việc 25/11 (24/11 23:00–24:00)
+
+| Lớp | Kết quả |
+|---|---|
+| Router 1 | CPU 0%, PPPoE liên tục 4 tuần. Option 114 chỉ còn trên VLAN 11/20. PSU2 vẫn `fail` (phần cứng) |
+| Controller | 74/74 AP online, không AP nào khởi động lại trong 24 h. WLAN NXBST-2026 / WIFI PHÒNG HỌP đúng cấu hình (`is_guest=false`, `l2_isolation=true`) |
+| WFH / Management-Wifi | Cấu hình không đổi; máy Management satisfaction 99; không cảnh báo UniFi |
+| Portal hôm nay | `/api/captive` 1.251 lượt, 0 lỗi; Kết nối 40 lượt và portal 46 lượt, 0 lỗi. Reset 00:59 thu hồi 153 phiên; ngoài ra không thu hồi nào khác (chế độ 1 lần/ngày đúng) |
+| Phòng họp | WLAN đang tắt (không có buổi họp). Chỉ dùng AP **PHÒNG HỌP T11 - 2** |
+
+**Sự cố 22:54–23:23:** connection "MikroTik - SWITCH T2" bị lưu thành mặc định khi sửa trong trang quản trị, nên gateway gọi nhầm switch. CAPPORT trả 503 cho khách, worker phiên lỗi 323 lần. Đã trả ROUTER 1 về mặc định trong DB. Sửa gốc: biến env `HOTSPOT_GATEWAY_ROUTER=http://192.168.0.2` ghim router hotspot, không phụ thuộc cờ "mặc định" nữa (giống sự cố 12/11).
+
+**Đã sửa:**
+1. Router: log `nxbdhcp` bỏ debug (`topics=dhcp,!debug`); trước đó buffer đầy sau khoảng 3 h.
+2. Code: ghim router hotspot qua env (test `tests/hotspot-gateway-router-pin.test.ts`).
+3. Phòng họp chỉ còn T11-2:
+   - dọn cache AP theo `MEETING_ROOM_APS`;
+   - balancer không chạy khi chỉ có 1 AP (trước đây poll SSH 20 s/lần và đọc `loads[1]` không tồn tại);
+   - sửa thông báo và chữ trên form.
+4. Điểm danh:
+   - buổi họp đã kết thúc được sửa giờ kết thúc về **sớm hơn**; số liệu được cắt lại như khi bấm Kết thúc. Không cho đặt muộn hơn vì sau giờ chốt không còn dữ liệu.
+   - Excel cột **Kết quả**: tổng vắng mặt > ngưỡng (15 phút) thì "Quá thời gian cho phép", còn lại "Tham gia đủ".
+   - Bỏ cột "AP cuối" ở tab Chi tiết kỹ thuật.
+
+Image `wifimarketing:t11-2-pin-20261124` (deploy 24/11 23:54, bản cũ giữ tên `*-prev`): build từ đúng mã đang chạy cộng các file trên, không kèm phần UI chưa xong của phiên khác. Test: 1925 pass.
+
+## 8. Kiểm tra ngày 25/11 (23:15)
+
+- **Router:**
+  - PPPoE không rớt (4 tuần 1 ngày), ping/DNS bình thường; PSU2 vẫn `fail`.
+  - dhcp-lan: dùng 42/919 địa chỉ. 0 lỗi cấp IP cho máy nhân viên (chỉ còn 4 switch D0:EA:11/04:F4:1C xin DHCP, là nhiễu cũ).
+  - Hotspot cũ `wmk-marketing` trên bridge LAN đang tắt.
+- **WFH / Management:**
+  - 0 anomaly UniFi trong 24 h.
+  - **0 request `/api/captive` từ LAN** cả ngày: gỡ option 114 đã có hiệu lực, máy nhân viên không còn phụ thuộc portal.
+  - Từ LAN, `captive.apple.com` trả "Success" (0,55 s).
+- **T3-301:** online 534 h, uplink 1 Gbps, phát đủ 3 SSID trên kênh 52/6, retry 0–6%.
+- **Portal:**
+  - `/api/captive` 1.375 lượt, 0 lỗi 5xx, 0 lượt > 2 s.
+  - Kết nối 64/64 `authorized` (p50 98 ms, p95 141 ms).
+  - Worker gateway healthy, 180 phiên.
+- **Lưu ý:** 08:34 phiên UI khác deploy `ui-mobile-pwa-20261124`. Đã kiểm tra image này vẫn có đủ các sửa 24/11 (ghim router, T11-2, Excel, sửa giờ kết thúc).

@@ -8,7 +8,7 @@ async function mock(page: Page) {
   await page.route('**/api/**', route => {
     const request=route.request(), path=new URL(request.url()).pathname;
     expect(request.method()).toBe('GET');
-    return route.fulfill({json:{success:true,data:path==='/api/auth/me'?{id:'audit',username:'audit',role:'ADMIN'}:path==='/api/templates/audit'?{id:'audit',name:'Mẫu kiểm tra',layoutJson:document,draftVersion:1,status:'draft',campaigns:[]}:[]}});
+    return route.fulfill({json:{success:true,data:path==='/api/auth/me'?{id:'audit',username:'audit',role:'SUPERADMIN'}:path==='/api/templates/audit'?{id:'audit',name:'Mẫu kiểm tra',layoutJson:document,draftVersion:1,status:'draft',campaigns:[]}:[]}});
   });
   return { setDocument:(id:string)=>{document=createPresetDocument(id);return document;} };
 }

@@ -8,7 +8,7 @@ async function setup(page: Page, status = 'draft') {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.method() !== 'GET') throw new Error(`Unexpected write: ${request.method()} ${path}`);
-    const data = path === '/api/auth/me' ? { id: 'admin', username: 'admin', role: 'ADMIN' }
+    const data = path === '/api/auth/me' ? { id: 'admin', username: 'admin', role: 'SUPERADMIN' }
       : path === '/api/campaigns' ? Array.from({ length: 12 }, (_, index) => ({
         id: `campaign-${index}`, name: `Campaign ${index}`, ssid: 'TEST WIFI', templateId: 'template-1',
         startTime: '2026-01-01T00:00:00Z', endTime: '2027-01-01T00:00:00Z', active: true,

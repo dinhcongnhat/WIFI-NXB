@@ -13,7 +13,7 @@ test('inspect starter templates across PC, Tablet, and Mobile', async ({ page })
     localStorage.setItem('username', 'audit');
   });
 
-  await page.route('**/api/auth/me', route => route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'ADMIN'}}}));
+  await page.route('**/api/auth/me', route => route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'SUPERADMIN'}}}));
 
   for (const preset of TEMPLATE_PRESETS) {
     const document = createPresetDocument(preset.id);

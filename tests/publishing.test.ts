@@ -15,11 +15,12 @@ test('draft and revision reads require authentication before database access', a
     assert.equal(response.status, 401);
   }
 });
-test('versions reject absent or invalid values; unknown legacy JSON is preserved', () => {
+test('versions reject absent or invalid values; recognized legacy JSON is preserved and unknown shapes rejected', () => {
   for (const value of [undefined, null, '1', 0, -1, 1.5]) assert.throws(() => expectedVersion(value));
   assert.equal(expectedVersion(1), 1);
-  const unfamiliar = { customLegacyDocument: { untouched: true } };
-  assert.deepEqual(normalizeDraft(unfamiliar), unfamiliar);
+  const legacyPage = { type: 'page', children: [] };
+  assert.deepEqual(normalizeDraft(legacyPage), legacyPage);
+  assert.throws(() => normalizeDraft({ customLegacyDocument: { untouched: true } }), { status: 400 });
 });
 test('drafts allow incomplete content but reject malformed geometry and media', () => {
   const document = createDocument();

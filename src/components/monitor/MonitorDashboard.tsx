@@ -161,6 +161,7 @@ export default function MonitorDashboard() {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [refresh, setRefresh] = useState(0),
+    collectedRefresh = useRef(0),
     [selected, setSelected] = useState(""),
     [charts, setCharts] = useState<any>({}),
     [events, setEvents] = useState<any>(null),
@@ -279,8 +280,12 @@ export default function MonitorDashboard() {
       if (!auth.token) return;
       setBusy(true);
       try {
-        const refreshParam = refresh > 0 ? "&refresh=true" : "";
-        const result = await api(`overview?${filters}${refreshParam}`);
+        // A manual refresh asks the server to collect once (POST, monitor:edit); polls only read.
+        if (refresh > collectedRefresh.current) {
+          collectedRefresh.current = refresh;
+          await api("overview", { method: "POST" }).catch(() => {});
+        }
+        const result = await api(`overview?${filters}`);
         if (isCurrent()) {
           setOverview(result.data);
           setError("");
@@ -295,6 +300,7 @@ export default function MonitorDashboard() {
     [api, filters, refresh, auth.token],
   );
 
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const showRetired = params.get("includeRetired") === "1";
   const fetchedTargets: Target[] = overview?.targets || [];
   // Retired rows only arrive when "Hiện thiết bị đã gỡ" is on; keep them out of counts and charts.
@@ -626,7 +632,7 @@ export default function MonitorDashboard() {
 
       {/* TABS NAVIGATION */}
       <nav
-        className="flex gap-1 overflow-x-auto border-b border-line"
+        className="ui-tabstrip"
         aria-label="Các mục giám sát"
       >
         {[
@@ -641,13 +647,10 @@ export default function MonitorDashboard() {
           return (
             <button
               key={item.key}
+              type="button"
               aria-current={isActive ? "page" : undefined}
               onClick={() => update("tab", item.key)}
-              className={`-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm transition-colors ${
-                isActive
-                  ? "border-[var(--accent)] font-semibold text-[var(--accent-strong)]"
-                  : "border-transparent font-medium text-ink-500 hover:text-ink-900"
-              }`}
+              className={isActive ? "is-active" : undefined}
             >
               <Icon size={16} />
               <span>{item.label}</span>
@@ -668,8 +671,19 @@ export default function MonitorDashboard() {
       </nav>
 
       {/* FILTER BAR - FULL API LINKED DROPDOWNS */}
-      <div className="ui-panel p-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
+      <div className="ui-panel p-3 sm:p-4">
+        <button
+          type="button"
+          className="ui-btn w-full justify-between sm:hidden"
+          aria-expanded={filtersOpen}
+          onClick={() => setFiltersOpen((open) => !open)}
+        >
+          <span className="inline-flex items-center gap-2"><Filter size={16} aria-hidden="true" />Bộ lọc</span>
+          <span className="text-xs text-ink-500">
+            {[selectedConnectionId, selectedSiteId, selectedDeviceId, time !== "24h" ? time : ""].filter(Boolean).length || "Mặc định"}
+          </span>
+        </button>
+        <div className={`${filtersOpen ? "mt-3 grid" : "hidden"} sm:mt-0 sm:grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end`}>
           {/* Time range selector */}
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -903,7 +917,7 @@ export default function MonitorDashboard() {
                 RX: nhận, TX: gửi tại cổng của thiết bị đã chọn.
               </p>
             </div>
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex w-full sm:w-auto min-w-0 items-center gap-2">
               {selectedTarget && <DeviceIcon device={selectedTarget} size={28} />}
               <select
                 aria-label="Đối tượng biểu đồ"
@@ -912,7 +926,7 @@ export default function MonitorDashboard() {
                   setSelected(e.target.value);
                   setCharts({});
                 }}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:border-blue-500 focus:outline-hidden focus:ring-2 focus:ring-blue-100"
+                className="min-w-0 flex-1 sm:max-w-md rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:border-blue-500 focus:outline-hidden focus:ring-2 focus:ring-blue-100"
               >
                 <option value="" disabled>
                   Chọn thiết bị để vẽ biểu đồ
@@ -1011,8 +1025,8 @@ export default function MonitorDashboard() {
           </div>
 
           {/* FILTER CONTROLS FOR DEVICES */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4">
+            <div className="ui-pill-tabs w-full lg:w-auto">
               {[
                 { id: "all", label: `Tất cả (${targets.length})` },
                 { id: "router", label: "Router MikroTik" },
@@ -1023,12 +1037,10 @@ export default function MonitorDashboard() {
               ].map((k) => (
                 <button
                   key={k.id}
+                  type="button"
+                  aria-pressed={deviceKindFilter === k.id}
                   onClick={() => setDeviceKindFilter(k.id)}
-                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
-                    deviceKindFilter === k.id
-                      ? "bg-blue-600 text-white shadow-xs"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                  }`}
+                  className={deviceKindFilter === k.id ? "is-active" : undefined}
                 >
                   {k.label}
                 </button>
@@ -1042,7 +1054,7 @@ export default function MonitorDashboard() {
               />
               Hiện thiết bị đã gỡ
             </label>
-            <div className="relative min-w-60">
+            <div className="relative w-full sm:w-64">
               <Search
                 size={14}
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"

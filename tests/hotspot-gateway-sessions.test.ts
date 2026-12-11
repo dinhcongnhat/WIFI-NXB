@@ -10,17 +10,18 @@ const mocks=vi.hoisted(()=>{
    deleteMany:vi.fn(async()=>({count:0})),
   },
   campaign:{findUnique:vi.fn()},
-  attendanceSession:{findUnique:vi.fn()},
+  attendanceSession:{findUnique:vi.fn(),findMany:vi.fn(async()=>[] as {ssid:string}[])},
   attendanceRegistration:{findFirst:vi.fn()},
  };
  const store=new Map<string,string>();
  const redis={set:vi.fn(async(k:string,v:string,...args:unknown[])=>{if(args.includes('NX')&&store.has(k))return null;store.set(k,v);return 'OK';}),eval:vi.fn(async(_s:string,_n:number,k:string)=>{store.delete(k);return 1;})};
- return {settings,db,redis,store,exemptions:[] as {mac:string;enabled:boolean}[],guest:vi.fn(async()=>false)};
+ return {settings,db,redis,store,exemptions:[] as {mac:string;enabled:boolean}[],guest:vi.fn(async()=>false),meetingSettings:{version:1,attendanceEnabled:true,manageRoomWifi:true}};
 });
 vi.mock('@/lib/prisma',()=>({prisma:mocks.db}));
 vi.mock('@/lib/redis',()=>({redis:mocks.redis}));
 vi.mock('@/lib/network/unifi-exempt-store',()=>({listDeviceExemptions:async()=>mocks.exemptions}));
 vi.mock('@/lib/attendance/meeting-guests',()=>({hasMeetingGuestAdmission:mocks.guest}));
+vi.mock('@/lib/attendance/meeting-settings',()=>({readMeetingSettings:async()=>mocks.meetingSettings}));
 
 import {setHotspotRouterForTests} from '@/lib/network/hotspot-gateway';
 import {GATEWAY_SESSION_PREFIX,grantGatewaySession,listGatewaySessions,resetGatewayCampaign,resumeGatewaySession,runGatewaySessionTick,selectGatewayKickTargets,setGatewayKickerForTests} from '@/lib/network/hotspot-gateway-sessions';
@@ -44,7 +45,9 @@ beforeEach(()=>{
  vi.stubEnv('HOTSPOT_GATEWAY_NETWORKS','192.168.16.0/21=hs-guest=NXBST-2026');
  mocks.settings.clear();mocks.store.clear();mocks.exemptions.length=0;kicked=[];
  setGatewayKickerForTests(async macs=>{kicked.push(...macs);});
- mocks.db.campaign.findUnique.mockResolvedValue({id:'c1',ssid:'NXBST-2026'});
+ mocks.db.campaign.findUnique.mockResolvedValue({id:'c1',ssid:'NXBST-2026',active:true,endTime:new Date(Date.now()+86400000)});
+ mocks.db.attendanceSession.findMany.mockResolvedValue([]);
+ mocks.meetingSettings={version:1,attendanceEnabled:true,manageRoomWifi:true};
 });
 afterEach(()=>{vi.unstubAllEnvs();setHotspotRouterForTests();setGatewayKickerForTests();});
 
@@ -64,6 +67,7 @@ describe('gateway session ledger',()=>{
  });
  it('expires on wall-clock time (work Reset boundary) and kicks the device',async()=>{
   const t=fakeRouter();
+  mocks.settings.set('campaignHotspot:sessionPolicy:c1',{version:1,sessionMinutes:30,workSessionEnabled:false});
   await grantGatewaySession({campaignId:'c1',network,mac:'aa:bb:cc:00:11:22',ip:'192.168.16.20',minutes:30});
   await runGatewaySessionTick(Date.now()+10*60000);
   expect(t['/ip/hotspot/active']).toHaveLength(1);
@@ -193,5 +197,75 @@ describe('switching a campaign to once-a-day Reset',()=>{
   // Next 00:59 Vietnam (17:59 UTC).
   expect(new Date(after.expiresAt).getUTCHours()*60+new Date(after.expiresAt).getUTCMinutes()).toBe(17*60+59);
   expect(t['/ip/hotspot/active']).toHaveLength(1);
+ });
+});
+
+describe('audit 2026-12-11 revocation hardening',()=>{
+ it('F-33e5914469: a session granted before Reset WiFi is revoked by the tick and never resumed, even if the reset missed it',async()=>{
+  const t=fakeRouter();
+  await grantGatewaySession({campaignId:'c1',network,mac:'aa:bb:cc:00:11:22',ip:'192.168.16.20',minutes:30});
+  // Reset recorded but the router revoke never happened (transient failure / racing grant).
+  mocks.settings.set('campaignHotspot:reset:c1',{version:1,epoch:'e2',resetAt:Date.now()+1});
+  t['/ip/hotspot/active'].length=0;
+  await expect(resumeGatewaySession('192.168.16.20',network)).resolves.toBe(false);
+  await grantGatewaySession({campaignId:'c2',network,mac:'aa:bb:cc:00:11:33',ip:'192.168.16.21',minutes:30}).catch(()=>{});
+  mocks.settings.set('campaignHotspot:reset:c1',{version:1,epoch:'e2',resetAt:Date.now()+1});
+  await runGatewaySessionTick(Date.now()+2);
+  expect((await listGatewaySessions()).find(s=>s.campaignId==='c1')).toMatchObject({state:'revoked',revokeReason:'admin-reset'});
+ });
+ it('F-33e5914469: Reset WiFi marks the ledger revoked even when the router call fails',async()=>{
+  const t=fakeRouter();
+  await grantGatewaySession({campaignId:'c1',network,mac:'aa:bb:cc:00:11:22',ip:'192.168.16.20',minutes:30});
+  setHotspotRouterForTests(async()=>({async rawRequest(path:string){if(path.startsWith('/ip/hotspot/active?'))return t['/ip/hotspot/active'];throw Error('router timeout');}}));
+  const result=await resetGatewayCampaign('c1',{forceReauth:true});
+  expect(result.failed).toBe(1);
+  expect((await listGatewaySessions())[0]).toMatchObject({state:'revoked',revokeReason:'admin-reset'});
+ });
+ it('F-898e0141fa: deactivated, deleted, moved or shortened campaigns end their gateway sessions and are never extended',async()=>{
+  const t=fakeRouter();
+  mocks.settings.set('campaignHotspot:sessionPolicy:c1',{version:1,sessionMinutes:240,workSessionEnabled:false});
+  await grantGatewaySession({campaignId:'c1',network,mac:'aa:bb:cc:00:11:22',ip:'192.168.16.20',minutes:30});
+  mocks.db.campaign.findUnique.mockResolvedValue({id:'c1',ssid:'NXBST-2026',active:false,endTime:new Date(Date.now()+86400000)});
+  await runGatewaySessionTick();
+  expect(t['/ip/hotspot/active']).toHaveLength(0);
+  expect((await listGatewaySessions())[0]).toMatchObject({state:'revoked',revokeReason:'campaign-inactive'});
+  for(const [campaign,reason] of [[null,'campaign-deleted'],[{id:'c1',ssid:'OTHER',active:true,endTime:new Date(Date.now()+86400000)},'campaign-ssid-changed']] as const){
+   mocks.db.campaign.findUnique.mockResolvedValue({id:'c1',ssid:'NXBST-2026',active:true,endTime:new Date(Date.now()+86400000)});
+   await grantGatewaySession({campaignId:'c1',network,mac:'aa:bb:cc:00:11:22',ip:'192.168.16.20',minutes:30});
+   mocks.db.campaign.findUnique.mockResolvedValue(campaign);
+   await runGatewaySessionTick();
+   expect((await listGatewaySessions())[0]).toMatchObject({state:'revoked',revokeReason:reason});
+  }
+  mocks.db.campaign.findUnique.mockResolvedValue({id:'c1',ssid:'NXBST-2026',active:true,endTime:new Date(Date.now()+86400000)});
+  const s=await grantGatewaySession({campaignId:'c1',network,mac:'aa:bb:cc:00:11:22',ip:'192.168.16.20',minutes:120});
+  const end=Date.now()+10*60000;
+  mocks.db.campaign.findUnique.mockResolvedValue({id:'c1',ssid:'NXBST-2026',active:true,endTime:new Date(end)});
+  await runGatewaySessionTick();
+  expect((await listGatewaySessions({state:'active'}))[0].expiresAt).toBe(end);
+  expect(end).toBeLessThan(s.expiresAt);
+ });
+ it('F-37bb504951: a meeting session resumes only while the device is still registered or admitted',async()=>{
+  const t=fakeRouter();
+  mocks.db.attendanceSession.findUnique.mockResolvedValue({status:'ACTIVE',endTime:new Date(Date.now()+3600000)});
+  await grantGatewaySession({campaignId:'meeting_m1',network,mac:'aa:bb:cc:00:11:22',ip:'192.168.16.20',minutes:60});
+  t['/ip/hotspot/active'].length=0;
+  mocks.db.attendanceRegistration.findFirst.mockResolvedValue(null);mocks.guest.mockResolvedValue(false);
+  await expect(resumeGatewaySession('192.168.16.20',network)).resolves.toBe(false);
+  mocks.db.attendanceRegistration.findFirst.mockResolvedValue({id:'r1'});mocks.meetingSettings={version:1,attendanceEnabled:false,manageRoomWifi:true};
+  await expect(resumeGatewaySession('192.168.16.20',network)).resolves.toBe(false);
+  mocks.meetingSettings={version:1,attendanceEnabled:true,manageRoomWifi:true};
+  await expect(resumeGatewaySession('192.168.16.20',network)).resolves.toBe(true);
+ });
+ it('F-f83ad40964: exempt devices get no bypass on a room with an active meeting, and regain it after',async()=>{
+  const t=fakeRouter();
+  mocks.exemptions.push({mac:'aa:bb:cc:00:44:55',enabled:true});
+  await runGatewaySessionTick();
+  expect(t['/ip/hotspot/ip-binding']).toHaveLength(1);
+  mocks.db.attendanceSession.findMany.mockResolvedValue([{ssid:'NXBST-2026'}]);
+  await runGatewaySessionTick();
+  expect(t['/ip/hotspot/ip-binding']).toHaveLength(0);
+  mocks.db.attendanceSession.findMany.mockResolvedValue([]);
+  await runGatewaySessionTick();
+  expect(t['/ip/hotspot/ip-binding']).toHaveLength(1);
  });
 });

@@ -85,7 +85,7 @@
 }
 .primary {
   background: var(--accent);
-  color: var(--muted);
+  color: #ffffff;
   border-color: var(--accent);
 }
 .primary:hover {
@@ -640,7 +640,7 @@
     border-bottom: 1px solid var(--line);
   }
   .stat strong {
-    font-size: 26px;
+    font-size: 24px;
   }
   .toolbar {
     gap: 8px;

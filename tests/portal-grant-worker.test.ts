@@ -1,11 +1,12 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
-const m=vi.hoisted(()=>({findDormant:vi.fn(),findMany:vi.fn(),aggregate:vi.fn(),deleteMany:vi.fn(),set:vi.fn(),watched:vi.fn(),runtime:vi.fn(),connection:vi.fn(),signed:vi.fn(),authorize:vi.fn(),process:vi.fn()}));
+const m=vi.hoisted(()=>({skip:vi.fn(async()=>false),findDormant:vi.fn(),findMany:vi.fn(),aggregate:vi.fn(),deleteMany:vi.fn(),set:vi.fn(),watched:vi.fn(),runtime:vi.fn(),connection:vi.fn(),signed:vi.fn(),authorize:vi.fn(),process:vi.fn()}));
 vi.mock('@/lib/prisma',()=>({prisma:{portalGrantAttempt:{findMany:(args:any)=>args?.where?.errorCode==='DEVICE_AWAY'?m.findDormant(args):m.findMany(args),aggregate:m.aggregate,deleteMany:m.deleteMany}}}));
 vi.mock('@/lib/redis',()=>({redis:{set:m.set},isVideoWatched:m.watched}));
 vi.mock('@/lib/network/portal-grant-attempts',()=>({processPortalGrantAttempt:m.process,DEVICE_AWAY:'DEVICE_AWAY'}));
 vi.mock('@/lib/attendance/runtime',async importOriginal=>({...await importOriginal<any>(),readPortalSessionId:m.signed,resolvePortalAccess:m.runtime}));
 vi.mock('@/lib/network/campaign-hotspot',()=>({authorizeUnifiPortal:m.authorize}));
 vi.mock('@/lib/network/connections',()=>({resolveConnection:m.connection}));
+vi.mock('@/lib/attendance/guest-skip',()=>({hasAttendanceGuestSkip:m.skip}));
 import {runPortalGrantTick,wakePortalGrantWorker,resetPortalGrantWorkerForTests,GRANT_MAX_INFLIGHT,GRANT_MAX_PER_AP} from '@/lib/network/portal-grant-worker';
 beforeEach(()=>{
  vi.clearAllMocks();m.findDormant.mockReset().mockResolvedValue([]);resetPortalGrantWorkerForTests(async()=>new Set());vi.stubEnv('PORTAL_DURABLE_CONNECT_ENABLED','true');vi.stubEnv('APP_SERVER_MODE','backend');
@@ -67,6 +68,21 @@ it('rechecks advertisement completion before a durable attempt reaches native gr
  await expect(validate('signed',{connectionId:'controller',campaignId:'campaign'})).rejects.toThrow(/video/i);
  m.watched.mockResolvedValue(true);
  await expect(validate('signed',{connectionId:'controller',campaignId:'campaign'})).resolves.toBeUndefined();
+});
+
+it('F-cfac79ae82: rechecks the published attendance gate before a durable attempt reaches native grant',async()=>{
+ m.signed.mockReturnValue({mac:'aa'});m.connection.mockResolvedValue({id:'controller'});
+ const runtime={portalSessionId:'signed',device:'mobile',campaign:{id:'campaign'},attendanceSession:{id:'m1'},isAlreadyRegistered:false,isGuest:false,layout:{elements:[{type:'attendance_gate',enabled:true}]}};
+ m.runtime.mockResolvedValue(runtime);m.skip.mockResolvedValue(false);
+ m.authorize.mockImplementation(async(_token:string,_acceptedAt:number,beforeNative:()=>Promise<void>)=>{await beforeNative();return {redirect:'/target'};});
+ m.findMany.mockResolvedValueOnce([{id:'new-click',apMac:'ap1'}]);
+ await runPortalGrantTick();const deps=m.process.mock.calls[0][2];
+ await expect(deps.validate('signed',{connectionId:'controller',campaignId:'campaign'})).rejects.toThrow(/attendance/i);
+ await expect(deps.authorize('signed',1,async()=>{})).rejects.toThrow(/attendance/i);
+ m.skip.mockResolvedValue(true);
+ await expect(deps.validate('signed',{connectionId:'controller',campaignId:'campaign'})).resolves.toBeUndefined();
+ m.skip.mockResolvedValue(false);m.runtime.mockResolvedValue({...runtime,isAlreadyRegistered:true});
+ await expect(deps.validate('signed',{connectionId:'controller',campaignId:'campaign'})).resolves.toBeUndefined();
 });
 
 it('checks video proof again at the actual native write boundary',async()=>{

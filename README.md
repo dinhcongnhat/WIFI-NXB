@@ -72,7 +72,7 @@ npm install
 
 ```bash
 npx prisma db push
-npm run db:seed
+SEED_ADMIN_PASSWORD='<mật khẩu mạnh >= 12 ký tự>' npm run db:seed
 ```
 
 ### 5. Start backend and frontend
@@ -154,13 +154,13 @@ node --env-file=.env -e 'const { PrismaClient } = require("@prisma/client"); con
 ### Check MinIO
 
 ```bash
-node --env-file=.env -e 'const { S3Client, HeadBucketCommand } = require("@aws-sdk/client-s3"); const bucket = process.env.MINIO_BUCKET || "wifimarketing"; const endpoint = process.env.MINIO_ENDPOINT || "http://localhost:9000"; const client = new S3Client({ endpoint, region: "us-east-1", forcePathStyle: true, credentials: { accessKeyId: process.env.MINIO_ACCESS_KEY || "minioadmin", secretAccessKey: process.env.MINIO_SECRET_KEY || "minioadmin" } }); client.send(new HeadBucketCommand({ Bucket: bucket })).then(() => console.log("MINIO_OK")).catch((e) => { console.error("MINIO_FAIL", e.name, e.message); process.exitCode = 1; });'
+node --env-file=.env -e 'const { S3Client, HeadBucketCommand } = require("@aws-sdk/client-s3"); const bucket = process.env.MINIO_BUCKET || "wifimarketing"; const endpoint = process.env.MINIO_ENDPOINT || "http://localhost:9000"; const client = new S3Client({ endpoint, region: "us-east-1", forcePathStyle: true, credentials: { accessKeyId: process.env.MINIO_ACCESS_KEY, secretAccessKey: process.env.MINIO_SECRET_KEY } }); client.send(new HeadBucketCommand({ Bucket: bucket })).then(() => console.log("MINIO_OK")).catch((e) => { console.error("MINIO_FAIL", e.name, e.message); process.exitCode = 1; });'
 ```
 
 If bucket is missing, create it:
 
 ```bash
-node --env-file=.env -e 'const { S3Client, CreateBucketCommand } = require("@aws-sdk/client-s3"); const bucket = process.env.MINIO_BUCKET || "wifimarketing"; const endpoint = process.env.MINIO_ENDPOINT || "http://localhost:9000"; const client = new S3Client({ endpoint, region: "us-east-1", forcePathStyle: true, credentials: { accessKeyId: process.env.MINIO_ACCESS_KEY || "minioadmin", secretAccessKey: process.env.MINIO_SECRET_KEY || "minioadmin" } }); client.send(new CreateBucketCommand({ Bucket: bucket })).then(() => console.log("MINIO_BUCKET_CREATED")).catch((e) => { if (e.name === "BucketAlreadyOwnedByYou" || e.name === "BucketAlreadyExists") { console.log("MINIO_BUCKET_ALREADY_EXISTS"); return; } console.error("MINIO_CREATE_FAIL", e.name, e.message); process.exitCode = 1; });'
+node --env-file=.env -e 'const { S3Client, CreateBucketCommand } = require("@aws-sdk/client-s3"); const bucket = process.env.MINIO_BUCKET || "wifimarketing"; const endpoint = process.env.MINIO_ENDPOINT || "http://localhost:9000"; const client = new S3Client({ endpoint, region: "us-east-1", forcePathStyle: true, credentials: { accessKeyId: process.env.MINIO_ACCESS_KEY, secretAccessKey: process.env.MINIO_SECRET_KEY } }); client.send(new CreateBucketCommand({ Bucket: bucket })).then(() => console.log("MINIO_BUCKET_CREATED")).catch((e) => { if (e.name === "BucketAlreadyOwnedByYou" || e.name === "BucketAlreadyExists") { console.log("MINIO_BUCKET_ALREADY_EXISTS"); return; } console.error("MINIO_CREATE_FAIL", e.name, e.message); process.exitCode = 1; });'
 ```
 
 ## Current Validation Status
@@ -168,10 +168,9 @@ node --env-file=.env -e 'const { S3Client, CreateBucketCommand } = require("@aws
 - PostgreSQL: `DB_OK`
 - MinIO: `MINIO_OK`
 
-### Default Login
+### First Login
 
-- **Username**: admin
-- **Password**: admin123
+- `npm run db:seed` creates the first SUPERADMIN (`SEED_ADMIN_USERNAME`, default `admin`) only when no SUPERADMIN exists, using `SEED_ADMIN_PASSWORD` (required, at least 12 characters). There is no default password.
 
 ## Architecture
 

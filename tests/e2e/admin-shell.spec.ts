@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { createDocument } from "../../src/lib/template-document";
+import { accountIdentity } from './support/accounts';
 
 test.use({ acceptDownloads: true });
 
@@ -39,7 +40,7 @@ const dashboard = {
     },
   ],
 };
-async function authenticated(page: Page, role = "ADMIN") {
+async function authenticated(page: Page, role = "SUPERADMIN") {
   await page.addInitScript((currentRole) => {
     localStorage.setItem(
       "token",
@@ -56,7 +57,7 @@ async function authenticated(page: Page, role = "ADMIN") {
       return route.fulfill({
         json: {
           success: true,
-          data: { id: "test-user", username: "kiemthu", role },
+          data: { id: "test-user", username: "kiemthu", ...accountIdentity(role) },
         },
       });
     return route.fallback();

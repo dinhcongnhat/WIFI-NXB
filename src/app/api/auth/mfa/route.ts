@@ -24,7 +24,7 @@ export const POST=withPermission('operate',async req=>{
   if(body.action==='enable'){const result=await enableAdminMfa(user.id,body.code);generation=result.generation;data={recoveryCodes:result.recoveryCodes};}
   else{const record=await readAdminMfa(user.id),verified=await verifyAdminMfa(user.id,body.code,record?.generation);if(!verified)throw Error();await disableAdminMfa(user.id,verified);generation=(await readAdminMfa(user.id))!.generation;}
  }catch{throw new AccessError(400,'Mã xác minh không hợp lệ hoặc đã sử dụng.');}
- const token=signToken({id:user.id,username:user.username,role:user.role,mfaGeneration:generation});
+ const token=signToken({id:user.id,username:user.username,role:user.role,tv:account.tokenVersion,mfaGeneration:generation});
  const response=NextResponse.json({success:true,data:{...data,token,username:user.username,role:user.role,enabled:body.action==='enable'}},{headers});
- response.cookies.set('token',token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax',maxAge:86400,path:'/'});return response;
+ response.cookies.set('token',token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',maxAge:28800,path:'/'});return response;
 });

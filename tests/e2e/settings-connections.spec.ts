@@ -6,7 +6,7 @@ test('system settings saves both providers, keeps credentials private and tests 
  await page.route('**/api/**',async route=>{
   const request=route.request(),path=new URL(request.url()).pathname;
   if((path==='/api/settings'||path.startsWith('/api/network/connections'))&&!request.headers().authorization)return route.fulfill({status:401,json:{success:false,error:'Unauthorized'}});
-  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'admin',username:'admin',role:'ADMIN'}}});
+  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'admin',username:'admin',role:'SUPERADMIN'}}});
   if(path==='/api/settings')return route.fulfill({json:{success:true,data:{connections:rows,encryptionConfigured:true,monitoring:{configured:true}}}});
   if(path==='/api/network/connections'){
    if(request.method()==='POST'){

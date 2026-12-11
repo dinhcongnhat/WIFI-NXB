@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { AccessError, withPermission } from "@/lib/api-access";
+import { AccessError, getIdentity, withPermission } from "@/lib/api-access";
+import { canAccessFeature } from "@/lib/permissions";
 import { redis } from "@/lib/redis";
 import { mikrotikCounters, sampleTraffic } from "./traffic";
 
@@ -78,7 +79,11 @@ export const clientContext = withPermission(
       });
       if (selected?.provider === "UNIFI") explicit = null;
     }
-    const attendance = await prisma.attendanceRegistration.findMany({
+    // Each part of the context needs its own feature: attendance PII and router sessions.
+    const user = await getIdentity(req);
+    const canAttendance = canAccessFeature(user.role, user.permissions, "attendance", "view");
+    const canMikrotik = canAccessFeature(user.role, user.permissions, "mikrotik", "view");
+    const attendance = !canAttendance ? [] : await prisma.attendanceRegistration.findMany({
       where: { primaryMac: { equals: mac, mode: "insensitive" } },
       select: {
         id: true,
@@ -89,7 +94,7 @@ export const clientContext = withPermission(
       orderBy: { createdAt: "desc" },
       take: 10,
     });
-    const snapshots = await prisma.monitoringTarget.findMany({
+    const snapshots = !canMikrotik ? [] : await prisma.monitoringTarget.findMany({
       where: {
         kind: "router",
         ...(explicit ? { connectionId: explicit } : {}),
@@ -127,10 +132,10 @@ export const clientContext = withPermission(
       });
     }
     let hotspot: { status: string; sources: any[]; error?: string } = {
-      status: "available",
+      status: canMikrotik ? "available" : "forbidden",
       sources,
     };
-    if (!sources.length) {
+    if (canMikrotik && !sources.length) {
       // Resolve only an existing row. Never trigger legacy connection import for a detail lookup.
       const connection = await prisma.networkConnection.findFirst({
         where: { provider: "MIKROTIK", ...(explicit ? { id: explicit } : {}) },

@@ -32,3 +32,18 @@ it('admits four concurrent reads on one AP and still keeps writes exclusive',asy
  reads.slice(0,3).forEach(r=>r());await Promise.resolve();expect(wrote).toBe(false);
  reads[3]();(await writer)();expect(wrote).toBe(true);
 });
+it('holds new reads behind a waiting revocation write on the same AP (F-b45d1d24bf)',async()=>{
+ const scheduler=new ApWorkScheduler({active:32,background:4,readsPerAp:8});
+ const firstRead=await scheduler.acquire('ap','interactive','read');
+ const order:string[]=[];
+ const write=scheduler.acquire('ap','interactive','write').then(release=>{order.push('write');return release;});
+ const laterRead=scheduler.acquire('ap','interactive','read').then(release=>{order.push('read');return release;});
+ const otherAp=await scheduler.acquire('other','interactive','read');
+ await new Promise(resolve=>setTimeout(resolve,10));
+ expect(order).toEqual([]);
+ firstRead();
+ (await write)();
+ (await laterRead)();
+ expect(order).toEqual(['write','read']);
+ otherAp();
+});

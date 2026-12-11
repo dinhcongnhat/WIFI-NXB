@@ -11,15 +11,19 @@ const typographyStyleProps = ['fontFamily', 'color', 'fontWeight', 'fontStyle', 
 const appearanceStyleProps = ['cardBgColor', 'cardBorderColor', 'cardBorderWidth', 'inputBgColor', 'inputBorderColor', 'inputFocusColor'] as const;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const fieldsFor = (node: DesignNode, mode: DeviceSyncMode, fields: string[]) => fields.filter(field => !localFields.has(field) && !/Desktop$/.test(field) && (mode === 'content-style' || contentFields.has(field)));
+// Keys come from editable template JSON: never let them reach Object.prototype (F-5aa4dbdfc7).
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const safeKey = (key: string) => !UNSAFE_KEYS.has(key);
+const own = (object: Record<string, unknown>, key: string) => Object.hasOwn(object, key) ? object[key] : undefined;
+const fieldsFor = (node: DesignNode, mode: DeviceSyncMode, fields: string[]) => fields.filter(field => safeKey(field) && !localFields.has(field) && !/Desktop$/.test(field) && (mode === 'content-style' || contentFields.has(field)));
 const signature = (node: DesignNode) => JSON.stringify(Object.fromEntries(Object.entries(node.element).filter(([key]) => ['content', 'text', 'alt', 'src', 'title', 'message'].includes(key))));
 
 function hasNestedStyleDiff(previous: Record<string, unknown>, current: Record<string, unknown>, force: boolean): boolean {
   const prevTypo = isObj(previous.typography) ? previous.typography : {};
   const currTypo = isObj(current.typography) ? current.typography : {};
-  for (const group of new Set([...Object.keys(prevTypo), ...Object.keys(currTypo)])) {
-    const prevGroup = isObj(prevTypo[group]) ? prevTypo[group] : {};
-    const currGroup = isObj(currTypo[group]) ? currTypo[group] : {};
+  for (const group of new Set([...Object.keys(prevTypo), ...Object.keys(currTypo)].filter(safeKey))) {
+    const prevGroup = isObj(own(prevTypo, group)) ? own(prevTypo, group) as Record<string, unknown> : {};
+    const currGroup = isObj(own(currTypo, group)) ? own(currTypo, group) as Record<string, unknown> : {};
     for (const prop of typographyStyleProps) {
       if (force ? currGroup[prop] !== undefined || prevGroup[prop] !== undefined : !same(prevGroup[prop], currGroup[prop])) return true;
     }
@@ -43,14 +47,14 @@ function syncNestedStyleChanges(
   // Sub-property sync for typography[group]
   const prevTypo = isObj(previous.typography) ? previous.typography : {};
   const currTypo = isObj(current.typography) ? current.typography : {};
-  const groupKeys = Array.from(new Set([...Object.keys(prevTypo), ...Object.keys(currTypo)]));
+  const groupKeys = Array.from(new Set([...Object.keys(prevTypo), ...Object.keys(currTypo)])).filter(safeKey);
   for (const group of groupKeys) {
-    const prevGroup = isObj(prevTypo[group]) ? prevTypo[group] : {};
-    const currGroup = isObj(currTypo[group]) ? currTypo[group] : {};
+    const prevGroup = isObj(own(prevTypo, group)) ? own(prevTypo, group) as Record<string, unknown> : {};
+    const currGroup = isObj(own(currTypo, group)) ? own(currTypo, group) as Record<string, unknown> : {};
     for (const prop of typographyStyleProps) {
       if (!force && same(prevGroup[prop], currGroup[prop])) continue;
       const targetTypo = isObj(targetElement.typography) ? targetElement.typography : undefined;
-      const targetGroup = targetTypo && isObj(targetTypo[group]) ? targetTypo[group] : undefined;
+      const targetGroup = targetTypo && isObj(own(targetTypo, group)) ? own(targetTypo, group) as Record<string, unknown> : undefined;
       const existingVal = targetGroup ? targetGroup[prop] : undefined;
       if (same(existingVal, currGroup[prop])) continue;
 
@@ -66,7 +70,7 @@ function syncNestedStyleChanges(
       } else {
         if (!isObj(targetElement.typography)) targetElement.typography = {};
         const nextTypo = targetElement.typography as Record<string, unknown>;
-        if (!isObj(nextTypo[group])) nextTypo[group] = {};
+        if (!isObj(own(nextTypo, group))) nextTypo[group] = {};
         (nextTypo[group] as Record<string, unknown>)[prop] = clone(currGroup[prop]);
         changed = true;
       }
@@ -127,7 +131,7 @@ function synchronize(before: TemplateDocumentV2, after: TemplateDocumentV2, devi
     const fields = fieldsFor(node, mode, Array.from(new Set([...Object.keys(previous), ...Object.keys(current)]))).filter(field => force || !same(previous[field], current[field]) || !same(old.media[field], node.media[field]));
     const nestedDiff = mode === 'content-style' && hasNestedStyleDiff(previous, current, force);
     const previousStudio=(old as StudioFieldsNode).studio||{},currentStudio=(node as StudioFieldsNode).studio||{};
-    const studioFields=Array.from(new Set([...Object.keys(previousStudio),...Object.keys(currentStudio)])).filter(field=>field!=='kind'&&!localFields.has(field)&&!['columns','gap','padding'].includes(field)&&(mode==='content-style'||studioContentFields.has(field))&&(force||!same(previousStudio[field],currentStudio[field])));
+    const studioFields=Array.from(new Set([...Object.keys(previousStudio),...Object.keys(currentStudio)])).filter(field=>safeKey(field)&&field!=='kind'&&!localFields.has(field)&&!['columns','gap','padding'].includes(field)&&(mode==='content-style'||studioContentFields.has(field))&&(force||!same(previousStudio[field],currentStudio[field])));
     if (!fields.length && !nestedDiff && !studioFields.length) continue;
     for (const target of DEVICE_KEYS.filter(key => key !== device)) {
       const targetNodes = screen ? screenSurface(after.variants[target], screen).sections.flatMap(s => flattenNodes(s.nodes)) : [];

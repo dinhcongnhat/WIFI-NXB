@@ -1263,7 +1263,12 @@ function ConnectButtonRenderer({
         const pending=(state?:string)=>{setConnectPhase(state);setConnectStatus(state==='accepted'||state==='resolving'?'Đang kiểm tra WiFi…':state==='confirming'?'Đang xác nhận Internet…':'Đang kết nối Internet…');};
         const target=handoff?await connectPortalInline(handoff,abort.signal,pending):countdownActive&&!preparation.ready(connectUrl)?await preparation.prepare(connectUrl,pending):await connectPortalInline(connectUrl,abort.signal,pending);
         if(abort.signal.aborted)return;setNavigationUrl(target);setSubmitted(true);setConnectStatus('Đã có Internet. Đang mở trang đích…');window.location.replace((countdownActive?preparation.handoff(connectUrl):undefined)||target);
-      }else{window.location.href=connectUrl;}
+      }else{
+        // Top-level form POST: phone and portalSessionId stay out of the URL, history and access logs (F-183fb264e2).
+        const form=document.createElement('form');form.method='POST';form.action='/api/connect';form.style.display='none';
+        for(const [name,value] of new URL(connectUrl).searchParams){const input=document.createElement('input');input.type='hidden';input.name=name;input.value=value;form.appendChild(input);}
+        document.body.appendChild(form);form.submit();
+      }
     } catch (err) {
       if(attemptAbort?.signal.aborted)return;
       setErrorMessage(err instanceof Error?err.message:'Không thể kết nối. Vui lòng thử lại.');

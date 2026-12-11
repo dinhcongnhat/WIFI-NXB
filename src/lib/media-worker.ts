@@ -11,11 +11,17 @@ import { s3Client, BUCKET } from './minio';
 import { normalizeMediaFile } from './media-normalization';
 import { assignMediaToFolder } from './media-folders';
 import type { MediaProcessingJob } from '@prisma/client';
-const LEASE_MS=60_000;
+const LEASE_MS=60_000,MAX_ATTEMPTS=3;
 export async function claimMediaJob(workerId:string) {
   return prisma.$transaction(async tx=>{
     const jobs=await tx.$queryRaw<MediaProcessingJob[]>`SELECT * FROM media_processing_jobs WHERE status = 'queued' OR (status = 'processing' AND lease_until < NOW()) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`;
     if(!jobs.length)return null;
+    // A job whose lease expired MAX_ATTEMPTS times keeps crashing the worker: fail it instead of re-claiming forever (F-154ca97439).
+    if(jobs[0].status==='processing'&&jobs[0].attempts>=MAX_ATTEMPTS){
+      await tx.mediaProcessingJob.update({where:{id:jobs[0].id},data:{status:'failed',error:'Worker crashed repeatedly while processing this media',leaseOwner:null,leaseUntil:null}});
+      await tx.mediaUploadSession.updateMany({where:{id:jobs[0].sessionId,status:{in:['queued','processing']}},data:{status:'failed',error:'Không thể xử lý media. Vui lòng thử lại hoặc chọn file khác.'}});
+      return null;
+    }
     const job=await tx.mediaProcessingJob.update({where:{id:jobs[0].id},data:{status:'processing',attempts:{increment:1},leaseOwner:workerId,leaseUntil:new Date(Date.now()+LEASE_MS)}});
     const active=await tx.mediaUploadSession.updateMany({where:{id:job.sessionId,status:{in:['queued','processing']}},data:{status:'processing'}});
     if(!active.count){await tx.mediaProcessingJob.update({where:{id:job.id},data:{status:'cancelled',leaseOwner:null,leaseUntil:null}});return null;}

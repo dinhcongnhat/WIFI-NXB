@@ -57,7 +57,7 @@ it('does not acquire a new guest WLAN if portal DNS/preauthorization sync fails,
 });
 
 it('runs verified site provisioning before adopting a campaign SSID that already had built-in Hotspot',async()=>{
- rows[0].is_guest=true;m.setup.mockResolvedValue({ready:true,adoptGuestWlans:['w1']});await runCampaignHotspotTick();expect(owned[0].value.wlans).toEqual([{wlanId:'w1',originalGuest:false}]);expect(m.setup.mock.invocationCallOrder[0]).toBeLessThan(m.db.systemSetting.upsert.mock.invocationCallOrder[0]);expect(m.request.mock.calls.filter(a=>a[1]==='PUT')).toEqual([]);
+ rows[0].is_guest=true;m.setup.mockResolvedValue({ready:true,adoptGuestWlans:['w1']});await runCampaignHotspotTick();expect(owned[0].value.wlans).toEqual([{wlanId:'w1',originalGuest:false,keepGuest:true}]);expect(m.setup.mock.invocationCallOrder[0]).toBeLessThan(m.db.systemSetting.upsert.mock.invocationCallOrder[0]);expect(m.request.mock.calls.filter(a=>a[1]==='PUT')).toEqual([]);
 });
 
 it('preauthorizes campaign domains after owned guest WLAN readback and reports retryable destination failures without delaying grants',async()=>{

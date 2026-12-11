@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { accountIdentity } from './support/accounts';
 
 const devices = [
   {
@@ -63,7 +64,7 @@ const connections = [
   },
 ];
 
-async function fixtures(page: Page, role = "ADMIN") {
+async function fixtures(page: Page, role = "SUPERADMIN") {
   const writes: any[] = [];
   await page.addInitScript(
     ({ role }) => {
@@ -80,7 +81,7 @@ async function fixtures(page: Page, role = "ADMIN") {
       path = new URL(req.url()).pathname;
     if (path === "/api/auth/me")
       return route.fulfill({
-        json: { success: true, data: { id: "ui", username: "ui", role } },
+        json: { success: true, data: { id: "ui", username: "ui", ...accountIdentity(role) } },
       });
     if (path === "/api/network/connections") {
       if (req.method() === "POST") {

@@ -10,7 +10,7 @@ async function setup(page:any,status='ready'){
    const ready=status==='ready'||writes.length>1;
    return route.fulfill({status:ready?200:409,json:{success:ready,data:{_id:'w1',name:body.name,ssid:body.name,security:'open',enabled:ready,isGuest:ready},portal:{status:ready?'ready':'pending',wlanConfId:'w1',campaignId:'c1',requestId:body.portal?.requestId,message:ready?'Portal đã sẵn sàng.':'Đang chờ controller; SSID vẫn tắt.'}}});
   }
-  const data=p==='/api/auth/me'?{id:'admin',username:'admin',role:'ADMIN'}:p==='/api/network/connections'?[{id:'conn',name:'Controller',isDefault:true,config:{site:'default'}}]:p==='/api/unifi/info'?[{name:'default',desc:'Office'}]:p==='/api/templates'?[{id:'published',name:'Mẫu đã xuất bản',publishedRevisionId:'r1',publishedRevision:{id:'r1'}},{id:'draft',name:'Mẫu nháp',status:'draft'}]:[];
+  const data=p==='/api/auth/me'?{id:'admin',username:'admin',role:'SUPERADMIN'}:p==='/api/network/connections'?[{id:'conn',name:'Controller',isDefault:true,config:{site:'default'}}]:p==='/api/unifi/info'?[{name:'default',desc:'Office'}]:p==='/api/templates'?[{id:'published',name:'Mẫu đã xuất bản',publishedRevisionId:'r1',publishedRevision:{id:'r1'}},{id:'draft',name:'Mẫu nháp',status:'draft'}]:[];
   return route.fulfill({json:{success:true,data,site:'default'}});
  });
  await page.goto('/admin/unifi/ssids?connectionId=conn&siteId=default');

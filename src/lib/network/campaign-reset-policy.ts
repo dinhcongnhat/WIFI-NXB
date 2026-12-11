@@ -11,12 +11,15 @@ function rollingEpochBase():number {
  return originalWorkSessionBoundary(started);
 }
 /** A scheduled cutoff must not rotate every client's token at the base clock. */
-export async function campaignResetEpoch(db:{systemSetting?:{findUnique:(args:any)=>Promise<any>}},id:string,mac?:string):Promise<string>{
+/** `gateway`: MikroTik Hotspot campaigns never write UniFi per-device rolling markers, so the rolling
+ * override does not apply; nightly mode always rotates at the nightly cutoff (F-18d0de30bc). */
+export async function campaignResetEpoch(db:{systemSetting?:{findUnique:(args:any)=>Promise<any>}},id:string,mac?:string,options:{gateway?:boolean}={}):Promise<string>{
  if(!db.systemSetting)return '';const key=campaignResetKey(id);const row=await db.systemSetting.findUnique({where:{key}});const policy=readSessionPolicyConfig((await db.systemSetting.findUnique({where:{key:sessionPolicyKey(id)}}))?.value);
  let boundary=policy.workResetMode==='nightly'?previousNightlyWorkBoundary(Date.now()):previousWorkSessionBoundary(Date.now());
- if(policy.workSessionEnabled&&rollingWorkResetEnabled()&&mac){
+ if(policy.workSessionEnabled&&rollingWorkResetEnabled()&&mac&&!options.gateway){
   boundary=rollingEpochBase();if(nightlyWorkResetEnabled()){const night=previousNightlyWorkBoundary(Date.now());if(night>=nightlyWorkResetStartedAt())boundary=Math.max(boundary,night);}const marker=await db.systemSetting.findUnique({where:{key:deviceWorkResetKey(id,mac)}});
   if(marker){const v=marker.value;if(v?.version!==1||!Number.isFinite(v.boundary)||v.boundary>Date.now()||!validStoredWorkBoundary(v.boundary)||!Number.isFinite(v.enabledAt))throw new CampaignHotspotError('Mốc Reset thiết bị không hợp lệ.',503);if(v.enabledAt===policy.workSessionEnabledAt)boundary=Math.max(boundary,v.boundary);}
+  if(policy.workResetMode==='nightly')boundary=Math.max(boundary,previousNightlyWorkBoundary(Date.now()));
  }
  const workEpoch=policy.workSessionEnabled?`w-${policy.workSessionEnabledAt}-${boundary}`:'';if(!row)return workEpoch;
  if(row.value?.version!==1||typeof row.value.epoch!=='string'||!/^[a-zA-Z\d_-]{1,100}$/.test(row.value.epoch))throw new CampaignHotspotError('Dữ liệu Reset WiFi không hợp lệ.',503);return workEpoch?`${row.value.epoch}-${workEpoch}`:row.value.epoch;

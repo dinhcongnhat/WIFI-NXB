@@ -127,3 +127,31 @@ describe("restart-safe syslog ingestion", () => {
     expect(redactLog('{"password":"hidden"}')).not.toContain("hidden");
   });
 });
+describe("syslog ingestion hardening (audit F-61c69d0ffb, F-9b4ace719c, F-0d0fa9a045)", () => {
+  it("canonicalises severity, clamps future timestamps and names the device by sender", async () => {
+    await writeFile(
+      path,
+      JSON.stringify({ message: "spoof", severity: "<script>", timestamp: "2099-01-01T00:00:00Z", host: "core-router", sender: "10.0.0.9" }) +
+        "\n[1,2]\n",
+    );
+    await tailSyslog(path);
+    const rows = [...state.logs.values()];
+    const spoof = rows.find((r) => r.message === "spoof");
+    expect(spoof.severity).toBe("info");
+    expect(spoof.deviceId).toBe("10.0.0.9");
+    expect(spoof.metadata.host).toBe("core-router");
+    expect(new Date(spoof.occurredAt).getTime()).toBeLessThan(Date.now() + 60000);
+    expect(spoof.metadata.reportedTimestamp).toBe("2099-01-01T00:00:00Z");
+    const array = rows.find((r) => r.message === "[1,2]");
+    expect(array.metadata.parseError).toBe(true);
+    expect(array.severity).toBe("warning");
+  });
+  it("caps lines per sender per cycle and records one throttle summary", async () => {
+    const lines = Array.from({ length: 1005 }, (_, i) => JSON.stringify({ message: `m${i}`, sender: "10.0.0.7" })).join("\n") + "\n";
+    await writeFile(path, lines);
+    await tailSyslog(path);
+    const rows = [...state.logs.values()];
+    expect(rows.filter((r) => /^m\d+$/.test(r.message))).toHaveLength(1000);
+    expect(rows.filter((r) => /throttled/.test(r.message))).toHaveLength(1);
+  });
+});

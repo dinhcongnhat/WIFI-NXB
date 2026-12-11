@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 const mocks = vi.hoisted(() => ({
   authenticated: true,
+  permissions: {} as Record<string, string>,
   registration: vi.fn(),
   targets: vi.fn(),
   connection: vi.fn(),
@@ -18,7 +19,8 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: async () => ({
         id: "viewer",
         username: "viewer",
-        role: "VIEWER",
+        role: "OPERATOR",
+        permissions: mocks.permissions,
         disabled: false,
       }),
     },
@@ -45,6 +47,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.cache.clear();
   mocks.authenticated = true;
+  mocks.permissions = { unifi: "view", mikrotik: "view", attendance: "view" };
   process.env.MONITOR_PROCESS_ENABLED = "false";
   mocks.registration.mockResolvedValue([]);
   mocks.targets.mockResolvedValue([]);
@@ -70,6 +73,15 @@ describe("client business context", () => {
       400,
     );
     expect(mocks.registration).not.toHaveBeenCalled();
+  });
+  it("hides attendance PII and router sessions from network-only viewers", async () => {
+    mocks.permissions = { unifi: "view" };
+    const response = await GET(req());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { attendance: [], hotspot: { status: "forbidden" } } });
+    expect(mocks.registration).not.toHaveBeenCalled();
+    expect(mocks.targets).not.toHaveBeenCalled();
+    expect(mocks.createClient).not.toHaveBeenCalled();
   });
   it("returns an honest empty state and selects only minimal attendance fields", async () => {
     const response = await GET(req());

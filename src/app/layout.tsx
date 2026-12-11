@@ -21,7 +21,10 @@ export const viewport: Viewport = {
   minimumScale: 1,
   userScalable: false,
   viewportFit: 'cover',
-  themeColor: '#060711',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
+    { media: '(prefers-color-scheme: dark)', color: '#0b1120' },
+  ],
 };
 
 export const metadata: Metadata = {
@@ -51,26 +54,38 @@ export const metadata: Metadata = {
   },
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{var d=document.documentElement;var s=localStorage.getItem('theme');var p=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;var dark=s==='dark'||(!s&&p);d.classList.toggle('dark',dark);d.setAttribute('data-theme',dark?'dark':'light');var standalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||Boolean(window.navigator&&window.navigator.standalone)||(window.matchMedia&&window.matchMedia('(display-mode: window-controls-overlay)').matches);if(standalone)d.classList.add('is-pwa-standalone');if(s==='dark'||s==='light'){var c=dark?'#0b1120':'#ffffff';var metas=document.querySelectorAll('meta[name="theme-color"]');metas.forEach(function(m){m.removeAttribute('media');m.setAttribute('content',c);});}}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   return (
-    <html lang="vi">
+    <html lang="vi" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="antialiased">
         <PwaProvider>
           <SmoothScrollProvider>{children}</SmoothScrollProvider>
         </PwaProvider>
         <Toaster
           position="top-right"
+          containerStyle={{
+            top: 'calc(12px + env(safe-area-inset-top, 0px))',
+            right: 'max(12px, env(safe-area-inset-right, 0px))',
+            left: 'max(12px, env(safe-area-inset-left, 0px))',
+          }}
           toastOptions={{
             duration: 3000,
             style: {
-              background: '#1e293b',
-              color: '#f8fafc',
+              background: 'var(--surface)',
+              color: 'var(--ink-900)',
+              border: '1px solid var(--line-strong)',
               borderRadius: '8px',
               fontSize: '14px',
+              boxShadow: '0 8px 24px rgb(15 23 42 / 0.14)',
             },
           }}
         />

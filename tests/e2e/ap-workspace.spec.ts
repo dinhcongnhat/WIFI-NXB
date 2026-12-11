@@ -3,7 +3,7 @@ async function setup(page: Page) {
   await page.addInitScript(() =>
     localStorage.setItem(
       "token",
-      `test.${btoa(JSON.stringify({ id: "ap-viewer", username: "viewer", role: "VIEWER", exp: 4102444800 }))}.test`,
+      `test.${btoa(JSON.stringify({ id: "ap-viewer", username: "viewer", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"}, exp: 4102444800 }))}.test`,
     ),
   );
   const at = new Date().toISOString();
@@ -115,7 +115,7 @@ async function setup(page: Page) {
     const path = new URL(route.request().url()).pathname;
     const data =
       path === "/api/auth/me"
-        ? { id: "ap-viewer", username: "viewer", role: "VIEWER" }
+        ? { id: "ap-viewer", username: "viewer", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} }
         : path === "/api/network/connections"
           ? [
               {

@@ -88,8 +88,13 @@ model Admin {
   id        String   @id @default(uuid())
   username  String   @unique
   password  String
-  role      String   @default("ADMIN")
+  /// SUPERADMIN | OPERATOR | EDITOR (see src/lib/permissions.ts).
+  role      String   @default("OPERATOR")
+  /// Per-feature access for non-Superadmin accounts: {"monitor":"view","unifi":"edit"}.
+  permissions Json   @default("{}")
   disabled  Boolean  @default(false)
+  /// Bumped on password reset or disable; JWTs carrying an older `tv` are rejected.
+  tokenVersion Int   @default(1) @map("token_version")
   createdAt DateTime @default(now()) @map("created_at")
 
   @@map("admins")

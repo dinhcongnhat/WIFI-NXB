@@ -32,7 +32,8 @@ async function handleGET(req: NextRequest) {
         data = await client.getAlerts(archived === 'true');
         break;
       case 'events':
-        const limit = parseInt(searchParams.get('limit') || '50');
+        const requested = Number.parseInt(searchParams.get('limit') || '50', 10);
+        const limit = Number.isFinite(requested) ? Math.min(500, Math.max(1, requested)) : 50; // F-0498ddee59
         data = await client.getEvents(limit);
         break;
       case 'speedtest':

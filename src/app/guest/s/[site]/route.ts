@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveCallbackSsid } from '@/lib/network/unifi-callback-context';
 import { GuestClientPendingError } from '@/lib/network/campaign-hotspot-policy';
 import { normalizeMac, validMac } from '@/lib/network/campaign-hotspot-policy';
+import { assertPortalRequestSource } from '@/lib/network/portal-source';
+import { withSourceRateLimit } from '@/lib/request-rate-limit';
 export const dynamic = 'force-dynamic';
 /** Legacy external-portal callback. Site membership and live identity are validated by /api/portal. */
-export async function GET(req: NextRequest, { params: routeParams }: { params: Promise<{ site: string }> }) {
+async function handleGET(req: NextRequest, { params: routeParams }: { params: Promise<{ site: string }> }) {
   const params = await routeParams;
   const query = new URL(req.url).searchParams;
   const mac = normalizeMac(query.get('id')), apMac = normalizeMac(query.get('ap'));
@@ -13,6 +15,10 @@ export async function GET(req: NextRequest, { params: routeParams }: { params: P
     return NextResponse.json({ success: false, error: 'Invalid UniFi portal callback' }, { status: 400 });
   }
   if (!ssid) {
+    // Only the device that owns this MAC (sealed source IP + DHCP lease) may make the
+    // server query the controller and SSH into the AP on its behalf.
+    try { await assertPortalRequestSource(req, mac); }
+    catch { return NextResponse.json({success:false,error:'Không xác minh được WiFi của thiết bị.'},{status:403,headers:{'Cache-Control':'no-store'}}); }
     try { ssid = await resolveCallbackSsid(params.site, mac, apMac); }
     catch (error) {
       if (!(error instanceof GuestClientPendingError)) return NextResponse.json({success:false,error:'Không xác minh được WiFi của thiết bị.'},{status:403,headers:{'Cache-Control':'no-store'}});
@@ -36,3 +42,5 @@ export async function GET(req: NextRequest, { params: routeParams }: { params: P
     return NextResponse.json({ success: false, error: 'Public HTTPS portal is not configured' }, { status: 503 });
   }
 }
+// The AP lookup is expensive; callbacks share the portal write budget per guest IP.
+export const GET = withSourceRateLimit('portalWrite', handleGET);

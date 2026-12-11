@@ -310,7 +310,7 @@ export default function MikrotikFirewallPage() {
             initial={{ opacity: 0, y: -20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -20, scale: 0.95 }}
-            className={`fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border text-sm font-medium ${
+            className={`fixed top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 left-4 sm:left-auto sm:right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border text-sm font-medium ${
               toastMsg.type === 'success'
                 ? 'bg-emerald-950/90 text-emerald-200 border-emerald-500/40 backdrop-blur-md'
                 : 'bg-rose-950/90 text-rose-200 border-rose-500/40 backdrop-blur-md'
@@ -350,8 +350,8 @@ export default function MikrotikFirewallPage() {
       )}
 
       {/* Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2">
-        <div className="flex gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+        <div className="ui-pill-tabs" role="tablist" aria-label="Phân mục tường lửa MikroTik">
           {[
             { id: 'filter', label: `Luật lọc (${data.filterRules.length})` },
             { id: 'nat', label: `NAT (${data.natRules.length})` },
@@ -359,15 +359,14 @@ export default function MikrotikFirewallPage() {
           ].map((tab) => (
             <button
               key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
               onClick={() => {
                 setActiveTab(tab.id as any);
                 setSearch('');
               }}
-              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all ${
-                activeTab === tab.id
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-              }`}
+              className={activeTab === tab.id ? 'is-active' : undefined}
             >
               {tab.label}
             </button>
@@ -375,13 +374,13 @@ export default function MikrotikFirewallPage() {
         </div>
 
         {/* Search */}
-        <div className="relative">
-          <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+        <div className="relative w-full sm:w-auto">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Tìm kiếm rule, chain, IP, comment..."
-            className="w-64 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="w-full sm:w-64 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
       </div>
@@ -389,12 +388,12 @@ export default function MikrotikFirewallPage() {
       {/* TAB 1: FILTER RULES */}
       {activeTab === 'filter' && (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-          <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-            <div>
+          <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/50">
+            <div className="min-w-0">
               <h3 className="font-bold text-slate-800 text-sm">Bộ lọc tường lửa (Filter Rules)</h3>
               <p className="text-xs text-slate-400 mt-0.5">Kiểm soát các chuỗi Input, Forward và Output</p>
             </div>
-            <span className="text-xs font-semibold px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg">
+            <span className="shrink-0 text-xs font-semibold px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg">
               {filteredFilterRules.length} rules
             </span>
           </div>

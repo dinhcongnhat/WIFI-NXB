@@ -12,7 +12,7 @@ test('all five starter backgrounds load without distortion on Mobile, Tablet and
     expect(route.request().method()).toBe('GET');
     const path = new URL(route.request().url()).pathname;
     return route.fulfill({json:{success:true,data:path === '/api/auth/me'
-      ? {id:'audit',username:'audit',role:'ADMIN'}
+      ? {id:'audit',username:'audit',role:'SUPERADMIN'}
       : path === '/api/templates/audit' ? {id:'audit',name:'Kiểm tra nền',layoutJson} : []}});
   });
   for (const preset of TEMPLATE_PRESETS) {

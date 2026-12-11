@@ -6,7 +6,6 @@ import {
   AttendanceLogDto,
   AttendanceDeviceHistoryDto,
 } from '@/types/attendance';
-import { STATUS_CONFIG } from './constants';
 import { totalBreakMinutes as computeTotalBreakMinutes } from './observations';
 
 /**
@@ -141,7 +140,11 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
       return sanitizeExcelText(val);
     });
 
-    const statusLabel = STATUS_CONFIG[reg.status]?.label || reg.status;
+    // Result is a verdict on the whole meeting, not the live status: absence beyond the
+    // session threshold (15 phút by default) fails, everything else is full attendance.
+    const absentMinutes = Math.round(reg.totalAbsentSeconds / 60);
+    const overAllowed = absentMinutes > data.session.warningThresholdMinutes;
+    const resultLabel = overAllowed ? 'Quá thời gian cho phép' : 'Tham gia đủ';
 
     // Determine latest out / disconnect time
     const regIntervals = data.intervals.filter((i) => i.registrationId === reg.id);
@@ -156,9 +159,9 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
       formatVietnamTime(reg.firstSeenAt),
       formatVietnamTime(lastLeftTime),
       Math.round(reg.totalPresentSeconds / 60),
-      Math.round(reg.totalAbsentSeconds / 60),
+      absentMinutes,
       Math.round((reg.totalUnknownSeconds || 0) / 60),
-      sanitizeExcelText(statusLabel),
+      resultLabel,
     ]);
 
     const textColumns=[reg.displayName,...extraAnswers];
@@ -179,14 +182,7 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
     });
 
     // Colorize status cell
-    const statusCell = row.getCell(headers.length);
-    if (reg.status === 'PRESENT') {
-      statusCell.font = { color: { argb: '047857' }, bold: true };
-    } else if (reg.status === 'ALERT_ABSENT') {
-      statusCell.font = { color: { argb: 'B91C1C' }, bold: true };
-    } else if (reg.status === 'TEMPORARY_ABSENT') {
-      statusCell.font = { color: { argb: 'B45309' }, bold: true };
-    }
+    row.getCell(headers.length).font = { color: { argb: overAllowed ? 'B91C1C' : '047857' }, bold: true };
   });
 
   // Do not let long titles or merged metadata expand every column to 45 chars.
@@ -194,20 +190,20 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
   sheetSummary.columns.forEach((column,index)=>{column.width=summaryWidths[index]??24;});
 
   const sheetTechnical = workbook.addWorksheet('Chi tiết kỹ thuật');
-  sheetTechnical.getRow(1).values = ['STT', 'Họ và tên', 'Mã định danh', 'Thiết bị chính (MAC)', 'Hệ điều hành / Loại máy', 'AP cuối', 'Lần thấy cuối', 'Số cảnh báo đỏ', 'Lịch sử đổi thiết bị'];
+  sheetTechnical.getRow(1).values = ['STT', 'Họ và tên', 'Mã định danh', 'Thiết bị chính (MAC)', 'Hệ điều hành / Loại máy', 'Lần thấy cuối', 'Số cảnh báo đỏ', 'Lịch sử đổi thiết bị'];
   data.registrations.forEach((reg, index) => {
     const history = data.deviceHistories.filter(h => h.registrationId === reg.id)
       .map(h => `${formatVietnamTime(h.createdAt)}: ${h.oldMac} → ${h.newMac}; ${h.reason || ''}; ${h.performedBy}`).join('\n');
     sheetTechnical.addRow([index + 1, sanitizeExcelText(reg.displayName), sanitizeExcelText(reg.identityValue),
       sanitizeExcelText(reg.primaryMac), sanitizeExcelText(reg.deviceVendor || reg.deviceOs || 'WiFi Device'),
-      sanitizeExcelText(apName(reg.currentApMac, reg.currentApName)), formatVietnamTime(reg.lastSeenAt), reg.warningCount,
+      formatVietnamTime(reg.lastSeenAt), reg.warningCount,
       sanitizeExcelText(history)]);
   });
   sheetTechnical.getRow(1).eachCell(cell => {
     cell.font = {bold: true, color: {argb: 'FFFFFF'}};
     cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: primaryNavy}};
   });
-  sheetTechnical.columns.forEach((column, index) => {column.width = [8, 28, 22, 24, 28, 28, 26, 16, 65][index];});
+  sheetTechnical.columns.forEach((column, index) => {column.width = [8, 28, 22, 24, 28, 26, 16, 65][index];});
   sheetTechnical.eachRow(row => row.eachCell(cell => {cell.alignment = {vertical: 'middle', wrapText: true}; cell.border = borderThin;}));
 
   // =========================================================================
@@ -427,6 +423,7 @@ export async function generateAttendanceExcelWorkbook(data: AttendanceExportData
     ['WiFi',sanitizeExcelText(data.session.ssid)],
     ['AP',sanitizeExcelText(data.session.targetApMacs.map(mac=>apName(mac)).join(', '))],
     ['Ngưỡng vắng',`${data.session.warningThresholdMinutes} phút liên tục (trừ giải lao)`],
+    ['Cách tính Kết quả',`Tổng vắng mặt quá ${data.session.warningThresholdMinutes} phút: "Quá thời gian cho phép"; còn lại: "Tham gia đủ".`],
     ['Giải lao',`${totalBreakMinutes} phút`],
     ['Thời điểm xuất',formatVietnamTime(workbook.created)],
     ['Ghi chú','Thời gian theo giờ Việt Nam. Các cột thời lượng là phút, làm tròn từ giây.'],

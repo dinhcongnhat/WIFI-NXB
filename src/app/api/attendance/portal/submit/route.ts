@@ -24,11 +24,12 @@ import {
   readAttendancePhone,
   sameAttendanceNameAndDepartment,
 } from '@/lib/attendance/identity';
+import { withSourceRateLimit } from '@/lib/request-rate-limit';
 
 export const dynamic = 'force-dynamic';
 type RegistrationWithIntervals = Prisma.AttendanceRegistrationGetPayload<{ include: { intervals: true } }>;
 const submissionResponse = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   try {
     const body = await readAttendanceBody(req);
     const context = signedAttendanceContext(body);
@@ -80,6 +81,14 @@ export async function POST(req: NextRequest) {
         !nameAndDepartmentMatch(deviceRegistration)
       )) throw new SubmissionError(409, 'Thiết bị này đã điểm danh bằng thông tin khác. Vui lòng liên hệ Ban Tổ chức / Chủ trì cuộc họp để được điều chỉnh.', { isDeviceConflict: true, code: 'ATTENDANCE_DEVICE_CONFLICT' });
 
+      // Real employee IDs remain unique; name-based forms can register same-name
+      // people from different departments, and phone disambiguates exact matches.
+      // Checked before name/phone disambiguation so a reused ID cannot probe which
+      // attendees or phone numbers exist (F-6f73810ba3).
+      const identityIsName = normalizeAttendanceIdentity(identityValue) === normalizeAttendanceIdentity(displayName);
+      if (!identityIsName && registrations.some(registration => !sameMac(registration.primaryMac) && normalizeAttendanceIdentity(registration.identityValue) === normalizeAttendanceIdentity(identityValue))) {
+        throw new SubmissionError(409, `Mã định danh "${identityValue}" đã được đăng ký trên một thiết bị khác.`, { isDeviceConflict: true, code: 'ATTENDANCE_DEVICE_CONFLICT' });
+      }
       const duplicateAttendees = findSameNameDepartmentRegistrations({
         fields,
         nameFieldKey: session.nameFieldKey || 'fullname',
@@ -108,12 +117,6 @@ export async function POST(req: NextRequest) {
         if (phoneMatchesExisting) throw new SubmissionError(409, 'Số điện thoại này đã được dùng để điểm danh trên một thiết bị khác. Vui lòng liên hệ Ban Tổ chức nếu bạn đổi thiết bị.', { isDeviceConflict: true, code: 'ATTENDANCE_DEVICE_CONFLICT' });
       }
 
-      // Real employee IDs remain unique; name-based forms can register same-name
-      // people from different departments, and phone disambiguates exact matches.
-      const identityIsName = normalizeAttendanceIdentity(identityValue) === normalizeAttendanceIdentity(displayName);
-      if (!identityIsName && registrations.some(registration => !sameMac(registration.primaryMac) && normalizeAttendanceIdentity(registration.identityValue) === normalizeAttendanceIdentity(identityValue))) {
-        throw new SubmissionError(409, `Mã định danh "${identityValue}" đã được đăng ký trên một thiết bị khác.`, { isDeviceConflict: true, code: 'ATTENDANCE_DEVICE_CONFLICT' });
-      }
       const identityKey = attendanceIdentityKey({ displayName, department, identityValue, phone: phone?.normalized });
       const identityRegistration = registrations.find(registration => registration.identityKey === identityKey);
       const existingSummary = deviceRegistration || identityRegistration;
@@ -221,3 +224,4 @@ export async function POST(req: NextRequest) {
     return submissionResponse({ success: false, error: 'Internal server error' }, 500);
   }
 }
+export const POST = withSourceRateLimit('portalWrite', handlePOST);

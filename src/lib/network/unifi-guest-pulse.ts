@@ -16,10 +16,11 @@ export interface PulseAssociation {apMac:string;uptime:number|null;observedAt:nu
 interface PulseOptions {whileBlocked?:()=>Promise<void>;association?:PulseAssociation;holdMs?:number;deferRelease?:boolean}
 interface Intent {version:1;opId:string;connectionId:string;site:string;mac:string;generation:string;status:'blocking'|'done';releaseAt:number;completed:boolean;association?:PulseAssociation}
 const rows=(v:unknown):Record<string,any>[]=>{const d=(v as {data?:unknown})?.data;if(!Array.isArray(d))throw new CampaignHotspotError('Không đọc được trạng thái kết nối lại.',502);return d;};
-const keyFor=(s:Pick<Scope,'connectionId'|'site'|'mac'>)=>PREFIX+[s.connectionId,s.site,s.mac].join(':');
+// One normalized MAC form for keys and comparisons, like sessionKey/exemptionKey (F-2e59a95691).
+const keyFor=(s:Pick<Scope,'connectionId'|'site'|'mac'>)=>PREFIX+[s.connectionId,s.site,normalizeMac(s.mac)].join(':');
 export async function ownedGuestPulseBlocking(scope:Pick<Scope,'connectionId'|'site'|'mac'>):Promise<boolean>{
  const row=await prisma.systemSetting.findUnique({where:{key:keyFor(scope)}});if(!row)return false;const p=intent(row.value);
- return p.connectionId===scope.connectionId&&p.site===scope.site&&p.mac===scope.mac&&p.status==='blocking';
+ return p.connectionId===scope.connectionId&&p.site===scope.site&&p.mac===normalizeMac(scope.mac)&&p.status==='blocking';
 }
 function generation(s:Scope){return JSON.stringify([s.campaignId,s.wlanId,s.authorizedAt,s.expiresAt,s.resetQueuedAt,s.authorizationResetEpoch]);}
 /** Preserve the reset cutoff independently of the zero-expiry revocation intent. */
@@ -37,7 +38,7 @@ export function guestPulseEligible(scope:Scope):boolean{
  return Number.isFinite(cutoff)&&scope.accessMode!=='exempt'&&typeof scope.expiresAt==='number'&&Number.isFinite(scope.expiresAt)&&scope.expiresAt>=0&&scope.expiresAt<=now&&boundary!==null&&boundary>=cutoff&&boundary<=now+5000;
 }
 export async function readCompletedGuestPulse(scope:Scope):Promise<{association?:PulseAssociation}|null>{
- if(!guestPulseEligible(scope))return null;const row=await prisma.systemSetting.findUnique({where:{key:keyFor(scope)}});if(!row)return null;const p=intent(row.value);return p.connectionId===scope.connectionId&&p.site===scope.site&&p.mac===scope.mac&&p.status==='done'&&p.completed&&p.generation===generation(scope)?{association:p.association}:null;
+ if(!guestPulseEligible(scope))return null;const row=await prisma.systemSetting.findUnique({where:{key:keyFor(scope)}});if(!row)return null;const p=intent(row.value);return p.connectionId===scope.connectionId&&p.site===scope.site&&p.mac===normalizeMac(scope.mac)&&p.status==='done'&&p.completed&&p.generation===generation(scope)?{association:p.association}:null;
 }
 function intent(v:unknown):Intent{
  const p=v as Intent;if(p?.association&&(!validMac(p.association.apMac)||!Number.isFinite(p.association.observedAt)||p.association.uptime!==null&&(!Number.isFinite(p.association.uptime)||p.association.uptime<0)))throw Error('Invalid association witness');if(!p||p.version!==1||!['blocking','done'].includes(p.status)||!validMac(p.mac)||![p.connectionId,p.site].every(s=>typeof s==='string'&&/^[a-zA-Z\d_-]{1,100}$/.test(s))||typeof p.opId!=='string'||typeof p.generation!=='string'||!Number.isFinite(p.releaseAt)||typeof p.completed!=='boolean')throw Error('Invalid reconnect recovery intent');return p;
@@ -67,6 +68,7 @@ async function releaseOwned(client:Controller,key:string,p:Intent):Promise<void>
 /** Called only after fresh AP proof on the owned WLAN, inside the session lease. */
 export async function pulseUniFiGuest(client:Controller,scope:Scope,check:()=>Promise<void>,wait=(ms:number)=>new Promise<void>(r=>setTimeout(r,ms)),options:PulseOptions={}):Promise<boolean>{
  if(!guestPulseEligible(scope))return false;
+ scope={...scope,mac:normalizeMac(scope.mac)};
  if(!validMac(scope.mac)||![scope.connectionId,scope.site].every(s=>/^[a-zA-Z\d_-]{1,100}$/.test(s)))throw Error('Invalid pulse scope');
  const key=keyFor(scope),epoch=generation(scope);
  const prior=await prisma.systemSetting.findUnique({where:{key}});

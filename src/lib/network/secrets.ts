@@ -17,12 +17,13 @@ export function decryptCredentials(value: string): ConnectionCredentials {
   decipher.setAuthTag(Buffer.from(tag,'base64url'));
   return JSON.parse(Buffer.concat([decipher.update(Buffer.from(body,'base64url')),decipher.final()]).toString('utf8')) as ConnectionCredentials;
 }
-const secretKey = /password|passwd|passphrase|secret|credential|api[-_]?key|authorization|cookie|token|wpa[-_]?psk|private[-_]?key|preshared[-_]?key|community/i;
+// UniFi keeps controller secrets in x_* fields (x_passphrase, x_iapp_key, ...) (F-91ac4c1540).
+const secretKey = /password|passwd|passphrase|secret|credential|api[-_]?key|authorization|cookie|token|wpa[-_]?psk|private[-_]?key|pre[-_]?shared[-_]?key|community|iapp[-_]?key|^x_/i;
 export function redactSecrets(value: unknown, depth = 0): any {
   if(depth>20)return '[TRUNCATED]';
   if(value instanceof Date)return value.toISOString();
   if(Array.isArray(value))return value.map(v=>redactSecrets(v,depth+1));
   if(value && typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,secretKey.test(k)?'[REDACTED]':redactSecrets(v,depth+1)]));
-  if(typeof value==='string')return value.replace(/(Bearer\s+)\S+/gi,'$1[REDACTED]').replace(/((?:password|passwd|secret|token|api[-_]?key|wpa[-_]?psk|private[-_]?key)\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,'$1[REDACTED]').replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi,'$1[REDACTED]@');
+  if(typeof value==='string')return value.replace(/((?:Bearer|Basic)\s+)\S+/gi,'$1[REDACTED]').replace(/((?:password|passwd|passphrase|secret|token|api[-_]?key|wpa[-_]?psk|private[-_]?key|pre[-_]?shared[-_]?key|iapp[-_]?key)\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,'$1[REDACTED]').replace(/([a-z][a-z\d+.-]*:\/\/)[^\s/:@]+:[^\s/@]+@/gi,'$1[REDACTED]@');
   return value;
 }

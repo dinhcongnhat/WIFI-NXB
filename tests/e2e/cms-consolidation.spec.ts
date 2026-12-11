@@ -6,7 +6,7 @@ async function setup(page:Page,screen:'video_gate'|'attendance_gate'|'announceme
  for(const v of Object.values(saved.variants)){v.flow.videoGate!.element.enabled=true;v.flow.attendanceGate!.element.enabled=true;v.flow.announcement!.element.enabled=true;Object.assign(v.flow.videoGate!.element,{videoUrl:'/portal-video/nxb-introduction-v1.mp4',dialogMessage:'Vui lòng xem video quảng cáo để kết nối WiFi.'});}
  await page.addInitScript(()=>localStorage.setItem('token',`audit.${btoa(JSON.stringify({exp:4102444800}))}.audit`));
  await page.route('**/api/**',route=>{const r=route.request(),path=new URL(r.url()).pathname;
-  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'ADMIN'}}});
+  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'SUPERADMIN'}}});
   if(path==='/api/templates/cms-test'){if(r.method()==='PUT'){saved=r.postDataJSON().layoutJson;version++;}return route.fulfill({json:{success:true,data:{id:'cms-test',name:'CMS kiểm thử',status:'draft',layoutJson:saved,draftVersion:version,campaigns:[]}}});}
   if(path==='/api/templates')return route.fulfill({json:{success:true,data:[{id:'cms-test',name:'CMS kiểm thử',status:'draft',layoutJson:saved,updatedAt:'2026-11-12T00:00:00Z',_count:{campaigns:0}}]}});
   if(path.startsWith('/api/connect')||path.startsWith('/api/video-'))grants++;

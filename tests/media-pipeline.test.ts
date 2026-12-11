@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { validateUploadInput, sniffMedia, expectedPartSize, readBoundedBody, verifyChecksum } from '../src/lib/media-upload-policy';
-import { videoArguments } from '../src/lib/media-normalization';
+import { normalizeMediaFile, videoArguments, videoDemuxer } from '../src/lib/media-normalization';
+import { markupText, validateMedia } from '../src/lib/media-validation';
 import { createHash } from 'node:crypto';
 
 describe('durable media boundaries', () => {
@@ -37,3 +38,24 @@ describe('durable media boundaries', () => {
     expect(args[args.indexOf('-vf')+1]).toContain('force_original_aspect_ratio=decrease');
   });
 });
+describe('media input hardening (F-10ef9807f5, F-fd54dbe6ac)', () => {
+  it('pins FFmpeg to local files and the sniffed container demuxer', () => {
+    const args = videoArguments('/work/media-1/source', '/work/media-1/asset.mp4', false, 'matroska');
+    const input = args.indexOf('-i');
+    expect(args.slice(input - 4, input + 2)).toEqual(['-protocol_whitelist', 'file', '-f', 'matroska', '-i', 'file:/work/media-1/source']);
+    expect(videoDemuxer('mp4')).toBe('mov');
+    for (const format of ['hls', 'concat', 'm3u8', 'constructor', '__proto__']) expect(() => videoDemuxer(format)).toThrow();
+  });
+  it('refuses input paths outside the scratch directory', async () => {
+    await expect(normalizeMediaFile('/work/media-1/../../etc/passwd', '/work/media-1', 'video')).rejects.toThrow(/scratch directory/);
+  });
+  it('rejects SVG DTDs and references hidden by padding or UTF-16 encoding', async () => {
+    const svg = '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg">&x;</svg>';
+    for (const buffer of [Buffer.concat([Buffer.alloc(5000, 0x20), Buffer.from(svg)]), Buffer.from('\ufeff' + svg, 'utf16le'), Buffer.from(svg, 'utf16le').swap16()]) {
+      expect(markupText(buffer)).toContain('<!DOCTYPE svg');
+      await expect(validateMedia(buffer)).rejects.toThrow();
+    }
+    expect(markupText(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
+  });
+});
+

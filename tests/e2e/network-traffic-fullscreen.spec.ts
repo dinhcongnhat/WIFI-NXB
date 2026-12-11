@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 async function setup(page: Page, provider: string, fallback: boolean, receiveOnly = false, largeGrid = false, stale = false) {
   await page.addInitScript(({ fallback }) => {
-    localStorage.setItem("token", `test.${btoa(JSON.stringify({ id: "traffic-test", username: "traffic-test", role: "VIEWER", exp: 4102444800 }))}.test`);
+    localStorage.setItem("token", `test.${btoa(JSON.stringify({ id: "traffic-test", username: "traffic-test", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"}, exp: 4102444800 }))}.test`);
     if (fallback) Object.defineProperty(Element.prototype, "requestFullscreen", { configurable: true, value: () => Promise.reject(Error("unsupported")) });
     const strokes: any[] = [];
     (window as any).cableStrokes = strokes;
@@ -33,7 +33,7 @@ async function setup(page: Page, provider: string, fallback: boolean, receiveOnl
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     let data: any = [];
-    if (path === "/api/auth/me") data = { id: "traffic-test", username: "traffic-test", role: "VIEWER" };
+    if (path === "/api/auth/me") data = { id: "traffic-test", username: "traffic-test", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} };
     else if (path === "/api/network/connections") data = [{ id: "fixture", provider: provider.toUpperCase(), name: "Fixture", isDefault: true, config: { site: "default" } }];
     else if (path === "/api/unifi/info") data = [{ name: "default", desc: "Office" }];
     else if (path.endsWith("/topology/traffic")) data = { nodes: { root: sample(), child: sample() }, links: { cable: sample() }, sampledAt: new Date().toISOString(), warnings: [] };

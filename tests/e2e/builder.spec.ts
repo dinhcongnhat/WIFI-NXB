@@ -25,7 +25,7 @@ async function setup(page: Page, useFlow = false, slowFirstSave = false, nested 
   await page.addInitScript(() => { localStorage.setItem('token', `audit.${btoa(JSON.stringify({ exp: 4102444800 }))}.audit`); localStorage.setItem('username', 'audit'); });
   await page.route('**/api/**', async route => {
     const req = route.request(), path = new URL(req.url()).pathname;
-    if (path === '/api/auth/me') return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'ADMIN'}}});
+    if (path === '/api/auth/me') return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'SUPERADMIN'}}});
     if (path.startsWith('/api/media/')) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#2563eb"/></svg>' });
     if (req.method() !== 'GET') {
       const body = req.postDataJSON(); writes.push({path,body});

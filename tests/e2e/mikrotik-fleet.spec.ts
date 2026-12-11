@@ -1,10 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
+import { accountIdentity } from './support/accounts';
 
 const fleetUrl = '/admin/mikrotik/topology?scope=fleet';
 const rootId = (id: string) => `mikrotik:${id}:router:local`;
 const diagramNode = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
 
-async function setupFleet(page: Page, role = 'ADMIN') {
+async function setupFleet(page: Page, role = 'SUPERADMIN') {
   const rows = Array.from({ length: 7 }, (_, i) => ({
     id: `c${i + 1}`, provider: 'MIKROTIK', name: i < 2 ? `Router ${i + 1}` : i === 2 ? 'Core switch' : `Access switch ${i - 2}`,
     baseUrl: `https://192.168.10.${i + 1}`, username: 'inventory-admin', isDefault: i === 0,
@@ -27,7 +28,7 @@ async function setupFleet(page: Page, role = 'ADMIN') {
     const request = route.request(), url = new URL(request.url()), path = url.pathname;
     state.requests.push(url);
     if (!request.headers().authorization) return route.fulfill({ status: 401, json: { success: false, error: 'Authentication required' } });
-    if (path === '/api/auth/me') return route.fulfill({ json: { success: true, data: { id: 'fleet-test', username: 'fleet-test', role } } });
+    if (path === '/api/auth/me') return route.fulfill({ json: { success: true, data: { id: 'fleet-test', username: 'fleet-test', ...accountIdentity(role) } } });
     if (path === '/api/network/connections') {
       if (request.method() === 'POST') {
         const body = request.postDataJSON(); state.writes.push(body);
@@ -129,7 +130,8 @@ test('viewer sees aggregate inventory and cannot add devices', async ({ page }) 
   await expect(page.getByText('7 thiết bị MikroTik', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Thêm thiết bị', exact: true })).toHaveCount(0);
   await page.goto('/admin/mikrotik/inventory?add=1');
-  await expect(page.getByText('Chỉ quản trị viên được quản lý kết nối.', { exact: true })).toBeVisible();
+  // Device inventory manages connection credentials, so it is Superadmin-only.
+  await expect(page.locator('#admin-main [role="alert"]')).toContainText('chưa được cấp quyền');
   await expect(page.getByRole('button', { name: 'Lưu kết nối', exact: true })).toHaveCount(0);
 });
 

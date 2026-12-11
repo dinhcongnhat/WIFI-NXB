@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
-async function setup(page:any,role='ADMIN'){
+import { accountIdentity } from './support/accounts';
+async function setup(page:any,role='SUPERADMIN'){
  let rows:any[]=[];const writes:any[]=[];
  await page.addInitScript(()=>localStorage.setItem('token',`audit.${btoa(JSON.stringify({exp:4102444800}))}.audit`));
  await page.route('**/api/**',(route:any)=>{
@@ -11,7 +12,7 @@ async function setup(page:any,role='ADMIN'){
    if(r.method()==='DELETE')rows=[];
    return route.fulfill({json:{success:true,data:rows}});
   }
-  return route.fulfill({json:{success:true,data:p==='/api/auth/me'?{id:'admin',username:'admin',role}:p==='/api/network/connections'?[{id:'conn',name:'Controller',isDefault:true,config:{site:'s1'}}]:p==='/api/unifi/info'?[{name:'s1',desc:'Office'}]:p==='/api/unifi/exempt-devices'?rows:[]}});
+  return route.fulfill({json:{success:true,data:p==='/api/auth/me'?{id:'admin',username:'admin',...accountIdentity(role)}:p==='/api/network/connections'?[{id:'conn',name:'Controller',isDefault:true,config:{site:'s1'}}]:p==='/api/unifi/info'?[{name:'s1',desc:'Office'}]:p==='/api/unifi/exempt-devices'?rows:[]}});
  });
  await page.goto('/admin/unifi/exempt-devices?connectionId=conn&siteId=s1');await expect(page.getByRole('heading',{name:'Thiết bị miễn xác thực',exact:true})).toBeVisible();return writes;
 }

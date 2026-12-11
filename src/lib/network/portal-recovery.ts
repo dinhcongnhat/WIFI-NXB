@@ -2,7 +2,7 @@ import {hasMeetingGuestAdmission} from '@/lib/attendance/meeting-guests';
 import {prisma} from '@/lib/prisma';
 import {redis} from '@/lib/redis';
 import {authorizeTimedGuest,CampaignGuestSession,CampaignSessionScope,parseGuestSession,sessionKey,SessionController,withGuestLease} from './campaign-sessions';
-import {normalizeMac,normalizeSsid} from './campaign-hotspot-policy';
+import {CampaignHotspotError,normalizeMac,normalizeSsid} from './campaign-hotspot-policy';
 import {previousWorkSessionBoundary} from './campaign-session-policy';
 import {ownedGuestPulseBlocking,pulseUniFiGuest,readBlockingGuestPulses} from './unifi-guest-pulse';
 import {assertPortalOriginReady} from './portal-origin-readiness';
@@ -14,11 +14,18 @@ export async function markPortalActivity(scope:Pick<CampaignSessionScope,'connec
  await redis.set(activityKey(scope),String(Date.now()),'EX',300);
 }
 /** A durable consent may outlive the browser's bounded wait. Never invent consent. */
+/** Only redelivers a consent whose pre-native checks passed (a failed check zeroes the intent in
+ * authorizeTimedGuest), and re-checks the campaign before the native grant (F-841a667ac2). */
 export async function recoverPendingPortalGrant(session:CampaignGuestSession,client:SessionController,end:Date,readLive:(confirm?:boolean)=>Promise<Record<string,unknown>>):Promise<boolean>{
  if(process.env.UNIFI_WORK_RESET_DRAIN_ENABLED!=='true'||session.state!=='pending'||session.resetRequired||session.accessMode||session.expiresAt<=Date.now()||!session.authorizationPendingUntil||session.authorizationResetEpoch===undefined)return false;
  const key='portal:grant-recovery:'+sessionKey(session);
  if(await redis.set(key,'1','EX',30,'NX')!=='OK')return false;
- await authorizeTimedGuest(session,client,end,readLive,false,session.authorizationResetEpoch,session);return true;
+ const campaignLive=async()=>{
+  if(session.campaignId.startsWith('meeting_'))return;// meeting admission is re-checked by authorizeTimedGuest
+  const c=await prisma.campaign.findUnique({where:{id:session.campaignId},select:{active:true,endTime:true,ssid:true,wlanConfId:true}});
+  if(!c||!c.active||new Date(c.endTime).getTime()<=Date.now()||normalizeSsid(c.ssid)!==normalizeSsid(session.ssid)||c.wlanConfId&&c.wlanConfId!==session.wlanId)throw new CampaignHotspotError('Portal policy changed',403);
+ };
+ await authorizeTimedGuest(session,client,end,readLive,false,session.authorizationResetEpoch,session,undefined,campaignLive);return true;
 }
 type PulseClient=Parameters<typeof pulseUniFiGuest>[0];
 function awakeTraffic(station:Record<string,unknown>):station is Record<string,unknown>&{apRxBytes:number;apTrafficObservedAt:number}{

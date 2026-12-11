@@ -19,8 +19,10 @@ export function useAttendanceStream(id:string, enabled:boolean, onData:(data:any
           let boundary:number;
           while((boundary=buffer.indexOf('\n\n'))>=0){
             const message=buffer.slice(0,boundary);buffer=buffer.slice(boundary+2);
-            if(message.includes('event: session_deleted')){deleted.current();return;}
-            const line=message.split('\n').find(line=>line.startsWith('data: '));
+            // Match the SSE event field itself: attendee names inside data must never end the stream.
+            const lines=message.split('\n'),event=lines.find(line=>line.startsWith('event: '))?.slice(7).trim();
+            if(event==='session_deleted'){deleted.current();return;}
+            const line=lines.find(line=>line.startsWith('data: '));
             if(line){try{const data=JSON.parse(line.slice(6));if(data.sessionId===id){handler.current(data);setConnected(true);lastMessage=Date.now();}}catch{}}
           }
         }}finally{await reader.cancel().catch(()=>{});}

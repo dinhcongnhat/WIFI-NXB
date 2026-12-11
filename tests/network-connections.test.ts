@@ -11,6 +11,11 @@ describe('network connection scope',()=>{
     expect(()=>normalizeBaseUrl('file:///etc/passwd')).toThrow();
     expect(()=>normalizeBaseUrl('https://router/#admin')).toThrow();
   });
+  it('rejects loopback, unspecified and link-local/metadata destinations (audit F-0fc8c5f561)',()=>{
+    for(const url of ['http://127.0.0.1:6379','http://localhost:5432','http://api.localhost','http://0.0.0.0','http://169.254.169.254','http://[::1]','http://[fe80::1]','http://[::ffff:127.0.0.1]','http://metadata.google.internal'])
+      expect(()=>normalizeBaseUrl(url),url).toThrow();
+    expect(normalizeBaseUrl('http://10.0.0.1')).toBe('http://10.0.0.1');
+  });
   it('does not expose encrypted or plaintext credentials in connection DTOs',()=>{
     const dto=publicConnection({id:'router',provider:'MIKROTIK',name:'Router',baseUrl:'https://router',encryptedCredentials:'cipher',config:{token:'sensitive',site:'default'},username:'ops',isDefault:true});
     expect(JSON.stringify(dto)).not.toContain('cipher');expect(JSON.stringify(dto)).not.toContain('sensitive');expect(dto.hasCredentials).toBe(true);

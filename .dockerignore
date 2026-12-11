@@ -15,24 +15,24 @@ README.md
 **/.env
 **/.env.*
 .agents
+.claude
 .codex
 .superpowers
 *.pem
 *.key
 *.p12
 *.pfx
-deploy/certs
-deploy/**
-!deploy/hotspot-entry.mjs
+deploy
 
 # Local backups and generated reports are not application source.
+BaoCao_*
 Backup WifiMarketing
-*.sql
-!prisma/migrations/**/migration.sql
+/*.sql
 *.backup
 *.rsc
 *.tar.gz
 *.tsbuildinfo
+tests
 test-results
 playwright-report
 coverage

@@ -467,7 +467,7 @@ export default function UnifiSsidsPage() {
       />
 
       {/* Stats */}
-      <div className="grid grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <div className="bg-white rounded-xl border border-slate-200 p-4 text-center">
           <p className="text-2xl font-bold text-slate-900">{ssids.length}</p>
           <p className="text-xs text-slate-500">Tổng SSID</p>
@@ -518,21 +518,21 @@ export default function UnifiSsidsPage() {
               ssid.enabled ? "border-slate-200" : "border-slate-300 opacity-75"
             }`}
           >
-            <div className="p-5">
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-4">
+            <div className="p-4 sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3 sm:gap-4">
                   <div
-                    className={`w-14 h-14 rounded-xl flex items-center justify-center ${
+                    className={`w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-xl flex items-center justify-center ${
                       ssid.enabled ? "bg-slate-100" : "bg-slate-50"
                     }`}
                   >
                     <Wifi
-                      className={`w-7 h-7 ${ssid.enabled ? "text-slate-600" : "text-slate-400"}`}
+                      className={`w-6 h-6 sm:w-7 sm:h-7 ${ssid.enabled ? "text-slate-600" : "text-slate-400"}`}
                     />
                   </div>
-                  <div>
-                    <div className="flex items-center gap-3">
-                      <h3 className="text-lg font-semibold text-slate-900">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                      <h3 className="text-lg font-semibold text-slate-900 break-words">
                         {ssid.ssid}
                       </h3>
                       {ssid.hiddenSSID && (
@@ -547,9 +547,9 @@ export default function UnifiSsidsPage() {
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-4 mt-1 text-sm text-slate-500">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-sm text-slate-500">
                       <span className="flex items-center gap-1">
-                        <Shield className="w-4 h-4" />
+                        <Shield className="w-4 h-4 shrink-0" />
                         {getSecurityTypeLabel(ssid.security)}
                       </span>
                       {ssid.wlanBand && (
@@ -567,7 +567,7 @@ export default function UnifiSsidsPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 sm:gap-3 ml-auto">
                   <button
                     onClick={() =>
                       handleSsidAction(

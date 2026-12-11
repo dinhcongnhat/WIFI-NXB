@@ -240,7 +240,7 @@ export default function UnifiClientsPage() {
             initial={{ opacity: 0, y: -20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -20, scale: 0.95 }}
-            className={`fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border text-sm font-medium ${
+            className={`fixed top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 left-4 sm:left-auto sm:right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border text-sm font-medium ${
               feedbackMsg.type === 'success'
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                 : 'bg-rose-50 text-rose-800 border-rose-200'
@@ -289,12 +289,12 @@ export default function UnifiClientsPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Filter className="w-4 h-4 text-slate-500 shrink-0" />
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto">
+            <Filter className="hidden sm:block w-4 h-4 text-slate-500 shrink-0" />
             <select
               value={filterType}
               onChange={(e) => setFilterType(e.target.value)}
-              className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-700 font-medium"
+              className="min-w-0 flex-1 sm:flex-none px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-700 font-medium"
             >
               <option value="all">Tất cả loại kết nối</option>
               <option value="wireless">Không dây (WiFi)</option>
@@ -305,7 +305,7 @@ export default function UnifiClientsPage() {
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
-              className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-700 font-medium"
+              className="min-w-0 flex-1 sm:flex-none px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-700 font-medium"
             >
               <option value="all">Tất cả trạng thái</option>
               <option value="active">Không bị chặn</option>
@@ -581,7 +581,7 @@ export default function UnifiClientsPage() {
               className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm transition-opacity"
             />
 
-            <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
+            <div className="fixed inset-y-0 right-0 max-w-full flex pl-0 sm:pl-10">
               <motion.div
                 initial={{ x: '100%' }}
                 animate={{ x: 0 }}
@@ -590,17 +590,17 @@ export default function UnifiClientsPage() {
                 className="w-screen max-w-xl bg-white shadow-2xl flex flex-col border-l border-slate-200"
               >
                 {/* Drawer Header */}
-                <div className="p-6 border-b border-slate-200 bg-slate-50/50 flex items-start justify-between">
-                  <div className="flex items-center gap-4">
-                    <div className="w-14 h-14 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600  shrink-0">
+                <div className="p-4 sm:p-6 pt-[max(1rem,env(safe-area-inset-top))] border-b border-slate-200 bg-slate-50/50 flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+                    <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shrink-0">
                       {(() => {
                         const Icon = getDeviceIcon(selectedClient.hostname, selectedClient.osName, selectedClient.oui);
-                        return <DeviceIcon device={{ type: "client", name: selectedClient.name || selectedClient.hostname, meta: { hostname: selectedClient.hostname, osName: selectedClient.osName, osClass: selectedClient.osClass, oui: selectedClient.oui } }} size={52} fallback={<Icon className="w-8 h-8" />} />;
+                        return <DeviceIcon device={{ type: "client", name: selectedClient.name || selectedClient.hostname, meta: { hostname: selectedClient.hostname, osName: selectedClient.osName, osClass: selectedClient.osClass, oui: selectedClient.oui } }} size={48} fallback={<Icon className="w-7 h-7" />} />;
                       })()}
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h2 className="text-lg font-bold text-slate-900">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-bold text-slate-900 break-words">
                           {selectedClient.name || selectedClient.hostname || 'Thiết bị khách'}
                         </h2>
                         {selectedClient.isBlocked ? (
@@ -618,7 +618,7 @@ export default function UnifiClientsPage() {
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-slate-500 font-mono mt-0.5">
+                      <p className="text-xs text-slate-500 font-mono mt-0.5 break-all">
                         IP: {selectedClient.ip || 'Chưa có IP'} &bull; MAC: {selectedClient.mac}
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5">
@@ -629,14 +629,14 @@ export default function UnifiClientsPage() {
 
                   <button
                     onClick={() => setSelectedClient(null)}
-                    className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+                    className="p-2 shrink-0 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
                   >
                     <X className="w-5 h-5" />
                   </button>
                 </div>
 
                 {/* Drawer Body */}
-                <div className="flex-1 overflow-y-auto p-6 space-y-6">
+                <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-6">
                   {/* Quick Action Controller Bar */}
                   <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
                     <h3 className="text-xs font-bold text-slate-600 uppercase tracking-wider mb-3">

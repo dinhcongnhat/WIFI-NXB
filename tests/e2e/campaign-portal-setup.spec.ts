@@ -4,7 +4,7 @@ for(const status of ['ready','pending'])test(`campaign creation reports ${status
  await page.addInitScript(()=>localStorage.setItem('token',`audit.${btoa(JSON.stringify({exp:4102444800}))}.audit`));
  await page.route('**/api/**',async route=>{
   const r=route.request(),path=new URL(r.url()).pathname;
-  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'admin',username:'admin',role:'ADMIN'}}});
+  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'admin',username:'admin',role:'SUPERADMIN'}}});
   if(path==='/api/campaigns'&&r.method()==='POST'){saved=r.postDataJSON();return route.fulfill({status:201,json:{success:true,data:{id:'c1',...saved},portalSync:status}});}
   const data=path==='/api/templates'?[{id:'t2',name:'Mẫu 2',status:'published'}]:path==='/api/unifi/ssids'?[{_id:'w1',name:'MARKETING',enabled:true,security:'open',isGuest:true}]:[];
   return route.fulfill({json:{success:true,data,site:'default'}});
@@ -20,7 +20,7 @@ test('editing a campaign warns when portal configuration has not synchronized',a
  await page.addInitScript(()=>localStorage.setItem('token',`audit.${btoa(JSON.stringify({exp:4102444800}))}.audit`));
  await page.route('**/api/**',route=>{
   const r=route.request(),path=new URL(r.url()).pathname;
-  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'admin',username:'admin',role:'ADMIN'}}});
+  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'admin',username:'admin',role:'SUPERADMIN'}}});
   if(path==='/api/campaigns/c1'&&r.method()==='PUT'){saved=r.postDataJSON();return route.fulfill({json:{success:true,data:{...campaign,...saved},portalSync:'pending'}});}
   const data=path==='/api/campaigns/c1'?campaign:path==='/api/templates'?[{id:'t2',name:'Mẫu 2',status:'published'}]:path==='/api/unifi/ssids'?[{_id:'w1',name:'MARKETING',enabled:true,security:'open',isGuest:true}]:[];
   return route.fulfill({json:{success:true,data,site:'default'}});

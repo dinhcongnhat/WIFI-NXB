@@ -1,8 +1,9 @@
-import { withPermission } from '@/lib/api-access';
+import { AccessError, getIdentity, withPermission } from '@/lib/api-access';
+import { canAccessFeature } from '@/lib/permissions';
 import { NextRequest, NextResponse } from 'next/server';
 import { listUploadedFiles, uploadFile, deleteFiles, isSafeMediaKey } from '@/lib/minio';
 import { referencesMedia } from '@/lib/media';
-import { validateMedia, MAX_MEDIA_SIZE } from '@/lib/media-validation';
+import { validateMedia, MAX_IMAGE_SIZE, MAX_MEDIA_SIZE } from '@/lib/media-validation';
 import { authenticateRequest } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import {
@@ -109,12 +110,57 @@ async function handleGET(req: NextRequest) {
   }
 }
 
+const IMAGE_BODY_LIMIT = MAX_IMAGE_SIZE + 1024 * 1024;
+const DIRECT_UPLOAD_BODY_LIMIT = 100 * 1024 * 1024 + 1024 * 1024; // Large videos use chunked /api/media/uploads
+const UPLOAD_BODY_LIMIT = Math.min(MAX_MEDIA_SIZE + 20 * 1024 * 1024, DIRECT_UPLOAD_BODY_LIMIT);
+/** Counts real bytes as they stream in and rejects oversized non-video payloads on the first chunk (F-06). */
+function boundedForm(req: NextRequest): Promise<FormData> {
+  let total = 0;
+  let effectiveLimit = UPLOAD_BODY_LIMIT;
+  let headerInspected = false;
+  let headBuf = Buffer.alloc(0);
+  const declaredLength = Number(req.headers.get('content-length')) || 0;
+  const body = req.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      total += chunk.byteLength;
+      if (!headerInspected) {
+        headBuf = Buffer.concat([headBuf, Buffer.from(chunk.subarray(0, Math.min(chunk.byteLength, 2048)))]);
+        const headText = headBuf.toString('latin1');
+        if (headText.includes('\r\n\r\n') || headBuf.length >= 2048) {
+          headerInspected = true;
+          const isDeclaredVideo = /content-type:\s*video\//i.test(headText);
+          if (!isDeclaredVideo) {
+            effectiveLimit = IMAGE_BODY_LIMIT;
+            if (declaredLength > effectiveLimit) {
+              total = declaredLength;
+              controller.error(new Error('Upload body exceeds image limit'));
+              return;
+            }
+          }
+        }
+      }
+      if (total > effectiveLimit) controller.error(new Error('Upload body exceeds limit'));
+      else controller.enqueue(chunk);
+    },
+  }));
+  return new Request(req.url, { method: 'POST', headers: { 'content-type': req.headers.get('content-type') || '' }, body, duplex: 'half' } as RequestInit).formData()
+    .catch(error => { if (total > effectiveLimit) throw new UploadTooLarge(); throw error; });
+}
+class UploadTooLarge extends Error {}
+
 async function handlePOST(req: NextRequest) {
   if (!authenticateRequest(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (Number(req.headers.get('content-length')) > MAX_MEDIA_SIZE + 20 * 1024 * 1024)
-    return NextResponse.json({ error: 'File too large (max 1GB)' }, { status: 413 });
+  const contentLength = Number(req.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > UPLOAD_BODY_LIMIT)
+    return NextResponse.json({ error: 'Tệp quá lớn. Ảnh tối đa 50MB; video lớn vui lòng dùng tải lên phân mảnh.' }, { status: 413 });
+  let form: FormData;
   try {
-    const form = await req.formData();
+    form = await boundedForm(req);
+  } catch (error) {
+    if (error instanceof UploadTooLarge) return NextResponse.json({ error: 'Tệp vượt quá giới hạn dung lượng cho phép.' }, { status: 413 });
+    return NextResponse.json({ error: 'Invalid upload' }, { status: 400 });
+  }
+  try {
     const file = form.get('file');
     const rawFolderId = form.get('folderId');
     const folderId =
@@ -126,8 +172,11 @@ async function handlePOST(req: NextRequest) {
         ? rawFolderId.trim()
         : null;
 
-    if (!(file instanceof File) || file.size > MAX_MEDIA_SIZE)
-      return NextResponse.json({ error: 'Vui lòng chọn tệp tối đa 1GB cho video hoặc 50MB cho hình ảnh' }, { status: 400 });
+    if (!(file instanceof File))
+      return NextResponse.json({ error: 'Vui lòng chọn tệp hợp lệ' }, { status: 400 });
+    const isVideo = file.type.startsWith('video/');
+    if ((!isVideo && file.size > MAX_IMAGE_SIZE) || file.size > UPLOAD_BODY_LIMIT)
+      return NextResponse.json({ error: 'Dung lượng tệp vượt quá giới hạn cho phép (50MB cho ảnh).' }, { status: 413 });
     let media;
     try {
       media = await validateMedia(Buffer.from(await file.arrayBuffer()));
@@ -230,5 +279,13 @@ async function handleDELETE(req: NextRequest) {
 
 export const GET = withPermission('read', handleGET);
 export const POST = withPermission('operate', handlePOST);
-export const PUT = withPermission('operate', handlePUT);
-export const DELETE = withPermission('operate', handleDELETE);
+/** Uploading is shared with template/campaign editors; managing and deleting the library is media-only. */
+function mediaLibraryEdit(handler: (req: NextRequest) => Promise<Response>) {
+  return async (req: NextRequest) => {
+    const user = await getIdentity(req);
+    if (!canAccessFeature(user.role, user.permissions, 'media', 'edit')) throw new AccessError(403, 'Cần quyền chỉnh sửa Thư viện để quản lý hoặc xóa tệp.');
+    return handler(req);
+  };
+}
+export const PUT = withPermission('operate', mediaLibraryEdit(handlePUT));
+export const DELETE = withPermission('operate', mediaLibraryEdit(handleDELETE));

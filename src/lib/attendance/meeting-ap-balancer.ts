@@ -91,6 +91,9 @@ export async function runMeetingApBalancerTick(deps:{readLoads?:typeof readRoomL
  }finally{running=false;}
 }
 export function startMeetingApBalancer(intervalMs=20000):void{
+ // The room now runs on PHÒNG HỌP T11 - 2 only: nothing to balance, and readRoomLoads
+ // compares two APs. Do not poll the room AP over SSH every 20 s for nothing.
+ if(MEETING_ROOM_APS.length<2)return;
  const timer=setInterval(()=>{void runMeetingApBalancerTick();},intervalMs);timer.unref?.();
 }
 export function resetMeetingApBalancerForTests():void{running=false;}

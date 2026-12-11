@@ -14,13 +14,8 @@ build/
 .DS_Store
 *.pem
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-.env.backup
-.env.*.backup
-.env.*.bak
+.env*
+!.env.example
 
 # debug
 npm-debug.log*
@@ -43,6 +38,7 @@ prisma/migrations/*
 !prisma/migrations/20261110000000_portal_grant_attempts/
 !prisma/migrations/20261110100000_campaign_redirect_policy/
 !prisma/migrations/20261116103000_attendance_identity_disambiguation/
+!prisma/migrations/20261211090000_admin_token_version/
 
 
 .agents/

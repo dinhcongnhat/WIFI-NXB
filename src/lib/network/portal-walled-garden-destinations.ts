@@ -16,7 +16,8 @@ export function campaignDestinationHosts(campaigns:DestinationCampaign[],wlans:W
   const c=matchCampaign(wlan,wlans,campaigns,site,now,defaultSite) as DestinationCampaign|null;if(!c)continue;
   const urls:string[]=[];if(c.redirectPolicy==null&&c.redirectUrl)urls.push(c.redirectUrl);
   if(c.redirectPolicy!=null){const p=c.redirectPolicy as {version?:unknown;mode?:unknown;targets?:unknown};if(p.version!==1||!['rotation','schedule'].includes(String(p.mode))||!Array.isArray(p.targets)||p.targets.length>3)throw Error('Invalid destination policy');for(const t of p.targets){if(!t||typeof t.url!=='string')throw Error('Invalid destination target');urls.push(t.url);}}
-  for(const url of urls)hosts.add(publicDestinationHost(url,excluded));
+  // One unsafe target excludes only itself; it never aborts the site's other destinations (F-a1a91ee121).
+  for(const url of urls){try{hosts.add(publicDestinationHost(url,excluded));}catch{/* excluded: not preauthorized */}}
  }
  if(hosts.size>24)throw Error('Too many campaign destination hosts');return [...hosts].sort();
 }

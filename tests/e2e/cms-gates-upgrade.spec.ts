@@ -26,7 +26,7 @@ async function setupGatesEditor(page: Page, initialScreen: 'video_gate' | 'atten
     const req = route.request();
     const path = new URL(req.url()).pathname;
     if (path === '/api/auth/me') {
-      return route.fulfill({ json: { success: true, data: { id: 'audit', username: 'audit', role: 'ADMIN' } } });
+      return route.fulfill({ json: { success: true, data: { id: 'audit', username: 'audit', role: 'SUPERADMIN' } } });
     }
     if (path === '/api/templates/gates-upgrade') {
       if (req.method() === 'PUT') {

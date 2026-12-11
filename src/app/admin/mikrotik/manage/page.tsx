@@ -30,7 +30,7 @@ interface SystemResponse {
 }
 
 export default function MikrotikManagePage() {
-  const { canOperate } = useAuth();
+  const { canAdmin } = useAuth();
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [data, setData] = useState<SystemResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -73,13 +73,13 @@ export default function MikrotikManagePage() {
   }, [fetchSystemData]);
 
   const handleReboot = async () => {
-    if (!canOperate) return;
+    if (!canAdmin) return;
     try {
       setActionLoading(true);
       const res = await networkFetch("/api/mikrotik/system", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "reboot" }),
+        body: JSON.stringify({ action: "reboot", confirmed: true }),
       });
       const json = await res.json();
       if (json.success) {
@@ -191,7 +191,7 @@ export default function MikrotikManagePage() {
               <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
               Làm mới
             </button>
-            {canOperate && (
+            {canAdmin && (
               <button
                 disabled={loading || !data || actionLoading}
                 onClick={() => setRebootModal(true)}
@@ -366,7 +366,7 @@ export default function MikrotikManagePage() {
           )}
         </div>
       </section>
-      {!canOperate && (
+      {!canAdmin && (
         <p className={styles.muted}>
           Tài khoản Giám sát có quyền xem thông tin thiết bị.
         </p>

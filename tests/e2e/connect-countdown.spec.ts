@@ -77,7 +77,7 @@ test('simulation counts down and simulates the click without ever contacting aut
  for(const variant of Object.values(doc.variants)){for(const gate of Object.values(variant.flow))if(gate)gate.element.enabled=false;const node=createNode('connect_button');Object.assign(node.element,{countdownEnabled:true,countdownSeconds:5});variant.sections[0].nodes=[node];}
  await page.addInitScript(()=>{localStorage.setItem('token',`audit.${btoa(JSON.stringify({exp:4102444800}))}.audit`);localStorage.setItem('username','audit');});
  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;
-  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'ADMIN'}}});
+  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'SUPERADMIN'}}});
   if(path==='/api/templates/countdown-preview')return route.fulfill({json:{success:true,data:{id:'countdown-preview',name:'Mô phỏng quảng cáo',layoutJson:doc}}});
   if(path.startsWith('/api/connect'))connects++;
   return route.fulfill({json:{success:true,data:[]}});
@@ -91,7 +91,7 @@ test('CMS saves editable countdown settings and edit mode never authorizes a vis
  await page.addInitScript(()=>{localStorage.setItem('token',`audit.${btoa(JSON.stringify({exp:4102444800}))}.audit`);localStorage.setItem('username','audit');});
  await page.route('**/api/**',async route=>{
   const req=route.request(),path=new URL(req.url()).pathname;
-  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'ADMIN'}}});
+  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'SUPERADMIN'}}});
   if(path==='/api/templates/countdown-editor'){
    if(req.method()==='PUT')saved=req.postDataJSON().layoutJson;
    return route.fulfill({json:{success:true,data:{id:'countdown-editor',name:'Đếm ngược quảng cáo',status:'draft',draftVersion:1,layoutJson:saved,campaigns:[]}}});

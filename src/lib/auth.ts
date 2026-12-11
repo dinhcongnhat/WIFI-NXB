@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { NextRequest } from 'next/server';
 import { signingSecret } from '@/lib/signing-secret';
 
+export const ADMIN_TOKEN_TTL_SECONDS = 8 * 60 * 60; // 8h session TTL (F-12)
+
 export function signToken(payload: Record<string, unknown>): string {
-  return jwt.sign(payload, signingSecret(), { expiresIn: '24h' });
+  return jwt.sign({ ...payload, jti: randomUUID() }, signingSecret(), { expiresIn: ADMIN_TOKEN_TTL_SECONDS });
 }
 
 export function verifyToken(token: string): Record<string, unknown> | null {

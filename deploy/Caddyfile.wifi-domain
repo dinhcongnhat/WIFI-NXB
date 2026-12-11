@@ -1,9 +1,18 @@
 {
 	admin off
 	auto_https disable_redirects
+	# Listener used only by the SafeLine WAF running on this host (host network,
+	# so it connects from 192.168.1.253). Its X-Forwarded-For is trusted strictly
+	# right-to-left, so a client cannot spoof its address; LAN clients on :443
+	# never get forwarded headers trusted.
+	servers 192.168.1.253:8446 {
+		trusted_proxies static 192.168.1.253/32
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
 }
 
-https://wifi.nxbctqg.net {
+(portal_log) {
 	# Bounded diagnostics: keep path/status only, never query strings or headers.
 	log {
 		output file /data/portal-access.json {
@@ -20,7 +29,27 @@ https://wifi.nxbctqg.net {
 		}
 	}
 	log_append <portal_path {http.request.uri.path}
+}
+
+(portal_routes) {
 	encode zstd gzip
+	# Enforce transport & browser security headers across every response (200/307/404/API) (F-11 / F-14).
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Frame-Options "DENY"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' about:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+		-Server
+		-X-Powered-By
+		-X-Middleware-Rewrite
+	}
+	# Captive portal form POSTs to /api/connect which 302-redirects to campaign destination URLs.
+	@portalCsp path /portal /portal/* /wifi /wifi/* /api/connect /api/connect/*
+	header @portalCsp {
+		>Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' about:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https: http:; upgrade-insecure-requests"
+	}
 	# Portal HTML and connection responses must not retain an old bundle or epoch.
 	# Defer the override until upstream has written its response headers.
 	@portalFresh path /portal /portal/* /wifi /wifi/* /api/portal /api/connect /api/connect/* /api/captive
@@ -29,32 +58,73 @@ https://wifi.nxbctqg.net {
 		>Pragma "no-cache"
 		>Expires "0"
 	}
-	# Static wildcard certificate; renewal is managed by the operator.
-	tls /etc/caddy/certs/wifi.nxbctqg.net.fullchain.crt /etc/caddy/certs/wifi.nxbctqg.net.key
-
 	@capport path /api/captive
 	handle @capport {
 		# Always overwrite client-supplied headers. The backend also verifies
 		# this secret and requires a source-preserving LAN path before enabling.
-		reverse_proxy 127.0.0.1:3000 {
-			header_up X-Portal-Client-IP {remote_host}
+		reverse_proxy 127.0.0.1:3001 {
+			header_up -X-Waf-Proxy-Token
+			header_up X-Portal-Client-IP {client_ip}
 			header_up X-Portal-Proxy-Token {$CAPPORT_PROXY_TOKEN}
 			header_up X-Portal-Proto https
 			header_up X-Portal-Authority wifi.nxbctqg.net
-			header_up X-Capport-Client-IP {remote_host}
+			header_up X-Capport-Client-IP {client_ip}
 			header_up X-Capport-Proxy-Token {$CAPPORT_PROXY_TOKEN}
 			header_up X-Capport-Proto https
 			header_up X-Capport-Authority wifi.nxbctqg.net
+		}
+	}
+	# Route API traffic directly to the backend container so large uploads never stall
+	# inside Next.js frontend middleware proxy and X-Middleware-Rewrite cannot leak (F-06 / F-14).
+	@api path /api/*
+	handle @api {
+		reverse_proxy 127.0.0.1:3001 {
+			header_up -X-Waf-Proxy-Token
+			header_up X-Portal-Client-IP {client_ip}
+			header_up X-Portal-Proxy-Token {$CAPPORT_PROXY_TOKEN}
+			header_up X-Portal-Proto https
+			header_up X-Portal-Authority wifi.nxbctqg.net
 		}
 	}
 	handle {
 		# Seal every HTTPS request, including standalone Portal, legacy callback
 		# redirects, and admin login. Never copy incoming forwarded identities.
 		reverse_proxy 127.0.0.1:3000 {
-			header_up X-Portal-Client-IP {remote_host}
+			header_up -X-Waf-Proxy-Token
+			header_up X-Portal-Client-IP {client_ip}
 			header_up X-Portal-Proxy-Token {$CAPPORT_PROXY_TOKEN}
 			header_up X-Portal-Proto https
 			header_up X-Portal-Authority wifi.nxbctqg.net
 		}
+	}
+}
+
+# LAN clients (WiFi guests, staff) connect here directly, as before.
+https://wifi.nxbctqg.net {
+	# Static wildcard certificate; renewal is managed by the operator.
+	tls /etc/caddy/certs/wifi.nxbctqg.net.fullchain.crt /etc/caddy/certs/wifi.nxbctqg.net.key
+	import portal_log
+	import portal_routes
+}
+
+# Internet clients: router dst-nat WAN:443 -> SafeLine WAF (192.168.1.253:8445,
+# TLS terminated there) -> this listener. {client_ip} is the real client.
+http://wifi.nxbctqg.net:8446 {
+	bind 192.168.1.253
+	import portal_log
+	# Only SafeLine on this host may use this plain-HTTP entry. Once SafeLine
+	# sends "X-Waf-Proxy-Token: <WAF_PROXY_TOKEN>" upstream, set the same value in
+	# this container's WAF_PROXY_TOKEN env so other host-local processes cannot
+	# use this listener to seal forged client IPs.
+	@notWaf not {
+		remote_ip 192.168.1.253/32
+		expression `"{$WAF_PROXY_TOKEN}" == "" || {http.request.header.X-Waf-Proxy-Token} == "{$WAF_PROXY_TOKEN}"`
+	}
+	# route keeps written order: the gate runs before any portal handler.
+	route {
+		abort @notWaf
+		# CAPPORT (RFC 8908) is LAN-only; never seal it for Internet clients.
+		respond /api/captive 404
+		import portal_routes
 	}
 }

@@ -43,6 +43,8 @@ export function resourceHandlers(provider:Provider){
   const resourceId=req.nextUrl.searchParams.get('resource');
   if(!resourceId)return NextResponse.json({success:true,data:resourcesFor(provider)});
   let resource:Resource;try{resource=getResource(provider,resourceId);}catch{throw new AccessError(400,'Unknown resource');}
+  // Admin resources (backup/export files) are Superadmin-only for reading too.
+  if(resource.admin&&(await getIdentity(req)).role!=='SUPERADMIN')throw new AccessError(403,"Cần quyền Quản trị");
   const {connection,adapter}=await connectionAdapter(provider,req);
   if(provider==='unifi'&&adapter.official){
    if(!['devices','clients'].includes(resource.id))return NextResponse.json({success:true,data:[],capability:{state:'unsupported',reason:"Biểu mẫu này dùng API cấu hình Network cũ. Chọn kết nối phiên đăng nhập để cấu hình; chế độ khóa API chỉ hiển thị endpoint chính thức đã phát hiện."}});
@@ -57,7 +59,7 @@ export function resourceHandlers(provider:Provider){
   const body=await req.json();const {resource:resourceId,operation,id,fields,confirmed,destination}=body;
   if(typeof resourceId!=='string')throw new AccessError(400,"Cần chọn tài nguyên");
   let resource:Resource;try{resource=getResource(provider,resourceId);}catch{throw new AccessError(400,'Unknown resource');}
-  const identity=await getIdentity(req);if(resource.admin&&identity.role!=='ADMIN')throw new AccessError(403,"Cần quyền Quản trị");
+  const identity=await getIdentity(req);if(resource.admin&&identity.role!=='SUPERADMIN')throw new AccessError(403,"Cần quyền Quản trị");
   if(confirmed!==true)throw new AccessError(400,"Xem trước và xác nhận thay đổi trước khi gửi");
   if(!['create','update','delete','toggle','reorder','command'].includes(operation))throw new AccessError(400,"Thao tác không hỗ trợ");
   if(operation==='command'?!resource.command:operation==='reorder'?!resource.reorder:operation==='toggle'?!resource.toggle:!resource[operation as 'create'|'update'|'delete'])throw new AccessError(400,"Tài nguyên không hỗ trợ thao tác này");

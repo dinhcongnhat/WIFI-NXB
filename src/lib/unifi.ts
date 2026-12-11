@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { recordId } from '@/lib/network/paths';
 import { deviceFetch } from '@/lib/network/transport';
 // ============================================
@@ -79,6 +80,10 @@ interface CachedSession {
 
 export class UnifiClient {
   private static sessionCache = new Map<string, CachedSession>();
+  /** A cached cookie is reused only for the same controller, account, password and TLS policy (F-4c363005b3). */
+  private sessionCacheKey(username = this.username, password = this.password): string {
+    return `${this.baseUrl}:${username}:${createHash('sha256').update(password ?? '').digest('hex')}:${this.rejectUnauthorized ? 'tls' : 'insecure'}`;
+  }
 
   public static clearSessionCache(): void {
     UnifiClient.sessionCache.clear();
@@ -489,9 +494,10 @@ export class UnifiClient {
       }
       if (!response.ok || !isJson || payload?.meta?.rc === 'error') {
         const errorMsg = payload?.meta?.msg || payload?.message || (!isJson && response.ok ? 'Controller trả về JSON không hợp lệ' : `UniFi API error: ${response.status}`);
-        const isLoginEndpoint = candidate.includes('/login');
-        if (!isLoginEndpoint && (response.status === 401 || errorMsg === 'api.err.LoginRequired') && !(options as any)?._retried) {
-          const cacheKey = `${this.baseUrl}:${this.username}`;
+        // Never re-login from a login/logout call, nor in API-key mode (no cookie session): both recursed (F-53ff91b0fc, F-8dea80c8fb).
+        const isLoginEndpoint = candidate.includes('/login') || candidate.includes('/logout');
+        if (!isLoginEndpoint && !this.apiKey && (response.status === 401 || errorMsg === 'api.err.LoginRequired') && !(options as any)?._retried) {
+          const cacheKey = this.sessionCacheKey();
           UnifiClient.sessionCache.delete(cacheKey);
           this.cookie = null;
           this.csrfToken = null;
@@ -559,10 +565,10 @@ export class UnifiClient {
       return { username: this.username } as UnifiLoginResponse;
     }
     const loginData = credentials || { username: this.username, password: this.password };
-    const cacheKey = `${this.baseUrl}:${loginData.username}`;
+    const cacheKey = this.sessionCacheKey(loginData.username, loginData.password);
 
-    // 1. Check cached session first
-    const cached = UnifiClient.sessionCache.get(cacheKey);
+    // 1. Check cached session first (explicit credentials are always verified against the controller)
+    const cached = credentials ? undefined : UnifiClient.sessionCache.get(cacheKey);
     if (cached && Date.now() < cached.expiresAt - 60000) {
       this.cookie = cached.cookie;
       this.csrfToken = cached.csrfToken;
@@ -644,7 +650,7 @@ export class UnifiClient {
           // Ignore errors during logout
         }
       }
-      UnifiClient.sessionCache.delete(`${this.baseUrl}:${this.username}`);
+      UnifiClient.sessionCache.delete(this.sessionCacheKey());
     }
 
     this.csrfToken = null;

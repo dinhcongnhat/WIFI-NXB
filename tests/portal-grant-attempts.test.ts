@@ -1,5 +1,5 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
-import {acceptPortalGrant,processPortalGrantAttempt,readPortalGrantStatus,ASSOCIATION_RETRY_LIMIT,DEVICE_AWAY} from '../src/lib/network/portal-grant-attempts';
+import {acceptPortalGrant,processPortalGrantAttempt,readPortalGrantStatus,ASSOCIATION_RETRY_LIMIT,DEVICE_AWAY,DHCP_RETRY_LIMIT} from '../src/lib/network/portal-grant-attempts';
 const now=new Date('2026-11-10T01:00:00Z');
 let rows:any[],db:any;
 const context={mac:'aa:bb:cc:dd:ee:ff',ssid:'Open',apMac:'11:22:33:44:55:66',unifiSite:'s1',campaignId:'c1',resetEpoch:'e1',device:'mobile',attendanceSessionId:'',templateId:'t1',revisionId:'r1'};
@@ -20,6 +20,20 @@ describe('durable consent attempt',()=>{
   // The same attempt (same consent) is reactivated by a click, not replaced.
   const again=await acceptPortalGrant(db,{...input(),now:new Date(now.getTime()+1000)});
   expect(again).toMatchObject({id:a.id,state:'accepted',retries:0,errorCode:null});
+ });
+ it('F-a0e47fc235: a persistent DHCP_* 403 becomes a denial after a bounded number of retries; DHCP_UNAVAILABLE stays transient',async()=>{
+  const a=await acceptPortalGrant(db,input());
+  const dhcp=(code:string,status:number)=>({validate:vi.fn(),authorize:vi.fn(),source:vi.fn().mockRejectedValue(Object.assign(new Error(code),{status,diagnosticCode:code})),now});
+  rows[0].retries=DHCP_RETRY_LIMIT-2;
+  await processPortalGrantAttempt(db,a.id,dhcp('DHCP_IDENTITY_CHANGED',403));
+  expect(rows[0]).toMatchObject({state:'retryable',errorCode:'DHCP_IDENTITY_CHANGED'});
+  rows[0].retryAt=now;
+  await processPortalGrantAttempt(db,a.id,dhcp('DHCP_IDENTITY_CHANGED',403));
+  expect(rows[0]).toMatchObject({state:'denied',errorCode:'DHCP_IDENTITY_CHANGED'});
+  const b=await acceptPortalGrant(db,{...input(),context:{...context,mac:'aa:bb:cc:dd:ee:01'}});
+  const row=rows.find(r=>r.id===b.id);row.retries=DHCP_RETRY_LIMIT+5;
+  await processPortalGrantAttempt(db,b.id,dhcp('DHCP_UNAVAILABLE',503));
+  expect(row.state).toBe('retryable');
  });
  it('does not expire a reachable device on other transient failures',async()=>{
   const a=await acceptPortalGrant(db,input());

@@ -1,7 +1,8 @@
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
-const m=vi.hoisted(()=>({rows:new Map<string,any>(),set:vi.fn(),eval:vi.fn(),save:vi.fn(),attendanceSession:{findUnique:vi.fn()},attendanceRegistration:{findFirst:vi.fn()}}));
+const m=vi.hoisted(()=>({admission:vi.fn(),rows:new Map<string,any>(),set:vi.fn(),eval:vi.fn(),save:vi.fn(),attendanceSession:{findUnique:vi.fn()},attendanceRegistration:{findFirst:vi.fn()}}));
 vi.mock('@/lib/prisma',()=>({prisma:{systemSetting:{findUnique:async({where}:any)=>m.rows.get(where.key)||null,upsert:m.save},attendanceSession:m.attendanceSession,attendanceRegistration:m.attendanceRegistration}}));
 vi.mock('@/lib/redis',()=>({redis:{set:m.set,eval:m.eval}}));
+vi.mock('@/lib/attendance/meeting-admission',()=>({assertManagedMeetingAdmission:m.admission}));
 import {resumeTimedGuest} from '@/lib/network/campaign-session-roaming';
 import {sessionKey} from '@/lib/network/campaign-sessions';
 import {campaignResetKey} from '@/lib/network/campaign-reset-policy';
@@ -25,6 +26,20 @@ it('revokes a stale managed-meeting grant when the device has not completed atte
  expect(await resumeTimedGuest(meetingScope,client,new Date(now+86400000),read)).toBe('ineligible');
  expect(client.unauthorizeGuest).toHaveBeenCalledWith(scope.mac);
  expect(client.authorizeGuest).not.toHaveBeenCalled();
+});
+it('F-0ddc88d133: a registered meeting device is not re-authorized on a non-target AP or after the meeting',async()=>{
+ const meetingId='6eff6959-5ad8-49b7-b214-bdf8edfae438';
+ const meetingScope={...scope,campaignId:`meeting_${meetingId}`,ssid:'WIFI PHÒNG HỌP'};
+ m.rows.set(sessionKey(meetingScope),{value:{...original,...meetingScope}});
+ m.rows.set(`attendance:meeting:${meetingId}`,{value:{version:1,attendanceEnabled:true,manageRoomWifi:true}});
+ Object.assign(live,{essid:meetingScope.ssid,wlanconf_id:meetingScope.wlanId});
+ m.attendanceRegistration.findFirst.mockResolvedValue({status:'PRESENT'});
+ m.admission.mockRejectedValue(Object.assign(Error('not a target AP'),{status:403}));
+ expect(await resumeTimedGuest(meetingScope,client,new Date(now+86400000),read)).toBe('ineligible');
+ expect(client.authorizeGuest).not.toHaveBeenCalled();
+ expect(m.admission).toHaveBeenCalledWith(expect.objectContaining({campaignId:meetingScope.campaignId,apMac:scope.apMac,mac:scope.mac}));
+ m.admission.mockResolvedValue(true);
+ expect(await resumeTimedGuest(meetingScope,client,new Date(now+86400000),read)).toBe('authorized');
 });
 it('updates the last AP without a new grant when fresh AP evidence is already authorized',async()=>{live.authorized=true;expect(await resume()).toBe('authorized');expect(client.authorizeGuest).not.toHaveBeenCalled();expect(m.rows.get(sessionKey(scope)).value.apMac).toBe(scope.apMac);expect(read).toHaveBeenCalledWith(true);});
 it.each([{state:'revoked'},{state:'pending'},{state:'waiting'},{state:'released'},{resetRequired:true},{expiresAt:now},{accessMode:'exempt'},{campaignId:'other'},{wlanId:'other'},{ssid:'Other'},{connectionId:'other'},{site:'other'}])('does not silently authorize ineligible ledgers: %j',async patch=>{m.rows.set(sessionKey(scope),{value:{...original,...patch}});expect(await resume()).toBe('ineligible');expect(client.authorizeGuest).not.toHaveBeenCalled();});

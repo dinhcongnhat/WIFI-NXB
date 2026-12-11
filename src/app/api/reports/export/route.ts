@@ -2,20 +2,31 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { authenticateRequest } from '@/lib/auth';
+import { AccessError, getIdentity, withPermission } from '@/lib/api-access';
 import ExcelJS from 'exceljs';
 
-export async function GET(req: NextRequest) {
-  const user = authenticateRequest(req);
-  if (!user) {
-    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
-  }
+const MAX_EXPORT_DAYS = 90;
+const MAX_EXPORT_LOGS = 5000;
+const ALLOWED_SCOPES = new Set(['all', 'overview', 'campaigns', 'meetings', 'logs', 'infrastructure']);
 
+// Per-handler authorization and role scoping (F-01):
+// EDITOR (reports:view) may only export aggregate campaign/meeting sheets;
+// raw guest login logs (MAC/phone) and network infrastructure inventory (IPs) are Superadmin-only.
+export const GET = withPermission('read', async (req: NextRequest) => {
   try {
+    const actor = await getIdentity(req);
+    const isSuperadmin = actor.role === 'SUPERADMIN';
     const { searchParams } = new URL(req.url);
-    const scope = searchParams.get('scope') || 'all'; // 'all' | 'overview' | 'campaigns' | 'meetings' | 'logs' | 'infrastructure'
+    const scope = searchParams.get('scope') || 'all';
+    if (!ALLOWED_SCOPES.has(scope)) {
+      throw new AccessError(400, 'Phạm vi báo cáo không hợp lệ.');
+    }
+    if ((scope === 'logs' || scope === 'infrastructure') && !isSuperadmin) {
+      throw new AccessError(403, 'Tài khoản không có quyền xuất dữ liệu nhật ký thiết bị hoặc hạ tầng mạng.');
+    }
+
     const daysParam = parseInt(searchParams.get('days') || '30', 10);
-    const days = Number.isFinite(daysParam) ? Math.min(Math.max(daysParam, 1), 365) : 30;
+    const days = Number.isFinite(daysParam) ? Math.min(Math.max(daysParam, 1), MAX_EXPORT_DAYS) : 30;
     const campaignFilter = searchParams.get('campaignId') || undefined;
     const fromParam = searchParams.get('from');
     const toParam = searchParams.get('to');
@@ -38,58 +49,78 @@ export async function GET(req: NextRequest) {
     if (toParam) {
       const parsedTo = new Date(toParam);
       if (!isNaN(parsedTo.getTime())) {
-        endDate = parsedTo;
+        endDate = parsedTo > now ? now : parsedTo;
       }
     }
 
     startDate.setHours(0, 0, 0, 0);
+    if (startDate > endDate) {
+      throw new AccessError(400, 'Khoảng thời gian báo cáo không hợp lệ.');
+    }
+    if (endDate.getTime() - startDate.getTime() > MAX_EXPORT_DAYS * 86400000) {
+      startDate = new Date(endDate.getTime() - MAX_EXPORT_DAYS * 86400000);
+      startDate.setHours(0, 0, 0, 0);
+    }
+
+    const includeCampaigns = scope === 'all' || scope === 'campaigns' || scope === 'overview';
+    const includeMeetings = scope === 'all' || scope === 'meetings' || scope === 'overview';
+    const includeLogs = isSuperadmin && (scope === 'all' || scope === 'logs');
+    const includeInfra = isSuperadmin && (scope === 'all' || scope === 'overview' || scope === 'infrastructure');
 
     const [campaigns, meetings, logs, targets] = await Promise.all([
-      prisma.campaign.findMany({
-        where: campaignFilter ? { id: campaignFilter } : undefined,
-        include: {
-          template: { select: { name: true } },
-          _count: { select: { logs: true, attendanceSessions: true } },
-        },
-        orderBy: { updatedAt: 'desc' },
-      }),
-      prisma.attendanceSession.findMany({
-        where: campaignFilter ? { campaignId: campaignFilter } : undefined,
-        take: 200,
-        include: {
-          campaign: { select: { name: true, ssid: true } },
-          registrations: {
-            select: {
-              id: true,
-              displayName: true,
-              status: true,
-              totalPresentSeconds: true,
-              totalAbsentSeconds: true,
+      includeCampaigns
+        ? prisma.campaign.findMany({
+            where: campaignFilter ? { id: campaignFilter } : undefined,
+            include: {
+              template: { select: { name: true } },
+              _count: { select: { logs: true, attendanceSessions: true } },
             },
-          },
-          _count: { select: { registrations: true, logs: true } },
-        },
-        orderBy: { startTime: 'desc' },
-      }),
-      prisma.log.findMany({
-        where: {
-          loginTime: { gte: startDate, lte: endDate },
-          ...(campaignFilter ? { campaignId: campaignFilter } : {}),
-        },
-        include: {
-          campaign: { select: { name: true, ssid: true } },
-        },
-        orderBy: { loginTime: 'desc' },
-        take: 10000,
-      }),
-      prisma.monitoringTarget.findMany({
-        where: { kind: { in: ['ap', 'router', 'switch', 'controller'] } },
-        select: { id: true, name: true, kind: true, status: true, metadata: true },
-        orderBy: { name: 'asc' },
-      }),
+            orderBy: { updatedAt: 'desc' },
+          })
+        : Promise.resolve([]),
+      includeMeetings
+        ? prisma.attendanceSession.findMany({
+            where: campaignFilter ? { campaignId: campaignFilter } : undefined,
+            take: 200,
+            include: {
+              campaign: { select: { name: true, ssid: true } },
+              registrations: {
+                select: {
+                  id: true,
+                  displayName: true,
+                  status: true,
+                  totalPresentSeconds: true,
+                  totalAbsentSeconds: true,
+                },
+              },
+              _count: { select: { registrations: true, logs: true } },
+            },
+            orderBy: { startTime: 'desc' },
+          })
+        : Promise.resolve([]),
+      includeLogs
+        ? prisma.log.findMany({
+            where: {
+              loginTime: { gte: startDate, lte: endDate },
+              ...(campaignFilter ? { campaignId: campaignFilter } : {}),
+            },
+            include: {
+              campaign: { select: { name: true, ssid: true } },
+            },
+            orderBy: { loginTime: 'desc' },
+            take: MAX_EXPORT_LOGS,
+          })
+        : Promise.resolve([]),
+      includeInfra
+        ? prisma.monitoringTarget.findMany({
+            where: { kind: { in: ['ap', 'router', 'switch', 'controller'] } },
+            select: { id: true, name: true, kind: true, status: true, metadata: true },
+            orderBy: { name: 'asc' },
+          })
+        : Promise.resolve([]),
     ]);
 
-    const username = typeof user.username === 'string' ? user.username : 'Quản trị viên';
+    const username = actor.username;
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'Nhà Xuất Bản Chính Trị Quốc Gia Sự Thật';
     workbook.created = new Date();
@@ -190,7 +221,7 @@ export async function GET(req: NextRequest) {
     // -------------------------------------------------------------
     // SHEET 1: CHIẾN DỊCH (CAMPAIGNS)
     // -------------------------------------------------------------
-    if (scope === 'all' || scope === 'campaigns' || scope === 'overview') {
+    if (includeCampaigns) {
       const sheet = workbook.addWorksheet('Chiến Dịch WiFi', {
         views: [{ showGridLines: true }],
       });
@@ -299,7 +330,7 @@ export async function GET(req: NextRequest) {
     // -------------------------------------------------------------
     // SHEET 2: ĐIỂM DANH CUỘC HỌP (MEETINGS)
     // -------------------------------------------------------------
-    if (scope === 'all' || scope === 'meetings' || scope === 'overview') {
+    if (includeMeetings) {
       const sheet = workbook.addWorksheet('Điểm Danh Họp', {
         views: [{ showGridLines: true }],
       });
@@ -432,7 +463,7 @@ export async function GET(req: NextRequest) {
     // -------------------------------------------------------------
     // SHEET 3: LỊCH SỬ TRUY CẬP (ACCESS LOGS)
     // -------------------------------------------------------------
-    if (scope === 'all' || scope === 'logs') {
+    if (includeLogs) {
       const sheet = workbook.addWorksheet('Nhật Ký Truy Cập', {
         views: [{ showGridLines: true }],
       });
@@ -496,7 +527,7 @@ export async function GET(req: NextRequest) {
     // -------------------------------------------------------------
     // SHEET 4: HẠ TẦNG & ACCESS POINTS
     // -------------------------------------------------------------
-    if (scope === 'all' || scope === 'overview' || scope === 'infrastructure') {
+    if (includeInfra) {
       const sheet = workbook.addWorksheet('Hạ Tầng AP & Mạng', {
         views: [{ showGridLines: true }],
       });
@@ -560,6 +591,27 @@ export async function GET(req: NextRequest) {
 
     const buffer = await workbook.xlsx.writeBuffer();
 
+    await prisma.auditLog.create({
+      data: {
+        actorId: actor.id,
+        actorName: actor.username,
+        action: 'reports.export',
+        after: {
+          scope,
+          sheets: [
+            ...(includeCampaigns ? ['campaigns'] : []),
+            ...(includeMeetings ? ['meetings'] : []),
+            ...(includeLogs ? ['logs'] : []),
+            ...(includeInfra ? ['infrastructure'] : []),
+          ],
+          from: startDate.toISOString(),
+          to: endDate.toISOString(),
+          campaignId: campaignFilter ?? null,
+        },
+        status: 'verified',
+      },
+    }).catch(() => {});
+
     const dateSlug = now.toISOString().slice(0, 10);
     const scopeNames: Record<string, string> = {
       all: 'TongHop_HeThong',
@@ -581,10 +633,11 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (error) {
+    if (error instanceof AccessError) throw error;
     console.error('Error generating Excel report:', error);
     return NextResponse.json(
       { success: false, error: 'Không thể tạo tệp Excel báo cáo' },
       { status: 500 },
     );
   }
-}
+});

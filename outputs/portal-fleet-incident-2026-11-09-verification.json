@@ -30,7 +30,7 @@
       "at": "2026-11-09T09:18:51.742Z",
       "results": [
         {
-          "ip": "192.168.3.42",
+          "ip": "192.168.3.x",
           "status": 503,
           "ms": 3324,
           "body": {
@@ -38,22 +38,22 @@
           }
         },
         {
-          "ip": "192.168.2.51",
+          "ip": "192.168.2.x",
           "status": 200,
           "ms": 603,
           "body": {
             "captive": false,
-            "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=3a%3A10%3A9b%3Ac5%3A37%3Ad7&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3Ab8%3A17&unifiSite=default",
+            "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=02%3A00%3A00%3A00%3A00%3A01&ssid=NXBST-2026&apMac=02%3A00%3A00%3A00%3A00%3A02&unifiSite=default",
             "seconds-remaining": 31182
           }
         },
         {
-          "ip": "192.168.3.174",
+          "ip": "192.168.3.x",
           "status": 200,
           "ms": 615,
           "body": {
             "captive": false,
-            "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=ee%3Aa4%3A23%3A0b%3A43%3Abc&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3A9a%3A38&unifiSite=default",
+            "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=02%3A00%3A00%3A00%3A00%3A03&ssid=NXBST-2026&apMac=02%3A00%3A00%3A00%3A00%3A04&unifiSite=default",
             "seconds-remaining": 31168
           }
         }
@@ -63,31 +63,31 @@
       "at": "2026-11-09T09:19:53.363Z",
       "results": [
         {
-          "ip": "192.168.3.42",
+          "ip": "192.168.3.x",
           "status": 200,
           "ms": 275,
           "body": {
             "captive": true,
-            "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=46%3A58%3Af4%3Acb%3Ad3%3A35&ssid=NXBST-2026&apMac=70%3Aa7%3A41%3Ae8%3A9c%3Ae4&unifiSite=default"
+            "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=02%3A00%3A00%3A00%3A00%3A05&ssid=NXBST-2026&apMac=02%3A00%3A00%3A00%3A00%3A06&unifiSite=default"
           }
         },
         {
-          "ip": "192.168.2.51",
+          "ip": "192.168.2.x",
           "status": 200,
           "ms": 605,
           "body": {
             "captive": false,
-            "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=3a%3A10%3A9b%3Ac5%3A37%3Ad7&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3Ab8%3A17&unifiSite=default",
+            "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=02%3A00%3A00%3A00%3A00%3A01&ssid=NXBST-2026&apMac=02%3A00%3A00%3A00%3A00%3A02&unifiSite=default",
             "seconds-remaining": 31120
           }
         },
         {
-          "ip": "192.168.3.174",
+          "ip": "192.168.3.x",
           "status": 200,
           "ms": 655,
           "body": {
             "captive": false,
-            "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=ee%3Aa4%3A23%3A0b%3A43%3Abc&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3A9a%3A38&unifiSite=default",
+            "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=02%3A00%3A00%3A00%3A00%3A03&ssid=NXBST-2026&apMac=02%3A00%3A00%3A00%3A00%3A04&unifiSite=default",
             "seconds-remaining": 31107
           }
         }
@@ -100,130 +100,130 @@
     "verifiedAtApCount": 16,
     "clients": [
       {
-        "mac": "f2:9c:73:3a:4d:44",
-        "ip": "192.168.1.28",
+        "mac": "02:00:00:00:00:07",
+        "ip": "192.168.1.x",
         "ap": "T8 - 804",
-        "actualApMac": "a4:f8:ff:32:b7:45",
+        "actualApMac": "02:00:00:00:00:08",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "ee:a4:23:0b:43:bc",
-        "ip": "192.168.3.174",
+        "mac": "02:00:00:00:00:03",
+        "ip": "192.168.3.x",
         "ap": "T7 - 701",
-        "actualApMac": "a4:f8:ff:32:9a:38",
+        "actualApMac": "02:00:00:00:00:04",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "b0:02:47:e4:63:ab",
-        "ip": "192.168.2.245",
+        "mac": "02:00:00:00:00:09",
+        "ip": "192.168.2.x",
         "ap": "T5 - 507",
-        "actualApMac": "a4:f8:ff:32:cf:c6",
+        "actualApMac": "02:00:00:00:00:0a",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "2e:1b:e5:c1:f5:94",
-        "ip": "192.168.1.87",
+        "mac": "02:00:00:00:00:0b",
+        "ip": "192.168.1.x",
         "ap": "T8 - 807",
-        "actualApMac": "a4:f8:ff:32:c4:95",
+        "actualApMac": "02:00:00:00:00:0c",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "ac:82:47:87:a4:60",
-        "ip": "192.168.1.103",
+        "mac": "02:00:00:00:00:0d",
+        "ip": "192.168.1.x",
         "ap": "T1 - Sảnh",
-        "actualApMac": "a4:f8:ff:30:62:70",
+        "actualApMac": "02:00:00:00:00:0e",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "78:2b:46:df:d4:ff",
-        "ip": "192.168.3.71",
+        "mac": "02:00:00:00:00:0f",
+        "ip": "192.168.3.x",
         "ap": "T5 - 502",
-        "actualApMac": "a4:f8:ff:30:65:ee",
+        "actualApMac": "02:00:00:00:00:10",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "d6:0a:32:de:4c:84",
-        "ip": "192.168.3.160",
+        "mac": "02:00:00:00:00:11",
+        "ip": "192.168.3.x",
         "ap": "T9 - 907",
-        "actualApMac": "a4:f8:ff:32:b8:b0",
+        "actualApMac": "02:00:00:00:00:12",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "ac:12:03:55:56:e5",
-        "ip": "192.168.3.104",
+        "mac": "02:00:00:00:00:13",
+        "ip": "192.168.3.x",
         "ap": "T9 - 901",
-        "actualApMac": "a4:f8:ff:32:7d:85",
+        "actualApMac": "02:00:00:00:00:14",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "2a:54:12:b4:34:11",
-        "ip": "192.168.1.73",
+        "mac": "02:00:00:00:00:15",
+        "ip": "192.168.1.x",
         "ap": "T5 - 504",
-        "actualApMac": "a4:f8:ff:30:66:57",
+        "actualApMac": "02:00:00:00:00:16",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "16:33:e7:de:33:49",
-        "ip": "192.168.0.222",
+        "mac": "02:00:00:00:00:17",
+        "ip": "192.168.0.x",
         "ap": "T2 - 202",
-        "actualApMac": "a4:f8:ff:30:63:69",
+        "actualApMac": "02:00:00:00:00:18",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "86:62:82:c0:c7:46",
-        "ip": "192.168.1.33",
+        "mac": "02:00:00:00:00:19",
+        "ip": "192.168.1.x",
         "ap": "HL - T9",
-        "actualApMac": "a4:f8:ff:32:b8:74",
+        "actualApMac": "02:00:00:00:00:1a",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "46:32:3f:ca:8d:7d",
-        "ip": "192.168.0.172",
+        "mac": "02:00:00:00:00:1b",
+        "ip": "192.168.0.x",
         "ap": "T8 - 807",
-        "actualApMac": "a4:f8:ff:32:c4:95",
+        "actualApMac": "02:00:00:00:00:0c",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "46:58:f4:cb:d3:35",
-        "ip": "192.168.3.42",
+        "mac": "02:00:00:00:00:05",
+        "ip": "192.168.3.x",
         "ap": "T9 - 901",
-        "actualApMac": "a4:f8:ff:32:7d:85",
+        "actualApMac": "02:00:00:00:00:14",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "0a:46:0d:7b:95:fc",
-        "ip": "192.168.3.76",
+        "mac": "02:00:00:00:00:1c",
+        "ip": "192.168.3.x",
         "ap": "T2 - 202",
-        "actualApMac": "a4:f8:ff:30:63:69",
+        "actualApMac": "02:00:00:00:00:18",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "b6:41:56:ef:60:f4",
-        "ip": "192.168.2.47",
+        "mac": "02:00:00:00:00:1d",
+        "ip": "192.168.2.x",
         "ap": "T7 - 701",
-        "actualApMac": "a4:f8:ff:32:9a:38",
+        "actualApMac": "02:00:00:00:00:04",
         "outcome": "restored",
         "expiresAt": 1794247140000
       },
       {
-        "mac": "3e:14:53:50:8e:e3",
-        "ip": "192.168.3.135",
+        "mac": "02:00:00:00:00:1e",
+        "ip": "192.168.3.x",
         "ap": "HL - T3",
-        "actualApMac": "a4:f8:ff:30:67:2f",
+        "actualApMac": "02:00:00:00:00:1f",
         "outcome": "restored",
         "expiresAt": 1794247140000
       }
@@ -234,125 +234,125 @@
         "candidates": 16,
         "results": [
           {
-            "mac": "f2:9c:73:3a:4d:44",
-            "ip": "192.168.1.28",
+            "mac": "02:00:00:00:00:07",
+            "ip": "192.168.1.x",
             "ap": "T8 - 804",
-            "actualApMac": "a4:f8:ff:32:b7:45",
+            "actualApMac": "02:00:00:00:00:08",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "ee:a4:23:0b:43:bc",
-            "ip": "192.168.3.174",
+            "mac": "02:00:00:00:00:03",
+            "ip": "192.168.3.x",
             "ap": "T7 - 701",
-            "actualApMac": "a4:f8:ff:32:9a:38",
+            "actualApMac": "02:00:00:00:00:04",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "b0:02:47:e4:63:ab",
-            "ip": "192.168.2.245",
+            "mac": "02:00:00:00:00:09",
+            "ip": "192.168.2.x",
             "ap": "T5 - 507",
-            "actualApMac": "a4:f8:ff:32:cf:c6",
+            "actualApMac": "02:00:00:00:00:0a",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "2e:1b:e5:c1:f5:94",
-            "ip": "192.168.1.87",
+            "mac": "02:00:00:00:00:0b",
+            "ip": "192.168.1.x",
             "ap": "T8 - 807",
-            "actualApMac": "a4:f8:ff:32:c4:95",
+            "actualApMac": "02:00:00:00:00:0c",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "8c:8d:28:c0:38:98",
-            "ip": "10.1.0.102",
+            "mac": "02:00:00:00:00:20",
+            "ip": "10.1.0.x",
             "ap": "T3-Bãi Xe",
             "outcome": "not-granted",
             "reason": "No unique bound guest DHCP identity"
           },
           {
-            "mac": "32:68:e2:f8:34:f4",
-            "ip": "192.168.2.242",
+            "mac": "02:00:00:00:00:21",
+            "ip": "192.168.2.x",
             "ap": "T5-501-2",
             "outcome": "not-granted",
             "reason": "Đang chờ điểm phát WiFi cập nhật kết nối của bạn."
           },
           {
-            "mac": "ac:82:47:87:a4:60",
-            "ip": "192.168.1.103",
+            "mac": "02:00:00:00:00:0d",
+            "ip": "192.168.1.x",
             "ap": "T1 - Sảnh",
-            "actualApMac": "a4:f8:ff:30:62:70",
+            "actualApMac": "02:00:00:00:00:0e",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "78:2b:46:df:d4:ff",
-            "ip": "192.168.3.71",
+            "mac": "02:00:00:00:00:0f",
+            "ip": "192.168.3.x",
             "ap": "T5 - 502",
-            "actualApMac": "a4:f8:ff:30:65:ee",
+            "actualApMac": "02:00:00:00:00:10",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "22:bd:1f:62:c0:6e",
-            "ip": "192.168.0.134",
+            "mac": "02:00:00:00:00:22",
+            "ip": "192.168.0.x",
             "ap": "T9 - 907",
             "outcome": "not-granted",
             "reason": "Đang chờ điểm phát WiFi cập nhật kết nối của bạn."
           },
           {
-            "mac": "46:58:f4:cb:d3:35",
-            "ip": "192.168.3.42",
+            "mac": "02:00:00:00:00:05",
+            "ip": "192.168.3.x",
             "ap": "PHÒNG HỌP 902",
             "outcome": "not-granted",
             "reason": "Đang chờ điểm phát WiFi cập nhật kết nối của bạn."
           },
           {
-            "mac": "d6:0a:32:de:4c:84",
-            "ip": "192.168.3.160",
+            "mac": "02:00:00:00:00:11",
+            "ip": "192.168.3.x",
             "ap": "T9 - 907",
-            "actualApMac": "a4:f8:ff:32:b8:b0",
+            "actualApMac": "02:00:00:00:00:12",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "ac:12:03:55:56:e5",
-            "ip": "192.168.3.104",
+            "mac": "02:00:00:00:00:13",
+            "ip": "192.168.3.x",
             "ap": "T9 - 901",
-            "actualApMac": "a4:f8:ff:32:7d:85",
+            "actualApMac": "02:00:00:00:00:14",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "0a:46:0d:7b:95:fc",
-            "ip": "192.168.3.76",
+            "mac": "02:00:00:00:00:1c",
+            "ip": "192.168.3.x",
             "ap": "T2 - 202",
             "outcome": "not-granted",
             "reason": "Đang chờ điểm phát WiFi cập nhật kết nối của bạn."
           },
           {
-            "mac": "2a:54:12:b4:34:11",
-            "ip": "192.168.1.73",
+            "mac": "02:00:00:00:00:15",
+            "ip": "192.168.1.x",
             "ap": "T5 - 504",
-            "actualApMac": "a4:f8:ff:30:66:57",
+            "actualApMac": "02:00:00:00:00:16",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "16:33:e7:de:33:49",
-            "ip": "192.168.0.222",
+            "mac": "02:00:00:00:00:17",
+            "ip": "192.168.0.x",
             "ap": "T2 - 202",
-            "actualApMac": "a4:f8:ff:30:63:69",
+            "actualApMac": "02:00:00:00:00:18",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "86:62:82:c0:c7:46",
-            "ip": "192.168.1.33",
+            "mac": "02:00:00:00:00:19",
+            "ip": "192.168.1.x",
             "ap": "HL - T9",
-            "actualApMac": "a4:f8:ff:32:b8:74",
+            "actualApMac": "02:00:00:00:00:1a",
             "outcome": "restored",
             "expiresAt": 1794247140000
           }
@@ -363,48 +363,48 @@
         "candidates": 6,
         "results": [
           {
-            "mac": "8c:8d:28:c0:38:98",
-            "ip": "10.1.0.102",
+            "mac": "02:00:00:00:00:20",
+            "ip": "10.1.0.x",
             "ap": "T3-Bãi Xe",
             "outcome": "not-granted",
             "reason": "No unique bound guest DHCP identity"
           },
           {
-            "mac": "3e:14:53:50:8e:e3",
-            "ip": "192.168.3.135",
+            "mac": "02:00:00:00:00:1e",
+            "ip": "192.168.3.x",
             "ap": "HL - T3",
             "outcome": "not-granted",
             "reason": "Fresh AP IP differs from bound DHCP lease"
           },
           {
-            "mac": "46:32:3f:ca:8d:7d",
-            "ip": "192.168.0.172",
+            "mac": "02:00:00:00:00:1b",
+            "ip": "192.168.0.x",
             "ap": "T8 - 807",
-            "actualApMac": "a4:f8:ff:32:c4:95",
+            "actualApMac": "02:00:00:00:00:0c",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "46:58:f4:cb:d3:35",
-            "ip": "192.168.3.42",
+            "mac": "02:00:00:00:00:05",
+            "ip": "192.168.3.x",
             "ap": "T9 - 901",
-            "actualApMac": "a4:f8:ff:32:7d:85",
+            "actualApMac": "02:00:00:00:00:14",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "0a:46:0d:7b:95:fc",
-            "ip": "192.168.3.76",
+            "mac": "02:00:00:00:00:1c",
+            "ip": "192.168.3.x",
             "ap": "T2 - 202",
-            "actualApMac": "a4:f8:ff:30:63:69",
+            "actualApMac": "02:00:00:00:00:18",
             "outcome": "restored",
             "expiresAt": 1794247140000
           },
           {
-            "mac": "b6:41:56:ef:60:f4",
-            "ip": "192.168.2.47",
+            "mac": "02:00:00:00:00:1d",
+            "ip": "192.168.2.x",
             "ap": "T7 - 701",
-            "actualApMac": "a4:f8:ff:32:9a:38",
+            "actualApMac": "02:00:00:00:00:04",
             "outcome": "restored",
             "expiresAt": 1794247140000
           }
@@ -415,10 +415,10 @@
         "candidates": 1,
         "results": [
           {
-            "mac": "3e:14:53:50:8e:e3",
-            "ip": "192.168.3.135",
+            "mac": "02:00:00:00:00:1e",
+            "ip": "192.168.3.x",
             "ap": "HL - T3",
-            "actualApMac": "a4:f8:ff:30:67:2f",
+            "actualApMac": "02:00:00:00:00:1f",
             "outcome": "restored",
             "expiresAt": 1794247140000
           }
@@ -427,8 +427,8 @@
     ]
   },
   "physicalResetRehearsal": {
-    "ip": "192.168.2.51",
-    "mac": "3a:10:9b:c5:37:d7",
+    "ip": "192.168.2.x",
+    "mac": "02:00:00:00:00:01",
     "queuedAtVietnam": "2026-11-09T16:05:58+07:00",
     "releasedObservedAtVietnam": "2026-11-09T16:06:14+07:00",
     "path": "Same per-client durable work-session expiration intent, executed by existing production worker; no global epoch/time change",
@@ -499,42 +499,42 @@
     "at": "2026-11-09T09:30:38.147Z",
     "results": [
       {
-        "ip": "192.168.3.42",
+        "ip": "192.168.3.x",
         "status": 200,
         "ms": 725,
         "body": {
           "captive": false,
-          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=46%3A58%3Af4%3Acb%3Ad3%3A35&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3A7d%3A85&unifiSite=default",
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=02%3A00%3A00%3A00%3A00%3A05&ssid=NXBST-2026&apMac=02%3A00%3A00%3A00%3A00%3A14&unifiSite=default",
           "seconds-remaining": 30446
         }
       },
       {
-        "ip": "192.168.2.51",
+        "ip": "192.168.2.x",
         "status": 200,
         "ms": 553,
         "body": {
           "captive": false,
-          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=3a%3A10%3A9b%3Ac5%3A37%3Ad7&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3Ab8%3A17&unifiSite=default",
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=02%3A00%3A00%3A00%3A00%3A01&ssid=NXBST-2026&apMac=02%3A00%3A00%3A00%3A00%3A02&unifiSite=default",
           "seconds-remaining": 30476
         }
       },
       {
-        "ip": "192.168.3.174",
+        "ip": "192.168.3.x",
         "status": 200,
         "ms": 684,
         "body": {
           "captive": false,
-          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=ee%3Aa4%3A23%3A0b%3A43%3Abc&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3A9a%3A38&unifiSite=default",
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=02%3A00%3A00%3A00%3A00%3A03&ssid=NXBST-2026&apMac=02%3A00%3A00%3A00%3A00%3A04&unifiSite=default",
           "seconds-remaining": 30462
         }
       },
       {
-        "ip": "192.168.3.135",
+        "ip": "192.168.3.x",
         "status": 200,
         "ms": 670,
         "body": {
           "captive": false,
-          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=3e%3A14%3A53%3A50%3A8e%3Ae3&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A30%3A67%3A2f&unifiSite=default",
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=02%3A00%3A00%3A00%3A00%3A1e&ssid=NXBST-2026&apMac=02%3A00%3A00%3A00%3A00%3A1f&unifiSite=default",
           "seconds-remaining": 30442
         }
       }
@@ -617,28 +617,28 @@
     },
     "http": [
       {
-        "mac": "d2:e1:98:68:82:de",
-        "ip": "192.168.3.91",
+        "mac": "02:00:00:00:00:23",
+        "ip": "192.168.3.x",
         "status": 200,
         "ms": 845,
         "contentType": "application/captive+json",
         "cacheControl": "private, no-store, no-cache, max-age=0, must-revalidate",
         "body": {
           "captive": false,
-          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=d2%3Ae1%3A98%3A68%3A82%3Ade&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3A7d%3A85&unifiSite=default",
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=02%3A00%3A00%3A00%3A00%3A23&ssid=NXBST-2026&apMac=02%3A00%3A00%3A00%3A00%3A14&unifiSite=default",
           "seconds-remaining": 30468
         }
       },
       {
-        "mac": "b4:8c:9d:17:60:8f",
-        "ip": "192.168.0.128",
+        "mac": "02:00:00:00:00:24",
+        "ip": "192.168.0.x",
         "status": 200,
         "ms": 667,
         "contentType": "application/captive+json",
         "cacheControl": "private, no-store, no-cache, max-age=0, must-revalidate",
         "body": {
           "captive": false,
-          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=b4%3A8c%3A9d%3A17%3A60%3A8f&ssid=NXBST-2026&apMac=a4%3Af8%3Aff%3A32%3Ab8%3Ab0&unifiSite=default",
+          "user-portal-url": "https://wifi.nxbctqg.net/portal?mac=02%3A00%3A00%3A00%3A00%3A24&ssid=NXBST-2026&apMac=02%3A00%3A00%3A00%3A00%3A12&unifiSite=default",
           "seconds-remaining": 30452
         }
       }
@@ -652,8 +652,8 @@
     "environmentChangedOnlyAppImage": true
   },
   "remainingLimits": [
-    "Intel client 8c:8d:28:c0:38:98 at T3-Bãi Xe reports 10.1.0.102 and has no unique valid bound guest DHCP lease. Client IP configuration must be checked; no foreign-subnet route/NAT was added.",
-    "Photo MAC 46:6e:14:6a:97:ea was offline during radio inspection; user subsequently reported WiFi had likely been turned off. No grant was forced from its old lease.",
+    "Intel client 02:00:00:00:00:20 at T3-Bãi Xe reports 10.1.0.x and has no unique valid bound guest DHCP lease. Client IP configuration must be checked; no foreign-subnet route/NAT was added.",
+    "Photo MAC 02:00:00:00:00:25 was offline during radio inspection; user subsequently reported WiFi had likely been turned off. No grant was forced from its old lease.",
     "Reset worker retains 11 historical blocked WLAN/session records. Operation failed=0; overall status is needs-attention rather than healthy.",
     "An operating system controls whether a captive popup opens; server-side tests cannot guarantee popup behavior on every phone."
   ]

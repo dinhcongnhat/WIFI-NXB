@@ -9,7 +9,7 @@ async function preview(page:Page,screen:string) {
   await page.addInitScript(()=>{localStorage.setItem('token',`audit.${btoa(JSON.stringify({exp:4102444800}))}.audit`);localStorage.setItem('username','audit');});
   await page.route('**/api/**',async route=>{
     const request=route.request();const path=new URL(request.url()).pathname;
-    if (path === '/api/auth/me') return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'ADMIN'}}});
+    if (path === '/api/auth/me') return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role:'SUPERADMIN'}}});
     if(request.method()!=='GET')mutations.push(path);
     return route.fulfill({json:{success:true,data:path==='/api/templates/audit'?{id:'audit',name:'Mẫu xem trước',layoutJson:document}:[]}});
   });

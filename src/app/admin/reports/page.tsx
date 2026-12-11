@@ -434,11 +434,13 @@ export default function ReportsPage() {
 
       {/* 3. DATE RANGE & CAMPAIGN FILTER BAR */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex w-full sm:w-auto flex-wrap items-center gap-3">
           {/* Quick Date Range Select */}
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400">
-            <Calendar size={14} className="text-blue-600 dark:text-blue-400" />
-            <span>Kỳ báo cáo:</span>
+          <div className="flex w-full sm:w-auto flex-wrap items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1.5 shrink-0">
+              <Calendar size={14} className="text-blue-600 dark:text-blue-400" />
+              <span>Kỳ báo cáo:</span>
+            </span>
             {!customRange ? (
               <select
                 value={dateRange}
@@ -449,7 +451,7 @@ export default function ReportsPage() {
                     setDateRange(e.target.value);
                   }
                 }}
-                className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="min-w-0 flex-1 sm:flex-initial rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               >
                 <option value="1">Hôm nay (24 giờ qua)</option>
                 <option value="7">7 ngày gần nhất</option>
@@ -460,26 +462,26 @@ export default function ReportsPage() {
                 <option value="custom">📅 Tùy chọn ngày cụ thể...</option>
               </select>
             ) : (
-              <div className="flex items-center gap-2">
+              <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
                 <input
                   type="date"
                   value={fromDate}
                   onChange={(e) => setFromDate(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  className="min-w-0 flex-1 sm:flex-initial rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                 />
                 <span>đến</span>
                 <input
                   type="date"
                   value={toDate}
                   onChange={(e) => setToDate(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  className="min-w-0 flex-1 sm:flex-initial rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                 />
                 <button
                   onClick={() => {
                     setCustomRange(false);
                     setDateRange('30');
                   }}
-                  className="rounded-md bg-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200"
+                  className="rounded-md bg-slate-200 px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200"
                 >
                   Đặt lại
                 </button>
@@ -488,13 +490,15 @@ export default function ReportsPage() {
           </div>
 
           {/* Campaign Filter */}
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400">
-            <Filter size={14} className="text-blue-600 dark:text-blue-400" />
-            <span>Lọc chiến dịch:</span>
+          <div className="flex w-full sm:w-auto items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1.5 shrink-0">
+              <Filter size={14} className="text-blue-600 dark:text-blue-400" />
+              <span>Lọc chiến dịch:</span>
+            </span>
             <select
               value={campaignFilter}
               onChange={(e) => setCampaignFilter(e.target.value)}
-              className="max-w-xs rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="min-w-0 flex-1 sm:max-w-xs rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             >
               <option value="">Tất cả chiến dịch ({data?.charts.topCampaigns.length || 0})</option>
               {(data?.charts.topCampaigns || []).map((c) => (
@@ -518,7 +522,7 @@ export default function ReportsPage() {
         {/* Stat 1: Total Logins */}
         <section className="admin-stat">
           <div>
-            <span>LƯỢT ĐĂNG NHẬP</span>
+            <span>Lượt đăng nhập</span>
             <TrendingUp size={18} />
           </div>
           <strong>{loading ? '…' : fmt(summary?.totalLogins)}</strong>
@@ -530,7 +534,7 @@ export default function ReportsPage() {
         {/* Stat 2: Unique Visitors */}
         <section className="admin-stat">
           <div>
-            <span>KHÁCH DUY NHẤT (MAC)</span>
+            <span>Khách duy nhất (MAC)</span>
             <Users size={18} />
           </div>
           <strong>{loading ? '…' : fmt(summary?.uniqueVisitors)}</strong>
@@ -542,7 +546,7 @@ export default function ReportsPage() {
         {/* Stat 3: Active Campaigns */}
         <section className="admin-stat">
           <div>
-            <span>CHIẾN DỊCH HOẠT ĐỘNG</span>
+            <span>Chiến dịch hoạt động</span>
             <Megaphone size={18} />
           </div>
           <strong>
@@ -556,7 +560,7 @@ export default function ReportsPage() {
         {/* Stat 4: Meetings & Attendance */}
         <section className="admin-stat">
           <div>
-            <span>CUỘC HỌP ĐIỂM DANH</span>
+            <span>Cuộc họp điểm danh</span>
             <CheckCircle2 size={18} />
           </div>
           <strong>{loading ? '…' : `${summary?.totalMeetings || 0} phiên`}</strong>
@@ -568,7 +572,7 @@ export default function ReportsPage() {
         {/* Stat 5: AP Infrastructure */}
         <section className="admin-stat">
           <div>
-            <span>HẠ TẦNG ACCESS POINT</span>
+            <span>Hạ tầng access point</span>
             <Wifi size={18} />
           </div>
           <strong>
@@ -582,7 +586,7 @@ export default function ReportsPage() {
 
       {/* 5. TAB NAVIGATION STRIP */}
       <nav
-        className="flex gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800"
+        className="ui-tabstrip"
         aria-label="Các phân hệ báo cáo"
       >
         {[
@@ -597,12 +601,10 @@ export default function ReportsPage() {
           return (
             <button
               key={tab.key}
+              type="button"
+              aria-current={isActive ? 'page' : undefined}
               onClick={() => setActiveTab(tab.key as TabKey)}
-              className={`flex items-center gap-2 whitespace-nowrap border-b-2 px-4 py-3 text-sm font-medium transition-all ${
-                isActive
-                  ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400 font-semibold'
-                  : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
+              className={isActive ? 'is-active' : undefined}
             >
               <Icon size={15} />
               <span>{tab.label}</span>

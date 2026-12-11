@@ -3,7 +3,8 @@ import { resolveConnection } from '@/lib/network/connections';
 import { isGatewaySsid } from '@/lib/network/hotspot-gateway';
 import { handlePortalSsidCreate } from '@/lib/network/ssid-portal-route';
 import { legacyMutation } from '@/lib/network/legacy-mutation';
-import { withPermission } from '@/lib/api-access';
+import { AccessError, getIdentity, withPermission } from '@/lib/api-access';
+import { canAccessFeature } from '@/lib/permissions';
 import { NextRequest, NextResponse } from 'next/server';
 import { getUnifiClientFromRequest } from '@/lib/settings';
 import { UnifiWlanConf } from '@/types/unifi';
@@ -91,20 +92,27 @@ const legacyPOST = legacyMutation('UNIFI', handlePOST, handleGET);
 export const POST = withPermission('operate', async (req: NextRequest) => {
   const body = await req.clone().json();
   if (body.portal?.enabled === true) {
+    // Creating a portal SSID creates an active campaign: it needs campaign edit access too.
+    const user = await getIdentity(req);
+    if (!canAccessFeature(user.role, user.permissions, 'campaigns', 'edit')) throw new AccessError(403, 'Tạo SSID có Portal cần quyền chỉnh sửa Chiến dịch.');
     if (body.action !== 'create') return NextResponse.json({success:false,error:'Chỉ có thể gắn Portal website khi tạo SSID. Hãy sửa chiến dịch để thay đổi Portal hiện có.'},{status:400});
     return handlePortalSsidCreate(req, body);
   }
   if (body.action === 'create' && (body.isGuest === true || body.is_guest === true)) return NextResponse.json({success:false,error:'Để tạo SSID khách, hãy bật Portal và chọn mẫu website đã xuất bản.'},{status:400});
-  if (body.id && (body.action === 'enable' || body.action === 'update')) {
+  if (body.id && ['enable', 'update', 'delete'].includes(body.action)) {
     const connection = await resolveConnection('UNIFI', req);
     const client = await getUnifiClientFromRequest(req);
     if (body.action === 'update' && (body.isGuest === true || body.is_guest === true)) {
       await client.login();
       const target = await client.getSsidById(body.id);
-      if (target && isGatewaySsid(target.name)) return NextResponse.json({success:false,error:'SSID này đang chạy qua MikroTik Hotspot; không bật mạng khách UniFi cho SSID này.'},{status:400});
+      // Guest mode is only created together with a Portal; never switch it on afterwards.
+      if (target && target.isGuest !== true) return NextResponse.json({success:false,error:'Để bật mạng khách, hãy tạo SSID mới có Portal và mẫu website đã xuất bản.'},{status:400});
+      if ((target && isGatewaySsid(target.name)) || isGatewaySsid(typeof body.name === 'string' ? body.name : undefined)) return NextResponse.json({success:false,error:'SSID này đang chạy qua MikroTik Hotspot; không bật mạng khách UniFi cho SSID này.'},{status:400});
     }
     const operations = await prisma.systemSetting.findMany({where:{key:{startsWith:`ssidPortal:create:${connection.id}:${client.getSiteId()}:`}}});
     const operation = operations.map(row => row.value as Record<string, any>).find(value => value.wlanConfId === body.id);
+    // A campaign-owned portal SSID is removed through its campaign (disabling it stays available here).
+    if (operation && body.action === 'delete') return NextResponse.json({success:false,error:'SSID này đang được quản lý bởi Portal website. Hãy xóa qua Chiến dịch.'},{status:400});
     if (operation && operation.status !== 'ready' && (body.action === 'enable' || body.enabled === true)) return NextResponse.json({success:false,error:'Portal của SSID này chưa sẵn sàng. Hãy lưu lại yêu cầu tạo SSID với cùng cấu hình để hoàn tất trước khi phát sóng.',portal:{status:operation.status,campaignId:operation.campaignId,wlanConfId:operation.wlanConfId,requestId:operation.requestId}},{status:409});
     if (operation && body.action === 'update') {
       await client.login();

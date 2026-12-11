@@ -13,7 +13,7 @@ it('hashes recovery codes without storing plaintext and binds them to each accou
 
 beforeEach(()=>{fixture.record=null;fixture.admin={};fixture.audits=[];process.env.NETWORK_CREDENTIALS_KEY='ab'.repeat(32);});
 it('encrypts staged enrollment, enables only on proof and atomically consumes TOTP/recovery codes',async()=>{
- const staged=await beginAdminMfa('a','admin');expect(fixture.record.enabled).toBe(false);expect(JSON.stringify(fixture.record)).not.toContain(staged.secret);
+ const staged=await beginAdminMfa('a','admin');expect(fixture.record.enabled).toBe(false);expect(JSON.stringify(fixture.record)).not.toContain(staged.secret);expect(staged.qrDataUrl).toMatch(/^data:image\/png;base64,/);
  await expect(enableAdminMfa('a','000000')).rejects.toThrow();expect(fixture.admin.mfaEnabled).toBeUndefined();
  const ready=await enableAdminMfa('a',totpCode(staged.secret));expect(fixture.admin).toMatchObject({mfaEnabled:true,mfaGeneration:ready.generation});expect(ready.recoveryCodes).toHaveLength(8);expect(JSON.stringify(fixture.record)).not.toContain(ready.recoveryCodes[0]);
  expect(await verifyAdminMfa('a',totpCode(staged.secret),ready.generation)).toBeNull();
@@ -23,4 +23,15 @@ it('encrypts staged enrollment, enables only on proof and atomically consumes TO
 it('rejects expired staged secrets and generation-mismatched recovery codes',async()=>{
  const pending=await beginAdminMfa('a','admin');fixture.record.pendingUntil=Date.now()-1;
  await expect(enableAdminMfa('a',totpCode(pending.secret))).rejects.toThrow('expired');
+});
+it('seals TOTP secrets with a dedicated key bound to the admin, unreadable as network credentials (audit F-1379214c15)',async()=>{
+ const {sealMfaSecret,openMfaSecret}=await import('@/lib/admin-mfa');const {decryptCredentials,encryptCredentials}=await import('@/lib/network/secrets');
+ const sealed=sealMfaSecret('a','GEZDGNBVGY3TQOJQ');
+ expect(openMfaSecret('a',sealed)).toBe('GEZDGNBVGY3TQOJQ');
+ expect(()=>openMfaSecret('b',sealed)).toThrow();
+ expect(()=>decryptCredentials(sealed)).toThrow();
+ expect(openMfaSecret('a',encryptCredentials({password:'LEGACY'}))).toBe('LEGACY');
+ const staged=await beginAdminMfa('a','admin');expect(fixture.record.encryptedSecret.startsWith('m2.')).toBe(true);
+ fixture.record.encryptedSecret=encryptCredentials({password:staged.secret});
+ const ready=await enableAdminMfa('a',totpCode(staged.secret));expect(fixture.record.encryptedSecret.startsWith('m2.')).toBe(true);expect(ready.generation).toBeTruthy();
 });

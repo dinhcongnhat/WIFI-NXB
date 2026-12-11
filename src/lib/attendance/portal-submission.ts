@@ -41,7 +41,8 @@ export async function readAttendanceBody(request: Request): Promise<Record<strin
 export function signedAttendanceContext(body: Record<string, unknown>) {
   const signed = readPortalSessionId(body.portalSessionId);
   const mac = cleanMac(body.mac);
-  if (!signed || !signed.attendanceSessionId || !/^([a-f0-9]{2}:){5}[a-f0-9]{2}$/.test(mac) || mac === '00:00:00:00:00:00' || (parseInt(mac.slice(0, 2), 16) & 1) || signed.mac !== mac) throw new AttendanceSubmissionError(400, 'Phiên kết nối không hợp lệ. Vui lòng mở lại trang WiFi.');
+  // Attendance needs a verified network: a sealed MikroTik gateway or a UniFi site (F-c1aba02a01).
+  if (!signed || !signed.attendanceSessionId || (!signed.gateway && !signed.unifiSite) || !/^([a-f0-9]{2}:){5}[a-f0-9]{2}$/.test(mac) || mac === '00:00:00:00:00:00' || (parseInt(mac.slice(0, 2), 16) & 1) || signed.mac !== mac) throw new AttendanceSubmissionError(400, 'Phiên kết nối không hợp lệ. Vui lòng mở lại trang WiFi.');
   const assertions = [
     ['ssid', signed.ssid], ['sessionId', signed.attendanceSessionId], ['apMac', signed.apMac], ['unifiSite', signed.unifiSite],
   ] as const;

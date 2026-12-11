@@ -38,7 +38,12 @@ export async function hotspotRouter():Promise<Router>{return router();}
 async function router():Promise<Router>{
  if(routerOverride)return routerOverride();
  const [{prisma},{decryptCredentials},{MikrotikClient}]=await Promise.all([import('@/lib/prisma'),import('./secrets'),import('@/lib/mikrotik')]);
- const routers=await prisma.networkConnection.findMany({where:{provider:'MIKROTIK',isDefault:true}});
+ // Pin the enforcement router explicitly: the "default" MikroTik connection is an admin
+ // toggle and was switched to a switch twice (12/11, 24/11), which broke every login.
+ const pinned=(process.env.HOTSPOT_GATEWAY_ROUTER??'').trim().replace(/\/+$/,'');
+ const routers=pinned
+  ?(await prisma.networkConnection.findMany({where:{provider:'MIKROTIK'}})).filter(r=>r.baseUrl.trim().replace(/\/+$/,'')===pinned)
+  :await prisma.networkConnection.findMany({where:{provider:'MIKROTIK',isDefault:true}});
  if(routers.length!==1)throw failure('Chưa cấu hình router hotspot.',503);
  const row=routers[0],config=(row.config??{}) as Record<string,unknown>,credentials=decryptCredentials(row.encryptedCredentials);
  return new MikrotikClient({host:row.baseUrl,username:row.username||'',password:credentials.password||'',timeoutMs:5000,allowInsecure:config.allowInsecure===true});

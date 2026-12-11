@@ -1,15 +1,18 @@
 export const dynamic = 'force-dynamic';
-import { withPermission } from '@/lib/api-access';
+import { getIdentity, withPermission } from '@/lib/api-access';
 import { vietnamHour } from '@/lib/vietnam-time';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { authenticateRequest } from '@/lib/auth';
+
+function maskMac(mac: string | null | undefined): string {
+  if (!mac) return '—';
+  const parts = mac.split(':');
+  return parts.length === 6 ? `${parts[0]}:${parts[1]}:**:**:${parts[4]}:${parts[5]}` : '***';
+}
 
 async function handleGET(req: NextRequest) {
-  const user = authenticateRequest(req);
-  if (!user) {
-    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
-  }
+  const actor = await getIdentity(req);
+  const isSuperadmin = actor.role === 'SUPERADMIN';
 
   try {
     const { searchParams } = new URL(req.url);
@@ -152,7 +155,11 @@ async function handleGET(req: NextRequest) {
           ssidUsage,
           hourlyLogins,
         },
-        recentLogs,
+        recentLogs: recentLogs.map((l) => ({
+          ...l,
+          mac: isSuperadmin ? l.mac : maskMac(l.mac),
+          phone: isSuperadmin ? l.phone : null,
+        })),
       },
     });
   } catch (error) {

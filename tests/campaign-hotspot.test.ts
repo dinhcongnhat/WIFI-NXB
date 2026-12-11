@@ -71,8 +71,10 @@ it('does not acquire a missing guest flag from write-ahead ownership during a po
 it('adopts an explicitly selected existing guest WLAN only after verified campaign portal setup',async()=>{
  const b=boundary([{...wlan,is_guest:true},{...wlan,_id:'other',name:'Other',is_guest:true}]);
  await policy.reconcileGuestPolicy({site:'s1',campaigns:[campaign],owned:[],now,portalReady:true,adoptGuestWlans:['w1','other'],...b});
- expect(b.state()).toEqual([{wlanId:'w1',originalGuest:false}]);expect(b.events.filter(e=>e[0]==='write')).toEqual([]);
- await policy.reconcileGuestPolicy({site:'s1',campaigns:[],owned:b.state(),now,portalReady:true,...b});expect(b.rows().find(w=>w._id==='w1').is_guest).toBe(false);expect(b.rows().find(w=>w._id==='other').is_guest).toBe(true);
+ expect(b.state()).toEqual([{wlanId:'w1',originalGuest:false,keepGuest:true}]);expect(b.events.filter(e=>e[0]==='write')).toEqual([]);
+ // F-7a487c27f8: releasing an adopted guest WLAN keeps its original guest isolation and drops ownership.
+ await policy.reconcileGuestPolicy({site:'s1',campaigns:[],owned:b.state(),now,portalReady:true,...b});expect(b.rows().find(w=>w._id==='w1').is_guest).toBe(true);expect(b.rows().find(w=>w._id==='other').is_guest).toBe(true);
+ expect(b.state()).toEqual([]);expect(b.events.filter(e=>e[0]==='write')).toEqual([]);
 });
 
 it('retains guest enforcement while a meeting broadcast restore is still owned',async()=>{

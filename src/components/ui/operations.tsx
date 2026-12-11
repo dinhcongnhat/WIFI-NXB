@@ -212,7 +212,7 @@ export function Tabs<T extends string>(props: {
   return (
     <nav
       aria-label={props.label}
-      className="flex gap-5 overflow-x-auto border-b border-line"
+      className="ui-tabstrip"
     >
       {props.options.map((option) => (
         <button
@@ -220,7 +220,7 @@ export function Tabs<T extends string>(props: {
           key={option.value}
           aria-current={option.value === props.value ? "page" : undefined}
           onClick={() => props.onChange(option.value)}
-          className={`whitespace-nowrap border-b-2 py-3 text-sm ${option.value === props.value ? "border-accent font-semibold text-accent" : "border-transparent text-ink-500 hover:text-ink-900"}`}
+          className={option.value === props.value ? "is-active" : undefined}
         >
           {option.label}
         </button>

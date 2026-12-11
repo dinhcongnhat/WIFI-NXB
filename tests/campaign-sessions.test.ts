@@ -37,6 +37,11 @@ describe('campaign session limits',()=>{
   m.upsert.mockRejectedValueOnce(Error('DB unavailable'));await expect(grant()).rejects.toThrow();expect(client.authorizeGuest).not.toHaveBeenCalled();
   m.set.mockResolvedValue(null);await expect(grant()).rejects.toThrow();expect(client.authorizeGuest).not.toHaveBeenCalled();
  });
+ it('F-841a667ac2: a failed pre-native check ends the pending intent so recovery cannot replay it',async()=>{
+  await expect(authorizeTimedGuest(scope,client,end,async()=>live,false,undefined,undefined,undefined,async()=>{throw Object.assign(Error('source changed'),{status:403});})).rejects.toThrow('source changed');
+  expect(client.authorizeGuest).not.toHaveBeenCalled();
+  expect(m.rows.get(sessionKey(scope)).value).toMatchObject({state:'pending',expiresAt:0,authorizationPendingUntil:0});
+ });
  it('retains an uncertain authorization as pending so the worker can revoke it',async()=>{
   client.authorizeGuest.mockRejectedValueOnce(Error('timeout'));await expect(grant()).rejects.toThrow();expect(m.rows.get(sessionKey(scope)).value.state).toBe('pending');
   expect(await expireTimedGuest(sessionKey(scope),client)).toBe('not-due');vi.setSystemTime(now.getTime()+45001);expect(await expireTimedGuest(sessionKey(scope),client)).toBe('revoked');
@@ -99,6 +104,13 @@ it('never expires an approved device, including a previously timed grant',async(
  await grant();approve();vi.setSystemTime(now.getTime()+240*60000);
  expect(await expireTimedGuest(sessionKey(scope),client)).toBe('not-due');expect(client.unauthorizeGuest).not.toHaveBeenCalled();
  await grant();expect(m.rows.get(sessionKey(scope)).value.accessMode).toBe('exempt');
+});
+it('F-9430d39a73: a site exemption never keeps a managed meeting grant alive past its expiry',async()=>{
+ approve();const meeting={...scope,campaignId:'meeting_m1',ssid:'WIFI PHÒNG HỌP'};
+ m.rows.set(sessionKey(meeting),{key:sessionKey(meeting),value:{...meeting,version:1,state:'active',authorizedAt:now.getTime()-3600000,expiresAt:now.getTime()-1}});
+ live={...live,essid:'WIFI PHÒNG HỌP',authorized:true};
+ expect(await expireTimedGuest(sessionKey(meeting),client)).not.toBe('not-due');
+ expect(client.unauthorizeGuest).toHaveBeenCalledWith(scope.mac);
 });
 it('revokes an exemption immediately after approval is removed, despite its future native expiry',async()=>{
  approve();await grant();m.rows.delete(exemptionKeyForScope());

@@ -11,10 +11,11 @@ export interface MeetingGuestAccessObservation {
   attendanceStatus:string|null|undefined;
 }
 
-/** Only a fresh, exact meeting association with one live guest grant can be enforced. */
+/** A fresh, exact meeting association with any live guest grant is enforced: several grants
+ * for one MAC must not exempt it (F-9b69a82cb1); unauthorizeGuest revokes them all by MAC. */
 export function shouldRevokeMeetingGuestAccess(e:MeetingGuestAccessObservation):boolean{
   return e.managed&&e.sessionActive&&e.controllerHealthy&&e.apOnline&&e.targetAp
-    &&e.ssidMatches&&e.wlanMatches&&e.stationAuthorized&&e.activeNativeGrantCount===1
+    &&e.ssidMatches&&e.wlanMatches&&e.stationAuthorized&&e.activeNativeGrantCount>=1
     &&e.attendanceStatus==null;
 }
 

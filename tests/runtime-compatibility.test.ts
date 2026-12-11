@@ -7,6 +7,13 @@ vi.mock('@/lib/minio', () => ({
   GetObjectCommand: class { constructor(public input: unknown) {} },
   isSafeMediaKey: (key: string) => key.startsWith('images/'),
 }));
+vi.mock('@/lib/api-access', () => ({ getIdentity: vi.fn().mockRejectedValue(new Error('unauth')) }));
+vi.mock('@/lib/prisma', () => ({
+  prisma: {
+    template: { findMany: vi.fn().mockResolvedValue([{ layoutJson: { bg: '/api/media/images/a.png' }, thumbnail: null, publishedRevision: null }]) },
+    campaign: { findMany: vi.fn().mockResolvedValue([]) },
+  },
+}));
 import { HEAD } from '@/app/api/media/[...key]/route';
 beforeEach(() => { vi.resetAllMocks(); });
 it('resolves asynchronous catch-all route params before reading a media key', async () => {

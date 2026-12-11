@@ -4,7 +4,9 @@ export interface HotspotCampaign {
   id: string; ssid: string; meetingSessionId?:string; unifiSite?: string | null; wlanConfId?: string | null; active: boolean;
   startTime: Date | string; endTime: Date | string; template?: { publishedRevision?: unknown } | null;
 }
-export interface OwnedWlan { wlanId: string; originalGuest: false }
+/** `originalGuest:false` is the ownership proof. `keepGuest`: the WLAN was already a guest network when a
+ * campaign adopted it, so releasing it must not switch guest isolation off (F-7a487c27f8). */
+export interface OwnedWlan { wlanId: string; originalGuest: false; keepGuest?: true }
 export interface HotspotOwnership { version: 1; connectionId: string; site: string; wlans: OwnedWlan[] }
 export function hotspotOwnershipKey(connectionId: string, site: string): string {
   return `campaignHotspot:owned:${connectionId}:${site}`;
@@ -15,7 +17,7 @@ export function parseHotspotOwnership(value: unknown): HotspotOwnership | null {
   const state = value as Record<string, unknown>;
   if (state.version !== 1 || typeof state.connectionId !== 'string' || typeof state.site !== 'string' || !Array.isArray(state.wlans)
     || state.wlans.some(item => !item || typeof item !== 'object' || Array.isArray(item) || typeof item.wlanId !== 'string'
-      || !/^[a-zA-Z\d_-]{1,100}$/.test(item.wlanId) || item.originalGuest !== false)
+      || !/^[a-zA-Z\d_-]{1,100}$/.test(item.wlanId) || item.originalGuest !== false || (item.keepGuest !== undefined && item.keepGuest !== true))
     || new Set(state.wlans.map(item => item.wlanId)).size !== state.wlans.length) return null;
   return { version: 1, connectionId: state.connectionId, site: state.site, wlans: state.wlans as OwnedWlan[] };
 }
@@ -79,7 +81,7 @@ export async function reconcileGuestPolicy(input: {
   for (const entry of [...owned]) {
     if (targets.has(entry.wlanId)||input.retainGuestWlanIds?.includes(entry.wlanId)) continue;
     const current = (await input.read()).find(wlan => wlan._id === entry.wlanId);
-    if (current && guestFlag(current)) {
+    if (current && guestFlag(current) && !entry.keepGuest) {
       await input.assertLease?.();
       await input.write(entry.wlanId, entry.originalGuest);
       const verified = (await input.read()).find(wlan => wlan._id === entry.wlanId);
@@ -97,7 +99,7 @@ export async function reconcileGuestPolicy(input: {
     if (guestFlag(current)) {
       // Explicit campaign selection plus verified site setup transfers this SSID to campaign control.
       if (current.is_guest===true && input.adoptGuestWlans?.includes(id) && !owned.some(item=>item.wlanId===id)) {
-        owned.push({wlanId:id,originalGuest:false});await input.assertLease?.();await input.save(owned);
+        owned.push({wlanId:id,originalGuest:false,keepGuest:true});await input.assertLease?.();await input.save(owned);
       }
       continue;
     }

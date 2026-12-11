@@ -7,7 +7,12 @@ import {publishedVideoWaitSeconds,remainingVideoWait,startVideoWait} from '@/lib
 /** Preparation records only a server deadline; it never admits a native grant. */
 export async function handleVideoAdvertisement(req:NextRequest,start:boolean){
  try{
-  const body=await req.json();
+  // Same 16 KB JSON bound as /api/connect before parsing (F-6b06847123).
+  if(Number(req.headers.get('content-length')||0)>16384)return NextResponse.json({success:false,error:'Request too large'},{status:413});
+  if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return NextResponse.json({success:false,error:'JSON body required'},{status:415});
+  const text=await req.text();if(text.length>16384)return NextResponse.json({success:false,error:'Request too large'},{status:413});
+  let body:any;try{body=JSON.parse(text);}catch{return NextResponse.json({success:false,error:'Invalid JSON'},{status:400});}
+  if(!body||typeof body!=='object'||Array.isArray(body))return NextResponse.json({success:false,error:'Invalid JSON'},{status:400});
   const token=body.portalSessionId||body.sessionId;
   const signed=readPortalSessionId(token),mac=cleanMac(body.mac);
   if(!signed||!mac||signed.mac!==mac)return NextResponse.json({success:false,error:'Valid portalSessionId and mac are required'},{status:400});

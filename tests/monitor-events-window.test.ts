@@ -19,6 +19,20 @@ import { events } from "@/lib/monitor/api";
 beforeEach(()=>{fixture.call.mockReset();fixture.targets=[{id:"target-1",zabbixHostId:"1",name:"Máy chủ",kind:"host",status:"online",lastSeenAt:new Date(),metadata:{metrics:{}}}];vi.stubEnv("ZABBIX_API_URL", "http://zabbix.test");vi.stubEnv("ZABBIX_API_TOKEN", "test");});
 afterEach(()=>vi.unstubAllEnvs());
 describe("custom event history boundary", () => {
+  it("never sends selectHosts to problem.get (Zabbix 7 rejects it) and joins hosts from event.get", async () => {
+    fixture.call.mockImplementation(async (method: string, params: any) => {
+      if (method === "problem.get") {
+        if ("selectHosts" in params) throw new Error('unexpected parameter "selectHosts"');
+        return [{ eventid: "9", clock: String(Math.floor(Date.now() / 1000) - 60), name: "Live" }];
+      }
+      if (params.eventids) return [{ eventid: "9", hosts: [{ hostid: "1", name: "Máy chủ" }] }];
+      return [];
+    });
+    const body = await (await events(new NextRequest("http://localhost/api/monitor/events"))).json();
+    expect(body.source).not.toBe("local-fallback");
+    expect(body.data.problems).toEqual([expect.objectContaining({ eventid: "9", hosts: [{ hostid: "1", name: "Máy chủ" }] })]);
+  });
+
   it("keeps pre-range active problems but excludes later-created current problems and identifies present state", async () => {
     const end = Date.now() - 86400000,
       start = end - 3600000;

@@ -4,10 +4,40 @@ import { networkChange, redact } from './audit';
 import { connectionAdapter } from './resource-api';
 import { validateRelativePath } from './paths';
 import type { Provider } from './resources';
+const MIKROTIK_RAW_ALLOWLIST = [
+  '/system/resource',
+  '/system/identity',
+  '/system/routerboard',
+  '/system/clock',
+  '/system/health',
+  '/system/logging',
+  '/system/package',
+  '/interface',
+  '/ip/address',
+  '/ip/arp',
+  '/ip/dhcp-server',
+  '/ip/dns',
+  '/ip/firewall',
+  '/ip/hotspot',
+  '/ip/pool',
+  '/ip/route',
+  '/ip/service',
+  '/queue',
+  '/log',
+  '/routing',
+  '/tool/ping',
+  '/tool/bandwidth-server',
+  '/bridge',
+];
 function pathFor(provider:Provider,value:unknown){
  if(typeof value!=='string')throw new AccessError(400,"Cần đường dẫn API");
  try{validateRelativePath(value);}catch(error){throw new AccessError(400,(error as Error).message);}
  if(provider==='unifi'&&!/^\/(api|proxy\/network\/api|integration\/v1|proxy\/network\/integration\/v1)\//.test(value))throw new AccessError(400,"Yêu cầu UniFi phải dùng đường dẫn API Network");
+ if(provider==='mikrotik'){
+  const clean=value.split('?')[0].replace(/^\/rest(?=\/)/,'');
+  const allowed=MIKROTIK_RAW_ALLOWLIST.some(prefix=>clean===prefix||clean.startsWith(`${prefix}/`));
+  if(!allowed)throw new AccessError(400,"Đường dẫn API MikroTik không nằm trong danh sách cho phép");
+ }
  return value;
 }
 export function rawHandlers(provider:Provider){

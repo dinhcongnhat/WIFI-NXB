@@ -1,0 +1,36 @@
+                   name:   sfp-sfpplus11
+       driver-rx-packet:       1 783 655
+       driver-tx-packet:       1 371 196
+           rx-too-short:               0
+            rx-too-long:               0
+               rx-pause:               0
+        rx-error-events:             110
+           rx-fcs-error:           1 406
+            rx-fragment:               0
+              rx-jabber:               0
+              tx-packet:     526 579 561
+               tx-pause:               0
+         tx-drop-packet:               0
+           tx-drop-byte:               0
+  tx-drop-queue0-packet:               0
+  tx-drop-queue1-packet:               0
+  tx-drop-queue2-packet:               0
+  tx-drop-queue3-packet:               0
+  tx-drop-queue4-packet:               0
+  tx-drop-queue5-packet:               0
+  tx-drop-queue6-packet:               0
+  tx-drop-queue7-packet:               0
+    tx-drop-queue0-byte:               0
+    tx-drop-queue1-byte:               0
+    tx-drop-queue2-byte:               0
+    tx-drop-queue3-byte:               0
+    tx-drop-queue4-byte:               0
+    tx-drop-queue5-byte:               0
+    tx-drop-queue6-byte:               0
+    tx-drop-queue7-byte:               0
+                    status: link-ok                                            
+                      rate: 10Gbps                                             
+               full-duplex: yes                                                
+           sfp-temperature: 44C                                                
+              sfp-tx-power: -4.346dBm                                          
+              sfp-rx-power: -4.496dBm                                          

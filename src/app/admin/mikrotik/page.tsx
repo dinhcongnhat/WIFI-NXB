@@ -92,7 +92,7 @@ export default function MikrotikOverviewPage() {
       const res = await networkFetch('/api/mikrotik/system', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'reboot' }),
+        body: JSON.stringify({ action: 'reboot', confirmed: true }),
       });
       const json = await res.json();
       if (json.success) {
@@ -113,13 +113,13 @@ export default function MikrotikOverviewPage() {
     const runningInterfaces = interfaces.filter((item) => item.running && !item.disabled).length;
     const firewallEnabled = (data?.firewallRules || []).filter((item) => !item.disabled).length;
     const natEnabled = (data?.natRules || []).filter((item) => !item.disabled).length;
-    const hotspotOnline = data?.hotspotActive.length || 0;
-    const hotspotUsers = data?.hotspotUsers.length || 0;
+    const hotspotOnline = data?.hotspotActive?.length || 0;
+    const hotspotUsers = data?.hotspotUsers?.length || 0;
 
     return {
       interfaces: interfaces.length,
       runningInterfaces,
-      addresses: data?.addresses.length || 0,
+      addresses: data?.addresses?.length || 0,
       firewallEnabled,
       natEnabled,
       hotspotUsers,
@@ -156,7 +156,7 @@ export default function MikrotikOverviewPage() {
             initial={{ opacity: 0, y: -20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -20, scale: 0.95 }}
-            className={`fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border text-sm font-medium ${
+            className={`fixed top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 left-4 sm:left-auto sm:right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border text-sm font-medium ${
               toastMsg.type === 'success'
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                 : 'bg-rose-50 text-rose-800 border-rose-200'
@@ -191,12 +191,12 @@ export default function MikrotikOverviewPage() {
       )}
 
       {/* RouterOS Hardware & Resource Dashboard */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
         {/* Hardware Card */}
-        <div className="bg-white text-slate-900 rounded-xl p-5 border border-slate-200  flex flex-col justify-between">
+        <div className="col-span-2 md:col-span-1 bg-white text-slate-900 rounded-xl p-5 border border-slate-200  flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3 text-slate-500">
-              <span className="text-xs font-bold uppercase tracking-wider">Hardware RouterBOARD</span>
+              <span className="text-xs font-semibold">Phần cứng RouterBOARD</span>
               <DeviceIcon device={{ type: "router", name: data?.identity?.name, meta: { provider: "mikrotik", model: rb?.model || res?.boardName } }} size={56} fallback={<Router className="w-12 h-12 text-slate-500" />} />
             </div>
             <h3 className="text-base font-semibold text-slate-900 leading-tight">
@@ -216,7 +216,7 @@ export default function MikrotikOverviewPage() {
             </div>
             <div className="flex justify-between">
               <span className="text-slate-500">Firmware:</span>
-              <span className="font-semibold text-emerald-400">{rb?.currentFirmware || res?.version}</span>
+              <span className="font-semibold text-emerald-700">{rb?.currentFirmware || res?.version}</span>
             </div>
           </div>
         </div>
@@ -229,85 +229,27 @@ export default function MikrotikOverviewPage() {
 
       <DeviceHistory host={data?.connection.host} kinds={["router", "gateway"]} />
 
-      {/* KPI Stats Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-        <Link
-          href="/admin/mikrotik/interfaces"
-          className="bg-white rounded-xl border border-slate-200 p-4  hover:border-emerald-300 transition-all group"
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-1 group-hover:text-emerald-600">
-            <span className="text-xs font-bold uppercase">Cổng kết nối</span>
-            <Cable className="w-4 h-4" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900">{stats.interfaces}</p>
-          <span className="text-xs text-emerald-600 font-semibold">{stats.runningInterfaces} đang chạy</span>
-        </Link>
-
-        <Link
-          href="/admin/mikrotik/ip"
-          className="bg-white rounded-xl border border-slate-200 p-4  hover:border-blue-300 transition-all group"
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-1 group-hover:text-blue-600">
-            <span className="text-xs font-bold uppercase">IP Addresses</span>
-            <Globe className="w-4 h-4" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900">{stats.addresses}</p>
-          <span className="text-xs text-slate-500">Cấu hình IP</span>
-        </Link>
-
-        <Link
-          href="/admin/mikrotik/firewall"
-          className="bg-white rounded-xl border border-slate-200 p-4  hover:border-rose-300 transition-all group"
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-1 group-hover:text-rose-600">
-            <span className="text-xs font-bold uppercase">Firewall Rules</span>
-            <Shield className="w-4 h-4" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900">{stats.firewallEnabled}</p>
-          <span className="text-xs text-rose-600 font-semibold">{stats.natEnabled} NAT Rules</span>
-        </Link>
-
-        <Link
-          href="/admin/mikrotik/hotspot"
-          className="bg-white rounded-xl border border-slate-200 p-4  hover:border-amber-300 transition-all group"
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-1 group-hover:text-amber-600">
-            <span className="text-xs font-bold uppercase">Hotspot Online</span>
-            <Wifi className="w-4 h-4" />
-          </div>
-          <p className="text-2xl font-bold text-amber-600">{stats.hotspotOnline}</p>
-          <span className="text-xs text-slate-500">Session xác thực</span>
-        </Link>
-
-        <Link
-          href="/admin/mikrotik/hotspot"
-          className="bg-white rounded-xl border border-slate-200 p-4  hover:border-sky-300 transition-all group"
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-1 group-hover:text-sky-600">
-            <span className="text-xs font-bold uppercase">Hotspot Users</span>
-            <Users className="w-4 h-4" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900">{stats.hotspotUsers}</p>
-          <span className="text-xs text-slate-500">Tài khoản cục bộ</span>
-        </Link>
-
-        <Link
-          href="/admin/mikrotik/queues"
-          className="bg-white rounded-xl border border-slate-200 p-4 hover:border-blue-300 transition-all group"
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-1 group-hover:text-blue-600">
-            <span className="text-xs font-bold uppercase">Hàng đợi QoS</span>
-            <SlidersHorizontal className="w-4 h-4" />
-          </div>
-          <p className="text-2xl font-bold text-blue-600">Simple</p>
-          <span className="text-xs text-slate-500">Giới hạn băng thông</span>
-        </Link>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        {[
+          { href: '/admin/mikrotik/interfaces', label: 'Cổng kết nối', Icon: Cable, value: stats.interfaces, sub: `${stats.runningInterfaces} đang chạy` },
+          { href: '/admin/mikrotik/ip', label: 'Địa chỉ IP', Icon: Globe, value: stats.addresses, sub: 'Cấu hình IP' },
+          { href: '/admin/mikrotik/firewall', label: 'Luật tường lửa', Icon: Shield, value: stats.firewallEnabled, sub: `${stats.natEnabled} luật NAT` },
+          { href: '/admin/mikrotik/hotspot', label: 'Hotspot đang dùng', Icon: Wifi, value: stats.hotspotOnline, sub: 'Phiên đã xác thực' },
+          { href: '/admin/mikrotik/hotspot', label: 'Tài khoản hotspot', Icon: Users, value: stats.hotspotUsers, sub: 'Tài khoản cục bộ' },
+          { href: '/admin/mikrotik/queues', label: 'Hàng đợi QoS', Icon: SlidersHorizontal, value: 'Simple', sub: 'Giới hạn băng thông' },
+        ].map(({ href, label, Icon, value, sub }) => (
+          <Link key={label} href={href} className="ui-kpi ui-kpi-link">
+            <span className="ui-kpi-label"><Icon size={16} aria-hidden="true" />{label}</span>
+            <span className="ui-kpi-value">{value}</span>
+            <span className="ui-kpi-sub">{sub}</span>
+          </Link>
+        ))}
       </div>
 
       {/* Interface status from RouterOS */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5  space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div>
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div className="min-w-0">
             <h3 className="font-bold text-slate-900 text-sm">Trạng thái interface</h3>
             <p className="text-xs text-slate-500 mt-0.5">
               {stats.interfaces} interface do RouterOS báo cáo
@@ -315,7 +257,7 @@ export default function MikrotikOverviewPage() {
           </div>
           <Link
             href="/admin/mikrotik/interfaces"
-            className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 flex items-center gap-1"
+            className="shrink-0 whitespace-nowrap text-xs font-semibold text-[var(--accent-strong)] hover:underline flex items-center gap-1"
           >
             Quản lý chi tiết cổng &rarr;
           </Link>
@@ -356,17 +298,17 @@ export default function MikrotikOverviewPage() {
       {/* Split: Interfaces Traffic & Recent RouterOS Logs */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Interfaces Traffic Table */}
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden  flex flex-col">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-            <h3 className="font-bold text-slate-900 text-sm">Lưu lượng cổng mạng hoạt động</h3>
-            <Link href="/admin/mikrotik/interfaces" className="text-xs font-semibold text-emerald-600 hover:text-emerald-700">
+        <div className="min-w-0 bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col">
+          <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50/50">
+            <h3 className="min-w-0 truncate font-bold text-slate-900 text-sm">Lưu lượng cổng mạng hoạt động</h3>
+            <Link href="/admin/mikrotik/interfaces" className="shrink-0 whitespace-nowrap text-xs font-semibold text-[var(--accent-strong)] hover:underline">
               Xem tất cả
             </Link>
           </div>
 
           <div className="overflow-x-auto flex-1">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-200">
+            <table className="w-full text-left text-xs ui-table-cards ui-table-cards-kv">
+              <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
                 <tr>
                   <th className="px-4 py-3">Cổng</th>
                   <th className="px-4 py-3">Trạng thái</th>
@@ -380,16 +322,16 @@ export default function MikrotikOverviewPage() {
                   .slice(0, 8)
                   .map((item) => (
                     <tr key={item.id || item.name} className="hover:bg-slate-50/80">
-                      <td className="px-4 py-3"><div className="flex items-center gap-2"><DeviceIcon device={{ type: "interface", name: item.name, meta: { provider: "mikrotik", interfaceType: item.type } }} size={32} fallback={<Cable className="h-8 w-8 text-slate-500" />} /><span className="text-base font-medium text-slate-800">{item.name}</span></div></td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-3"><div className="flex min-w-0 items-center gap-2"><DeviceIcon device={{ type: "interface", name: item.name, meta: { provider: "mikrotik", interfaceType: item.type } }} size={32} fallback={<Cable className="h-8 w-8 text-slate-500" />} /><span className="truncate text-base font-medium text-slate-800">{item.name}</span></div></td>
+                      <td data-label="Trạng thái" className="px-4 py-3 whitespace-nowrap">
                         <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700">
                           RUNNING
                         </span>
                       </td>
-                      <td className="px-4 py-3 font-mono text-sky-600 font-semibold">
+                      <td data-label="Tổng nhận (RX)" className="px-4 py-3 whitespace-nowrap font-mono text-sky-600 font-semibold">
                         {item.rxByte != null ? formatBytes(item.rxByte) : '—'}
                       </td>
-                      <td className="px-4 py-3 font-mono text-emerald-600 font-semibold">
+                      <td data-label="Tổng gửi (TX)" className="px-4 py-3 whitespace-nowrap font-mono text-slate-900 font-semibold">
                         {item.txByte != null ? formatBytes(item.txByte) : '—'}
                       </td>
                     </tr>
@@ -400,13 +342,13 @@ export default function MikrotikOverviewPage() {
         </div>
 
         {/* Live RouterOS System Logs */}
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden  flex flex-col">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-            <div className="flex items-center gap-2">
-              <FileText className="w-4 h-4 text-emerald-600" />
-              <h3 className="font-bold text-slate-900 text-sm">Nhật ký hệ thống RouterOS (System Logs)</h3>
+        <div className="min-w-0 bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col">
+          <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50/50">
+            <div className="flex min-w-0 items-center gap-2">
+              <FileText className="w-4 h-4 shrink-0 text-[var(--accent-strong)]" />
+              <h3 className="truncate font-bold text-slate-900 text-sm">Nhật ký hệ thống RouterOS (System Logs)</h3>
             </div>
-            <Link href="/admin/mikrotik/manage" className="text-xs font-semibold text-emerald-600 hover:text-emerald-700">
+            <Link href="/admin/mikrotik/manage" className="shrink-0 whitespace-nowrap text-xs font-semibold text-[var(--accent-strong)] hover:underline">
               Quản lý router
             </Link>
           </div>
@@ -416,7 +358,7 @@ export default function MikrotikOverviewPage() {
               logs.map((log, idx) => (
                 <div key={idx} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 space-y-0.5">
                   <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span className="font-semibold text-emerald-700 uppercase">{log.topics}</span>
+                    <span className="font-semibold text-ink-700">{log.topics}</span>
                     <span>{log.time}</span>
                   </div>
                   <p className="text-slate-800 break-words leading-relaxed">{log.message}</p>

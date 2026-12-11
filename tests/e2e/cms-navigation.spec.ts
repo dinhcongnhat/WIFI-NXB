@@ -13,7 +13,7 @@ test('opening the CMS from a template card keeps its editor and canvas in the vi
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.method() !== 'GET') writes.push(path);
-    if (path === '/api/auth/me') return route.fulfill({ json: { success: true, data: { id: 'audit', username: 'audit', role: 'ADMIN' } } });
+    if (path === '/api/auth/me') return route.fulfill({ json: { success: true, data: { id: 'audit', username: 'audit', role: 'SUPERADMIN' } } });
     if (path === '/api/templates') return route.fulfill({ json: { success: true, data: [template] } });
     if (path === '/api/templates/cms-navigation') return route.fulfill({ json: { success: true, data: template } });
     return route.fulfill({ json: { success: true, data: [] } });

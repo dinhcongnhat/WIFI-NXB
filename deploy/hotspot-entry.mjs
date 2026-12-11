@@ -17,6 +17,11 @@ export function createPortalEntryServer(publicOrigin) {
       if (incoming.pathname === '/health') {
         response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); response.end('ok'); return;
       }
+      const host = String(request.headers.host || '').toLowerCase().replace(/:\d+$/, '');
+      if (host === origin.hostname.toLowerCase() && !incoming.pathname.startsWith('/guest/s/')) {
+        const target = new URL(incoming.pathname === '/' ? '/' : incoming.pathname, origin);
+        response.writeHead(301, { Location: target.toString(), 'Referrer-Policy': 'no-referrer' }); response.end(); return;
+      }
       if (['/', '/portal', '/hotspot-detect.html', '/generate_204', '/connecttest.txt', '/ncsi.txt'].includes(incoming.pathname)) {
         response.writeHead(302, { Location: new URL('/wifi', origin).toString(), 'Referrer-Policy': 'no-referrer' }); response.end(); return;
       }

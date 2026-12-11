@@ -148,7 +148,7 @@ export default function NewCampaignPage() {
         <fieldset disabled={!canOperate} className="min-w-0 space-y-6">
         {/* Double-Bezel Card: Thông tin cơ bản */}
         <div className="rounded-[1.5rem] bg-slate-50 p-1.5 ring-1 ring-slate-200/80 shadow-sm">
-          <div className="rounded-[calc(1.5rem-0.375rem)] bg-white p-6 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] space-y-5">
+          <div className="rounded-[calc(1.5rem-0.375rem)] bg-white p-4 sm:p-6 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] space-y-5">
             <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-2">
               <Globe className="w-4 h-4 text-blue-500" />
               1. Thông tin chiến dịch
@@ -188,13 +188,13 @@ export default function NewCampaignPage() {
         <p className="text-sm text-slate-500">Chỉ SSID mở, có chiến dịch hoạt động và mẫu đã xuất bản mới đi qua portal; SSID có mật khẩu vào thẳng.</p>
         {/* Double-Bezel Card: Chọn Mạng UniFi (Controller → Site → SSID) */}
         <div className="rounded-[1.5rem] bg-slate-50 p-1.5 ring-1 ring-slate-200/80 shadow-sm">
-          <div className="rounded-[calc(1.5rem-0.375rem)] bg-white p-6 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] space-y-5">
-            <div className="flex items-center justify-between">
+          <div className="rounded-[calc(1.5rem-0.375rem)] bg-white p-4 sm:p-6 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-2">
                 <Radio className="w-4 h-4 text-blue-500" />
                 2. Mạng phát sóng & AP (UniFi Controller)
               </h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={fetchUnifiData}
@@ -207,7 +207,7 @@ export default function NewCampaignPage() {
                 <Link
                   href="/admin/unifi/ssids"
                   target="_blank"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors"
+                  className="ui-btn ui-btn-sm"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Tạo SSID trên UniFi
@@ -216,11 +216,11 @@ export default function NewCampaignPage() {
             </div>
 
             {/* Mode selector */}
-            <div className="flex items-center gap-3">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setSsidMode('unifi')}
-                className={`flex-1 py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
+                className={`flex-1 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${
                   ssidMode === 'unifi'
                     ? 'border-blue-500 bg-blue-50/70 text-blue-700 shadow-sm'
                     : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -231,7 +231,7 @@ export default function NewCampaignPage() {
               <button
                 type="button"
                 onClick={() => setSsidMode('manual')}
-                className={`flex-1 py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
+                className={`flex-1 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${
                   ssidMode === 'manual'
                     ? 'border-blue-500 bg-blue-50/70 text-blue-700 shadow-sm'
                     : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -322,7 +322,7 @@ export default function NewCampaignPage() {
 
         {/* Double-Bezel Card: Thời gian & Cấu hình Portal */}
         <div className="rounded-[1.5rem] bg-slate-50 p-1.5 ring-1 ring-slate-200/80 shadow-sm">
-          <div className="rounded-[calc(1.5rem-0.375rem)] bg-white p-6 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] space-y-5">
+          <div className="rounded-[calc(1.5rem-0.375rem)] bg-white p-4 sm:p-6 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] space-y-5">
             <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-500">
               3. Thời gian hiệu lực & Tùy chọn
             </h2>

@@ -12,6 +12,8 @@ describe('managed meeting access enforcement policy',()=>{
     expect(shouldRevokeMeetingGuestAccess(eligibleObservation)).toBe(true);
     // Policy 16/11 15:29: an absence warning is attendance state, not an Internet block.
     expect(shouldRevokeMeetingGuestAccess({...eligibleObservation,attendanceStatus:'ALERT_ABSENT'})).toBe(false);
+    // F-9b69a82cb1: several live grants for one MAC are not an exemption.
+    expect(shouldRevokeMeetingGuestAccess({...eligibleObservation,activeNativeGrantCount:2})).toBe(true);
   });
 
   it('does not revoke registered attendees, non-meeting networks, stale or ambiguous evidence',()=>{
@@ -27,7 +29,6 @@ describe('managed meeting access enforcement policy',()=>{
       {...eligibleObservation,wlanMatches:false},
       {...eligibleObservation,stationAuthorized:false},
       {...eligibleObservation,activeNativeGrantCount:0},
-      {...eligibleObservation,activeNativeGrantCount:2},
       {...eligibleObservation,attendanceStatus:'UNKNOWN'},
     ];
     for(const observation of safe)expect(shouldRevokeMeetingGuestAccess(observation)).toBe(false);

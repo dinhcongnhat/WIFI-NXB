@@ -63,3 +63,22 @@ describe('legacy public connect destinations', () => {
     expect(target.searchParams.get('dst')).toBe(campaignDestination);
   });
 });
+describe('F-5f8f6bc864 unsigned legacy writes', () => {
+  it('never writes WifiUser or campaign Log rows for an unsigned legacy request', async () => {
+    const body = { ...base, phone: '0900000000', trial: 'http://192.168.1.1/login' };
+    expect((await login(new NextRequest('http://localhost/api/login', { method: 'POST', body: JSON.stringify(body) }))).status).toBe(200);
+    expect((await GET(new NextRequest(`http://localhost/api/connect?${new URLSearchParams(body)}`))).status).toBe(302);
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.log).not.toHaveBeenCalled();
+  });
+  it('rejects a body-named device from a MikroTik gateway network at /api/login', async () => {
+    vi.stubEnv('HOTSPOT_GATEWAY_NETWORKS', '192.168.16.0/21=hs-guest=NXBST-2026');
+    const token = 'p'.repeat(40);
+    vi.stubEnv('CAPPORT_PROXY_TOKEN', token);
+    const { CAPPORT_ORIGIN } = await import('@/lib/network/capport-identity');
+    const req = new NextRequest('http://localhost/api/login', { method: 'POST', body: JSON.stringify({ ...base, trial: 'http://192.168.1.1/login' }), headers: { 'x-portal-proxy-token': token, 'x-portal-proto': 'https', 'x-portal-authority': new URL(CAPPORT_ORIGIN).host, 'x-portal-client-ip': '192.168.16.20' } });
+    expect((await login(req)).status).toBe(403);
+    expect(mocks.access).not.toHaveBeenCalled();
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+});

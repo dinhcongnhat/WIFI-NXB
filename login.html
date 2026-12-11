@@ -9,17 +9,6 @@ $(if http-header == "Location")https://wifi.nxbctqg.net/portal?mac=$(mac-esc)&ip
 <meta http-equiv="refresh" content="0; url=https://wifi.nxbctqg.net/portal?mac=$(mac-esc)&ip=$(ip)&link-login=$(link-login-esc)&link-orig=$(link-orig-esc)&link-login-only=$(link-login-only)&trial=$(link-login-only)&ssid=$(ssid)">
 <meta http-equiv="pragma" content="no-cache">
 <meta http-equiv="expires" content="-1">
-<script>
-var url = 'https://wifi.nxbctqg.net/portal';
-url += '?mac=' + encodeURIComponent('$(mac)');
-url += '&ip=' + encodeURIComponent('$(ip)');
-url += '&link-login=' + encodeURIComponent('$(link-login)');
-url += '&link-orig=' + encodeURIComponent('$(link-orig)');
-url += '&link-login-only=' + encodeURIComponent('$(link-login-only)');
-url += '&trial=' + encodeURIComponent('$(link-login-only)');
-url += '&ssid=' + encodeURIComponent('$(ssid)');
-window.location.replace(url);
-</script>
 </head>
 <body style="font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:40px 16px;background:#f8fafc;color:#1e293b;">
 <h2>Đang chuyển hướng đến cổng kết nối WiFi...</h2>

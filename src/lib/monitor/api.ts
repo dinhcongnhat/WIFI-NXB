@@ -29,6 +29,9 @@ export async function cachedSource(
   key: string,
   load: () => Promise<unknown>,
   freshSeconds = 0,
+  // Custom (end-anchored) windows are effectively unique per request: never persist them, so arbitrary
+  // from/to values cannot create unbounded 24-hour Redis keys (F-efb4507f5e).
+  customWindow = false,
 ) {
   if (freshSeconds > 0) {
     try {
@@ -51,6 +54,7 @@ export async function cachedSource(
   }
   try {
     const data = await load();
+    if (customWindow) return { success: true, data, quality: "fresh", source: "zabbix" };
     try {
       await redis.set(
         `monitor:cache:${key}`,
@@ -76,14 +80,21 @@ export async function cachedSource(
     };
   }
 }
-export const overview = withPermission("read", async (req: NextRequest) => {
-  // Support on-demand refresh or initial collection if heartbeat missing
-  if (req.nextUrl.searchParams.get("refresh") === "true") {
+/** On-demand collection polls devices and writes state: monitor:edit, same-origin POST, 30 s cooldown (F-3f580bdb97). */
+export const collectNow = withPermission("operate", async () => {
+  let started = false;
+  try {
+    started = (await redis.set("monitor:manual-collect", "1", "EX", 30, "NX")) === "OK";
+  } catch {}
+  if (started) {
     try {
       const { collectOnce } = await import("./collector");
       await collectOnce();
     } catch {}
   }
+  return NextResponse.json({ success: true, collected: started });
+});
+export const overview = withPermission("read", async (req: NextRequest) => {
 
   const [targets, allTargets, connections] = await Promise.all([
     prisma.monitoringTarget.findMany({
@@ -151,7 +162,13 @@ export const overview = withPermission("read", async (req: NextRequest) => {
         quality: dataQuality(t.lastSeenAt),
       })),
       sites,
-      connections,
+      // The stored status only changes on a manual "test"; live collection decides what is shown.
+      connections: connections.map((c) => {
+        const own = allTargets.filter((t) => t.connectionId === c.id);
+        const fresh = own.some((t) => t.lastSeenAt && Date.now() - new Date(t.lastSeenAt).getTime() < 300_000);
+        const failing = own.some((t) => t.status === "source-unavailable");
+        return { ...c, status: fresh ? "online" : failing || !own.length ? (c.status === "online" ? "stale" : c.status) : c.status };
+      }),
       collector: { ...heartbeat, quality },
       worker: {
         ...worker,
@@ -274,6 +291,8 @@ export const metrics = withPermission("read", async (req: NextRequest) => {
         throw new Error("Chỉ số không được hỗ trợ");
       return metricSeries(target, metric, seconds, undefined, end);
     },
+    0,
+    end !== undefined,
   );
   return NextResponse.json(result);
 });
@@ -307,8 +326,21 @@ export const events = withPermission("read", async (req: NextRequest) => {
             sortorder: "DESC",
             limit: 200,
           };
+          // Zabbix 7 problem.get rejects selectHosts; hosts are joined from event.get below.
+          const { selectHosts: _hosts, ...problemParams } = params;
           const [problems, history] = await Promise.all([
-            zabbix.call("problem.get", { ...params, recent: true }),
+            zabbix.call("problem.get", { ...problemParams, recent: true }).then(async (rows: any) => {
+              if (!Array.isArray(rows) || !rows.length) return rows;
+              const events = await zabbix.call("event.get", {
+                eventids: rows.map((row: any) => row.eventid),
+                output: ["eventid"],
+                selectHosts: ["hostid", "name"],
+              });
+              const hosts = new Map(
+                (Array.isArray(events) ? events : []).map((e: any) => [e.eventid, e.hosts]),
+              );
+              return rows.map((row: any) => ({ ...row, hosts: hosts.get(row.eventid) || [] }));
+            }),
             zabbix.call("event.get", {
               ...params,
               time_from: Math.floor(windowStart / 1000),
@@ -326,6 +358,7 @@ export const events = withPermission("read", async (req: NextRequest) => {
           };
         },
         15,
+        end !== undefined,
       );
       if (zabbixResult.success && zabbixResult.data) {
         return NextResponse.json(zabbixResult);

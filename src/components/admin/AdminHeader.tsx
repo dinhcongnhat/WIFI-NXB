@@ -4,11 +4,29 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { usePwa } from '@/components/providers/PwaProvider';
-import { Download, LogOut, Menu, Settings, Sun, Moon } from 'lucide-react';
+import { Download, LogOut, Menu, Settings, ShieldCheck, Sun, Moon } from 'lucide-react';
 import { currentAdminPage, roleLabels } from './navigation';
 import { useEffect, useState } from 'react';
 
 interface Props { onMenuClick: () => void; sidebarOpen: boolean }
+
+function applyDocumentTheme(dark: boolean) {
+  document.documentElement.classList.toggle('dark', dark);
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  const color = dark ? '#0b1120' : '#ffffff';
+  const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+  if (metas.length > 0) {
+    metas.forEach((meta) => {
+      meta.removeAttribute('media');
+      meta.setAttribute('content', color);
+    });
+  } else {
+    const meta = document.createElement('meta');
+    meta.name = 'theme-color';
+    meta.content = color;
+    document.head.appendChild(meta);
+  }
+}
 
 export default function AdminHeader({ onMenuClick, sidebarOpen }: Props) {
   const { username, role, canAdmin, logout } = useAuth();
@@ -17,31 +35,26 @@ export default function AdminHeader({ onMenuClick, sidebarOpen }: Props) {
   const [isDark, setIsDark] = useState(false);
 
   useEffect(() => {
-    const saved = localStorage.getItem('theme');
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const shouldDark = saved === 'dark' || (!saved && prefersDark);
-    setIsDark(shouldDark);
-    if (shouldDark) {
-      document.documentElement.classList.add('dark');
-      document.documentElement.setAttribute('data-theme', 'dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-      document.documentElement.setAttribute('data-theme', 'light');
-    }
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => {
+      const saved = localStorage.getItem('theme');
+      const shouldDark = saved === 'dark' || (!saved && media.matches);
+      setIsDark(shouldDark);
+      applyDocumentTheme(shouldDark);
+    };
+    sync();
+    const handleMediaChange = () => {
+      if (!localStorage.getItem('theme')) sync();
+    };
+    media.addEventListener?.('change', handleMediaChange);
+    return () => media.removeEventListener?.('change', handleMediaChange);
   }, []);
 
   const toggleTheme = () => {
     const nextDark = !isDark;
     setIsDark(nextDark);
-    if (nextDark) {
-      document.documentElement.classList.add('dark');
-      document.documentElement.setAttribute('data-theme', 'dark');
-      localStorage.setItem('theme', 'dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-      document.documentElement.setAttribute('data-theme', 'light');
-      localStorage.setItem('theme', 'light');
-    }
+    localStorage.setItem('theme', nextDark ? 'dark' : 'light');
+    applyDocumentTheme(nextDark);
   };
 
   return (
@@ -79,7 +92,7 @@ export default function AdminHeader({ onMenuClick, sidebarOpen }: Props) {
         >
           {isDark ? <Sun className="text-amber-400" /> : <Moon />}
         </button>
-        {canAdmin && (
+        {canAdmin ? (
           <Link
             href="/admin/settings"
             className="admin-icon-button"
@@ -88,10 +101,19 @@ export default function AdminHeader({ onMenuClick, sidebarOpen }: Props) {
           >
             <Settings />
           </Link>
+        ) : (
+          <Link
+            href="/admin/security"
+            className="admin-icon-button"
+            aria-label="Xác thực hai bước"
+            title="Xác thực hai bước"
+          >
+            <ShieldCheck />
+          </Link>
         )}
         <div className="admin-header-identity">
           <strong>{username}</strong>
-          <span>{roleLabels[role || 'VIEWER']}</span>
+          <span>{role ? roleLabels[role] : ''}</span>
         </div>
         <button
           onClick={() => void logout()}

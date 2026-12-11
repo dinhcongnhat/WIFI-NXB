@@ -90,6 +90,9 @@ export async function authorizeTimedGuest(scope:CampaignSessionScope,client:Sess
   if(managedMeeting&&requireExempt)throw new CampaignHotspotError('WiFi phòng họp yêu cầu điểm danh và bấm Kết nối.',403);
   const callerBeforeNative=beforeNative;
   beforeNative=async()=>{await assertManagedMeetingAdmission(scope);await callerBeforeNative?.();};
+  // A failed pre-native check ends the durable intent: recovery must never replay a
+  // pending record whose policy/gate/source check did not pass (F-841a667ac2).
+  const preNative=async(intent:CampaignGuestSession)=>{try{await beforeNative!();}catch(error){await check().then(()=>saveGuestSession(key,{...intent,expiresAt:0,authorizationPendingUntil:0})).catch(()=>{});throw error;}};
   const record=await prisma.systemSetting.findUnique({where:{key}});let prior=record?parseGuestSession(record.value):null;const policy=readSessionPolicyConfig((await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(scope.campaignId)}}))?.value);if(prior?.campaignId===scope.campaignId)prior={...prior,expiresAt:workSessionDeadline(prior,policy)};
   if(recovery&&(!prior||prior.state!=='pending'||prior.resetRequired||!prior.authorizationPendingUntil||prior.expiresAt<=Date.now()||(['campaignId','wlanId','ssid','authorizedAt','expiresAt','authorizationResetEpoch'] as const).some(k=>prior![k]!==recovery[k])))return;
   if(await ownedGuestPulseBlocking(scope))throw new GuestAuthorizationPendingError();
@@ -120,7 +123,7 @@ export async function authorizeTimedGuest(scope:CampaignSessionScope,client:Sess
     await check();await assertWorkSessionCurrent(retryDeadline);
     resuming={...resuming,authorizationAttempts:attempts+1,authorizationLastSentAt:sentAt,apMac:normalizeMac(current.ap_mac??scope.apMac)};
     await saveGuestSession(key,resuming);await check();await assertWorkSessionCurrent(retryDeadline);
-    await beforeNative?.();await check();await assertWorkSessionCurrent(retryDeadline);let accepted=false;try{accepted=await client.authorizeGuest(resuming.mac,minutes,resuming.apMac);}catch{}
+    await preNative(resuming);await check();await assertWorkSessionCurrent(retryDeadline);let accepted=false;try{accepted=await client.authorizeGuest(resuming.mac,minutes,resuming.apMac);}catch{}
     if(!exempt){
      await assertNativeGrantBudget(client,resuming,sentAt,check);
      if(Date.now()>=retryDeadline||await campaignResetEpoch(prisma,scope.campaignId,scope.mac)!==startingEpoch){await check();await client.unauthorizeGuest(resuming.mac);await assertWorkSessionCurrent(retryDeadline);}
@@ -149,7 +152,7 @@ export async function authorizeTimedGuest(scope:CampaignSessionScope,client:Sess
    if(prior?.accessMode==='exempt'&&prior.state==='active'&&prior.campaignId===scope.campaignId&&prior.wlanId===scope.wlanId&&prior.expiresAt>Date.now()+12*60*60000&&current.authorized===true){if(prior.authorizationPendingUntil){await check();await saveGuestSession(key,{...prior,authorizationPendingUntil:0});}await onAuthorized?.(prior,check);return;}
    const value:CampaignGuestSession={...scope,mac:normalizeMac(scope.mac),version:1,state:'pending',authorizationResetEpoch:startingEpoch,accessMode:'exempt',authorizationAttempts:1,authorizationLastSentAt:Date.now(),authorizedAt:Date.now(),expiresAt:Date.now()+1440*60000,authorizationPendingUntil:Date.now()+45000};
    await check();await saveGuestSession(key,value);
-   await check();await beforeNative?.();await check();let accepted:boolean;try{accepted=await client.authorizeGuest(value.mac,1440,normalizeMac(current.ap_mac??scope.apMac));}catch{throw new GuestAuthorizationPendingError();}if(!accepted){await check();await saveGuestSession(key,{...value,expiresAt:0,authorizationPendingUntil:0});throw new CampaignHotspotError('UniFi từ chối miễn xác thực WiFi.',502);}
+   await check();await preNative(value);await check();let accepted:boolean;try{accepted=await client.authorizeGuest(value.mac,1440,normalizeMac(current.ap_mac??scope.apMac));}catch{throw new GuestAuthorizationPendingError();}if(!accepted){await check();await saveGuestSession(key,{...value,expiresAt:0,authorizationPendingUntil:0});throw new CampaignHotspotError('UniFi từ chối miễn xác thực WiFi.',502);}
    if(await confirmGuestAuthorization(readLive)){await check();await saveGuestSession(key,{...value,apMac:scope.apMac,state:'active',authorizationPendingUntil:0});await onAuthorized?.({...value,apMac:scope.apMac,state:'active',authorizationPendingUntil:0},check);return;}
    throw new GuestAuthorizationPendingError();
   }
@@ -170,7 +173,7 @@ export async function authorizeTimedGuest(scope:CampaignSessionScope,client:Sess
   await check();await saveGuestSession(key,value); // durable intent before any grant, including ambiguous timeouts
   await check();await assertWorkSessionCurrent(value.expiresAt);const grantAt=Date.now();const grantMinutes=initialRelative?Math.min(minutes,nativeGrantMinutes(campaignEnd.getTime(),grantAt)):nativeGrantMinutes(nativeWorkSessionDeadline(value,value.expiresAt,campaignEnd.getTime()),grantAt);
   if(grantMinutes<1){await check();await saveGuestSession(key,{...value,expiresAt:0,authorizationPendingUntil:0});throw workSessionEndingError(value.expiresAt);}
-  await beforeNative?.();await check();await assertWorkSessionCurrent(value.expiresAt);let accepted:boolean;try{accepted=await measurePortalAuthorization('grant',()=>client.authorizeGuest(value.mac,grantMinutes,normalizeMac(current.ap_mac??scope.apMac)));}catch{throw new GuestAuthorizationPendingError();}if(!accepted){await check();await saveGuestSession(key,{...value,expiresAt:0,authorizationPendingUntil:0});throw new CampaignHotspotError('UniFi từ chối cấp quyền WiFi.',502);}
+  await preNative(value);await check();await assertWorkSessionCurrent(value.expiresAt);let accepted:boolean;try{accepted=await measurePortalAuthorization('grant',()=>client.authorizeGuest(value.mac,grantMinutes,normalizeMac(current.ap_mac??scope.apMac)));}catch{throw new GuestAuthorizationPendingError();}if(!accepted){await check();await saveGuestSession(key,{...value,expiresAt:0,authorizationPendingUntil:0});throw new CampaignHotspotError('UniFi từ chối cấp quyền WiFi.',502);}
   await assertNativeGrantBudget(client,value,grantAt,check);
   {
    // A durable intent is not proof that UniFi accepted its native timeout.
@@ -231,7 +234,8 @@ export async function expireTimedGuest(key:string,client:SessionController,expec
   if(expected&&(['authorizedAt','expiresAt','state','resetRequired','authorizationResetEpoch'] as const).some(field=>field in expected&&value[field]!==expected[field]))return 'not-due';
   if((value.retryAt??0)>Date.now())return 'not-due';
   try{
-  if(!value.resetRequired&&await readDeviceExemption(value))return 'not-due';
+  // Exemption never covers a managed meeting grant: authorizeTimedGuest ignores it there too (F-9430d39a73).
+  if(!value.resetRequired&&!value.campaignId.startsWith('meeting_')&&await readDeviceExemption(value))return 'not-due';
   const policy=readSessionPolicyConfig((await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(value.campaignId)}}))?.value);
   if(queuedWorkResetDue(value,policy)){
    // The MAC lease and expected-generation checks above fence the actual turn.

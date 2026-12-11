@@ -21,7 +21,7 @@ const RELEASE="if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('d
 /** Registered only after the controller-specific write API has been verified. No speculative writes. */
 let adapterFactory:((input:{client:ReturnType<typeof hotspotClient>;meetingWlanId:string;dailyWlanId:string;site:string;previous:MeetingWifiOwnership|null;assertLease:()=>Promise<void>})=>RoomWifiAdapter)|undefined=createUnifiMeetingWifiAdapter;
 export function registerMeetingWifiAdapter(factory:NonNullable<typeof adapterFactory>){adapterFactory=factory;}
-/** Only fresh AP-reported operational VAPs can confirm that controller provisioning reached both room APs. */
+/** Only fresh AP-reported operational VAPs can confirm that controller provisioning reached the room AP (PHÒNG HỌP T11 - 2). */
 export function roomBroadcastObserved(devices:Record<string,unknown>[],meetingWlanId:string,dailyWlanId:string):boolean{
  const live=(mac:string)=>{const matches=devices.filter(d=>String(d.mac).toLowerCase()===mac);return matches.length===1&&matches[0].state===1&&Number.isFinite(matches[0].last_seen)&&Number(matches[0].last_seen)*1000>=Date.now()-120000&&Number(matches[0].last_seen)*1000<=Date.now()+5000&&Array.isArray(matches[0].vap_table)?matches[0]:null;};
  return MEETING_ROOM_APS.every(ap=>{const d=live(ap.mac);return d&&(d.vap_table as any[]).some(v=>v.wlanconf_id===meetingWlanId&&(isGatewaySsid(MEETING_ROOM_SSID)?v.is_guest!==true:v.is_guest===true)&&v.up===true&&v.state==='RUN');})&&MEETING_SUPPRESSED_APS.every(ap=>{const d=live(ap.mac);return d&&(d.vap_table as any[]).filter(v=>(v.wlanconf_id??v.id)===dailyWlanId).every(v=>v.up===false&&v.state!=='RUN');});
@@ -67,7 +67,12 @@ export async function runMeetingWifiTick(){
      else if(currentMeeting?.is_guest!==true||!(await hotspotPortalReady(client))||!portalOwnership?.wlans.some(w=>w.wlanId===meeting[0]._id))throw new Error('Đang chờ cổng WiFi riêng của hệ thống sẵn sàng trước khi phát mạng phòng họp.');
      await validate();
     };
-    await reconcileMeetingWifi({owners,previous,adapter,assertLease,save:async value=>{await assertLease();journalPhase=value?.phase;if(!value){endedMeetingIds=Array.from(new Set([...endedMeetingIds,...(previous?.consentOwners??previous?.owners??[])]));if(endedMeetingIds.length){const value={version:1,meetingIds:endedMeetingIds};await prisma.systemSetting.upsert({where:{key:cleanupKey},create:{key:cleanupKey,value},update:{value}});}await prisma.systemSetting.delete({where:{key}});return;}const json=value as unknown as Prisma.InputJsonValue;await prisma.systemSetting.upsert({where:{key},create:{key,value:json},update:{value:json}});}});
+    await reconcileMeetingWifi({owners,previous,adapter,assertLease,save:async value=>{await assertLease();journalPhase=value?.phase;if(!value){endedMeetingIds=Array.from(new Set([...endedMeetingIds,...(previous?.consentOwners??previous?.owners??[])]));if(endedMeetingIds.length){const value={version:1,meetingIds:endedMeetingIds};await prisma.systemSetting.upsert({where:{key:cleanupKey},create:{key:cleanupKey,value},update:{value}});}await prisma.systemSetting.delete({where:{key}});return;}
+     // A meeting that left the owners (ended early, back-to-back with the next) is queued for
+     // access cleanup now, not only when the room WiFi is finally restored (F-6aa634d269).
+     const gone=(value.consentOwners??[]).filter(id=>!owners.includes(id));
+     if(gone.length){endedMeetingIds=Array.from(new Set([...endedMeetingIds,...gone]));const queued={version:1,meetingIds:endedMeetingIds};await prisma.systemSetting.upsert({where:{key:cleanupKey},create:{key:cleanupKey,value:queued},update:{value:queued}});value={...value,consentOwners:value.consentOwners!.filter(id=>owners.includes(id))};}
+     const json=value as unknown as Prisma.InputJsonValue;await prisma.systemSetting.upsert({where:{key},create:{key,value:json},update:{value:json}});}});
     if(endedMeetingIds.length){const cleanup=await runMeetingAccessCleanupTick({connectionId:connection.id,site,client,endedMeetingIds,assertLease});if(cleanup.pending===0&&cleanup.failed===0){await assertLease();await prisma.systemSetting.deleteMany({where:{key:cleanupKey}});endedMeetingIds=[];}}
     if(owners.length){
      const observed=await client.siteRequest('stat/device').then(controllerRows).catch(()=>[]);

@@ -5,7 +5,7 @@ async function setup(page:any,policy:any=null){
  await page.addInitScript(()=>localStorage.setItem('token',`test.${btoa(JSON.stringify({exp:4102444800}))}.test`));
  await page.route('**/api/**',(route:any)=>{const req=route.request(),path=new URL(req.url()).pathname;
   if(req.method()==='PUT'){writes.push(req.postDataJSON());return route.fulfill({json:{success:true,data:campaign}});}
-  const data=path==='/api/auth/me'?{id:'admin',username:'admin',role:'ADMIN'}:path==='/api/campaigns/redirect-campaign'?{...campaign,redirectPolicy:policy}:path==='/api/templates'?[{id:'t1',name:'Published',status:'published'}]:[];
+  const data=path==='/api/auth/me'?{id:'admin',username:'admin',role:'SUPERADMIN'}:path==='/api/campaigns/redirect-campaign'?{...campaign,redirectPolicy:policy}:path==='/api/templates'?[{id:'t1',name:'Published',status:'published'}]:[];
   return route.fulfill({json:{success:true,data}});
  });
  await page.goto('/admin/campaigns/redirect-campaign');return writes;

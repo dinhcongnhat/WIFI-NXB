@@ -15,7 +15,7 @@ async function openEditor(page: Page, screen = 'attendance_gate') {
   await page.route('**/api/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (path === '/api/auth/me') return route.fulfill({ json: { success: true, data: { id: 'audit', username: 'audit', role: 'ADMIN' } } });
+    if (path === '/api/auth/me') return route.fulfill({ json: { success: true, data: { id: 'audit', username: 'audit', role: 'SUPERADMIN' } } });
     if (path.startsWith('/api/media/')) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100"><rect width="180" height="100" fill="blue"/></svg>' });
     if (path === '/api/templates/cms-controls') {
       if (request.method() === 'PUT') saved = request.postDataJSON().layoutJson;

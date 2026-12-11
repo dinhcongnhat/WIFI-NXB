@@ -2,7 +2,7 @@ import {test, expect, type Page} from '@playwright/test';
 async function setup(page: Page, provider: string, fallback = false) {
   const state = { fresh: true };
   await page.addInitScript(({fallback}) => {
-    localStorage.setItem('token', `test.${btoa(JSON.stringify({id:'monitor-test',username:'monitor-test',role:'VIEWER',exp:4102444800}))}.test`);
+    localStorage.setItem('token', `test.${btoa(JSON.stringify({id:'monitor-test',username:'monitor-test',role:'OPERATOR', permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"},exp:4102444800}))}.test`);
     if(fallback) Object.defineProperty(Element.prototype,'requestFullscreen',{configurable:true,value:()=>Promise.reject(Error('unsupported'))});
     const stats = {arcs:0,strokes:[] as {color:string,dx:number,dy:number}[]};
     (window as any).trafficDrawing = stats;
@@ -17,7 +17,7 @@ async function setup(page: Page, provider: string, fallback = false) {
   await page.route('**/api/**', route=>{
     const path = new URL(route.request().url()).pathname;
     let data: any=[];
-    if(path==='/api/auth/me') data={id:'monitor-test',username:'monitor-test',role:'VIEWER'};
+    if(path==='/api/auth/me') data={id:'monitor-test',username:'monitor-test',role:'OPERATOR', permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"}};
     else if(path==='/api/network/connections') data=[{id:'fixture',provider:provider.toUpperCase(),name:'Fixture',isDefault:true,config:{site:'default'}}];
     else if(path==='/api/unifi/info') data=[{name:'default',desc:'Office'}];
     else if(path.endsWith('/topology/traffic')) data={nodes:{root:sample(),child:sample()},links:{cable:sample()},sampledAt:new Date().toISOString(),source:'test',warnings:[]};

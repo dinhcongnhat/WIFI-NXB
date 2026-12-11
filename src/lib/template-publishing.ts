@@ -12,17 +12,79 @@ export function expectedVersion(value: unknown): number {
   if (!Number.isSafeInteger(value) || (value as number) < 1) throw new PublishingError(400, 'expectedVersion must be a positive integer');
   return value as number;
 }
-export function normalizeStoredMedia(value: unknown): unknown {
-  if (typeof value === 'string') return normalizeLegacyMediaUrl(value);
-  if (Array.isArray(value)) return value.map(normalizeStoredMedia);
+// Bounded walk (F-c388efc1df): a hostile deeply nested layout must not overflow the stack on every read.
+const MAX_LAYOUT_DEPTH = 200, MAX_LAYOUT_ENTRIES = 100_000;
+class LayoutTooLarge extends Error {}
+
+// Content security validation for template drafts (F-05):
+// Reject raw HTML tags, active script/iframe sinks, event handlers, and external/internal CSS url() injection.
+const FORBIDDEN_TEMPLATE_KEYS = new Set([
+  'rawhtml', 'html', 'innerhtml', 'dangerouslysetinnerhtml', 'richtext', 'customcss', 'script', '__proto__', 'constructor', 'prototype',
+]);
+const HTML_TAG_INJECTION = /<\s*\/?\s*(?:script|iframe|object|embed|svg|style|link|meta|form|img|body|html|base|applet|frame|frameset|math|template|textarea|title)\b/i;
+const ACTIVE_SCHEME_OR_HANDLER = /(?:(?:javascript|vbscript)\s*:|data\s*:\s*(?:text\/html|image\/svg\+xml|application\/)|\bon[a-z]{2,20}\s*=)/i;
+const DANGEROUS_CSS_PATTERN = /(?:@import\b|expression\s*\(|url\s*\(\s*['"]?\s*(?:https?:|\/\/|data:|javascript:|file:))/i;
+const SAFE_CSS_GRADIENT = /^(?:(?:repeating-)?(?:linear|radial|conic)-gradient\s*\([^{};<>]+\)(?:\s*,\s*)?)+$/i;
+
+function assertSafeTemplateContent(value: unknown, parentKey = '', depth = 0): void {
+  if (depth > MAX_LAYOUT_DEPTH) throw new PublishingError(400, 'layoutJson is too deeply nested or too large');
+  if (typeof value === 'string') {
+    if (HTML_TAG_INJECTION.test(value) || ACTIVE_SCHEME_OR_HANDLER.test(value) || DANGEROUS_CSS_PATTERN.test(value)) {
+      throw new PublishingError(400, 'Nội dung template chứa mã HTML, iframe hoặc CSS không được phép.');
+    }
+    if (parentKey === 'backgroundImage' && value.trim()) {
+      const trimmed = value.trim();
+      if (!trimmed.startsWith('/api/media/') && !trimmed.startsWith('/nxb-templates/') && !trimmed.startsWith('/')) {
+        throw new PublishingError(400, 'Đường dẫn ảnh nền phải là tài nguyên nội bộ hợp lệ.');
+      }
+      if (trimmed.startsWith('//')) {
+        throw new PublishingError(400, 'Đường dẫn ảnh nền không được trỏ tới nguồn bên ngoài.');
+      }
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) assertSafeTemplateContent(item, parentKey, depth + 1);
+    return;
+  }
   if (value && typeof value === 'object') {
-    const normalized = Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, normalizeStoredMedia(entry)]));
+    for (const [k, entry] of Object.entries(value as Record<string, unknown>)) {
+      const lower = k.toLowerCase();
+      if (FORBIDDEN_TEMPLATE_KEYS.has(lower)) {
+        throw new PublishingError(400, `Trường '${k}' không được phép trong template.`);
+      }
+      if (lower === 'css') {
+        if (parentKey !== 'gradient' || typeof entry !== 'string' || !SAFE_CSS_GRADIENT.test(entry.trim()) || /url\s*\(/i.test(entry)) {
+          throw new PublishingError(400, 'Trường CSS tùy chỉnh không được phép trong template.');
+        }
+        continue;
+      }
+      assertSafeTemplateContent(entry, k, depth + 1);
+    }
+  }
+}
+function normalizeMediaBounded(value: unknown, state: { entries: number }, depth: number): unknown {
+  if (++state.entries > MAX_LAYOUT_ENTRIES || depth > MAX_LAYOUT_DEPTH) throw new LayoutTooLarge();
+  if (typeof value === 'string') return normalizeLegacyMediaUrl(value);
+  if (Array.isArray(value)) return value.map(entry => normalizeMediaBounded(entry, state, depth + 1));
+  if (value && typeof value === 'object') {
+    const normalized = Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, normalizeMediaBounded(entry, state, depth + 1)]));
     if (normalized.kind === 'external' && typeof normalized.url === 'string' && normalized.url.startsWith('/api/media/')) {
       return { kind: 'object', key: normalized.url.slice(11).split('/').map(decodeURIComponent).join('/') };
     }
     return normalized;
   }
   return value;
+}
+/** Writes: reject an oversized or over-nested layout before it is stored. */
+export function assertLayoutBounds(value: unknown): void {
+  try { normalizeMediaBounded(value, { entries: 0 }, 0); }
+  catch (error) { if (error instanceof LayoutTooLarge) throw new PublishingError(400, 'layoutJson is too deeply nested or too large'); throw error; }
+}
+/** Reads never fail on a legacy oversized row: it is returned as stored, unnormalized. */
+export function normalizeStoredMedia(value: unknown): unknown {
+  try { return normalizeMediaBounded(value, { entries: 0 }, 0); }
+  catch (error) { if (error instanceof LayoutTooLarge) return value; throw error; }
 }
 // Normalize response copies only: immutable snapshots remain byte-for-byte in DB.
 export function templateForRead<T extends { layoutJson: unknown; publishedRevision?: { layoutJson: unknown } | null }>(template: T): T {
@@ -82,9 +144,13 @@ function validateDraftStructure(value: Record<string, unknown>) {
 }
 export function normalizeDraft(value: unknown): Prisma.InputJsonValue {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new PublishingError(400, 'layoutJson must be a document object');
+  assertLayoutBounds(value);
+  const recognized = isTemplateDocumentV2(value) || isTemplateConfig(value) || ('type' in value && (value as Record<string, unknown>).type === 'page' && 'children' in value && Array.isArray((value as Record<string, unknown>).children));
+  if (!recognized) throw new PublishingError(400, 'Định dạng layoutJson không được hỗ trợ.');
+  assertSafeTemplateContent(value);
   if (isTemplateDocumentV2(value)) value = normalizeStoredMedia(value);
   validateDraftStructure(value as Record<string, unknown>);
-  // Preserve unfamiliar legacy formats exactly. Never substitute an empty layout.
+  // Preserve recognized legacy formats; reject arbitrary untyped payloads (F-05).
   return (isTemplateConfig(value) ? normalizeTemplateConfigMedia(value) : value) as Prisma.InputJsonValue;
 }
 export function validatePublish(value: unknown) {

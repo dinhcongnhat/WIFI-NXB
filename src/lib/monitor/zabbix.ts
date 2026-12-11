@@ -78,16 +78,28 @@ export class ZabbixClient {
     }
   }
   private provisioning: Promise<unknown> = Promise.resolve();
+  /** Host/item/trigger reconciliation is ~10 serialized API calls; reuse it while the metric set is unchanged. */
+  private provisioned = new Map<string, { at: number; signature: string; value: Promise<{ hostid: string; items: ZabbixItem[] }> }>();
   provision(
     key: string,
     name: string,
     metrics: Record<string, number | undefined>,
   ) {
+    const ttl = Math.max(0, Number(process.env.MONITOR_PROVISION_CACHE_SECONDS ?? 600)) * 1000;
+    const signature = `${name}|${Object.keys(metrics).filter((k) => finite(metrics[k]) !== undefined).sort().join(",")}`;
+    const cached = this.provisioned.get(key);
+    if (cached && cached.signature === signature && Date.now() - cached.at < ttl) return cached.value;
     const pending = this.provisioning.then(() =>
       this.provisionNow(key, name, metrics),
     );
     this.provisioning = pending.catch(() => {});
+    this.provisioned.set(key, { at: Date.now(), signature, value: pending });
+    pending.catch(() => this.provisioned.delete(key));
     return pending;
+  }
+  /** Drop a cached provision so the next observation reconciles the host again. */
+  forget(key: string) {
+    this.provisioned.delete(key);
   }
   private async provisionNow(
     key: string,
@@ -401,9 +413,10 @@ export class ZabbixClient {
           priority: 3,
         },
       );
+    // A few quarantined leases (e.g. one phone with a private MAC answering ARP) are normal on guest pools.
     const operationalSpecs: [string,string,string,number][] = [
       ['dhcp.free.percent','DHCP pool below 20% free','<20',3],
-      ['dhcp.conflicts.count','DHCP address conflicts detected','>0',3],
+      ['dhcp.conflicts.count','DHCP address conflicts detected',`>=${Math.max(1,Number(process.env.MONITOR_DHCP_CONFLICT_WARN)||5)}`,3],
       ['uplink.mbps','AP wired uplink below 1 Gbps','<1000',2],
       ['tls.remaining.days','Portal TLS certificate expires within 30 days','<30',4],
       ['tls.check.failed','Portal TLS certificate observation failed','=1',3],

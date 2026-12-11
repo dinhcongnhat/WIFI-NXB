@@ -74,9 +74,17 @@ async function handlePATCH(req: NextRequest, { params: routeParams }: { params: 
       }
       const data = validateSessionInput(body, current);
       if(current.status!=='ENDED')try{enforceManagedMeetingScope(data,settings);}catch(error){throw new AttendanceInputError(error instanceof Error?error.message:'Phạm vi mạng không hợp lệ.');}
+      // An ended meeting may only move its end EARLIER: nothing was recorded after the
+      // original close, so the report is re-trimmed exactly like "Kết thúc" does.
+      let reclosing=false;
       if(current.status==='ENDED'){
         const baseline=validateSessionInput({},current);
-        for(const key of ['ssid','unifiSite','targetApMacs','templateId','campaignId','startTime','endTime','warningThresholdMinutes','formSchema','nameFieldKey','idFieldKey'] as const){
+        if(data.endTime.getTime()!==baseline.endTime.getTime()){
+          const sealedEnd=current.endedAt??current.endTime;
+          if(data.endTime>=sealedEnd)throw new AttendanceInputError(`Chỉ sửa được giờ kết thúc sớm hơn giờ đã chốt (${formatVietnamDateTime(sealedEnd)}), vì sau thời điểm đó hệ thống không còn ghi nhận dữ liệu.`,409);
+          reclosing=true;
+        }
+        for(const key of ['ssid','unifiSite','targetApMacs','templateId','campaignId','startTime','warningThresholdMinutes','formSchema','nameFieldKey','idFieldKey'] as const){
           if(JSON.stringify(data[key])!==JSON.stringify(baseline[key]))throw new AttendanceInputError('Buổi họp đã chốt: chỉ sửa thông tin mô tả, giữ nguyên mạng, lịch và cấu hình điểm danh.',409);
         }
       }
@@ -84,7 +92,7 @@ async function handlePATCH(req: NextRequest, { params: routeParams }: { params: 
       await validateSessionRelations(tx, data, {...current,attendanceEnabled:previousSettings.attendanceEnabled}, settings.attendanceEnabled, settings.manageRoomWifi);
       const ending=data.status==='ENDED'&&current.status!=='ENDED';
       const pausing=previousSettings.attendanceEnabled&&!settings.attendanceEnabled&&current.status==='ACTIVE';
-      const hasExplicitEndTime = ending && (
+      const hasExplicitEndTime = reclosing || ending && (
         (body.endTime !== undefined && body.endTime !== null && body.endTime !== '') ||
         (body.endedAt !== undefined && body.endedAt !== null && body.endedAt !== '')
       );
@@ -114,7 +122,7 @@ async function handlePATCH(req: NextRequest, { params: routeParams }: { params: 
         }
       }
 
-      if (ending && settings.breaks?.length) {
+      if ((ending || reclosing) && settings.breaks?.length) {
         const clampedBreaks = settings.breaks
           .map(b => {
             const bStart = new Date(b.startedAt);
@@ -133,7 +141,7 @@ async function handlePATCH(req: NextRequest, { params: routeParams }: { params: 
         settings = clampedBreaks.length ? { ...settings, breaks: clampedBreaks } : { version: 1 as const, attendanceEnabled: settings.attendanceEnabled, manageRoomWifi: settings.manageRoomWifi };
       }
 
-      if (ending || pausing) {
+      if (ending || pausing || reclosing) {
         const sessionStart = data.startTime;
         const breaks = settings.breaks || [];
         for (const registration of current.registrations) {
@@ -241,7 +249,7 @@ async function handlePATCH(req: NextRequest, { params: routeParams }: { params: 
 
           await tx.attendanceRegistration.update({ where: { id: registration.id }, data: regPatch });
         }
-        if (ending && hasExplicitEndTime) {
+        if ((ending || reclosing) && hasExplicitEndTime) {
           await (tx.attendanceLog as any).deleteMany?.({
             where: {
               sessionId: current.id,
@@ -254,12 +262,14 @@ async function handlePATCH(req: NextRequest, { params: routeParams }: { params: 
           data: {
             sessionId: current.id,
             type: ending ? 'SESSION_END' : 'SYSTEM_SYNC',
-            message: ending
+            message: reclosing
+              ? `Quản trị viên sửa giờ kết thúc buổi họp thành ${formatVietnamDateTime(closingTime)} và tính lại số liệu.`
+              : ending
               ? hasExplicitEndTime
                 ? `Buổi họp đã kết thúc và xác minh chốt dữ liệu đến ${formatVietnamDateTime(closingTime)}.`
                 : 'Buổi họp đã kết thúc và chốt dữ liệu báo cáo.'
               : 'Đã tắt điểm danh và chốt các khoảng hiện diện đang mở.',
-            details: ending ? { endedAt: closingTime.toISOString(), retroactiveVerification: hasExplicitEndTime } : {},
+            details: ending || reclosing ? { endedAt: closingTime.toISOString(), retroactiveVerification: hasExplicitEndTime } : {},
             createdAt: now,
           },
         });
@@ -328,7 +338,7 @@ async function handlePATCH(req: NextRequest, { params: routeParams }: { params: 
       }
       rememberFallbackMeetingSettings(current.id, settings);
       if(tx.systemSetting)await writeMeetingSettings(tx,current.id,settings);
-      return tx.attendanceSession.update({ where: { id: current.id }, data: { ...data, ...(ending ? { endedAt: closingTime } : {}) } });
+      return tx.attendanceSession.update({ where: { id: current.id }, data: { ...data, ...(ending || reclosing ? { endedAt: closingTime } : {}) } });
     }, { isolationLevel: 'ReadCommitted',timeout:30000 });
     await broadcastSessionUpdate(params.id,{type:'SESSION_UPDATED'});
     const settings=await readMeetingSettings(prisma,params.id);

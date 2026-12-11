@@ -14,7 +14,7 @@ import { normalizeRedirectUrl, resolvePortalFallbackUrl } from '@/lib/redirect-u
 import { buildLegacyHotspotLoginRedirect } from '@/lib/network/legacy-hotspot-redirect';
 
 import { authorizeUnifiPortal, CampaignHotspotError, isUnifiPortalRequest } from '@/lib/network/campaign-hotspot';
-import {GuestClientPendingError,GuestAuthorizationPendingError,GuestPortalChangedError} from '@/lib/network/campaign-hotspot-policy';
+import {GuestClientPendingError,GuestAuthorizationPendingError,GuestPortalChangedError,normalizeMac,validMac} from '@/lib/network/campaign-hotspot-policy';
 import {changedPortalResponse,portalConnectionFailure,portalConnectionPending,refreshedPortalUrl} from '@/lib/network/portal-connection-pending';
 import { wifiConnectionSuccess } from '@/lib/network/portal-success';
 import {assertPortalRequestSource,resolveSealedRequestSource} from '@/lib/network/portal-source';
@@ -24,6 +24,7 @@ import {assertManagedMeetingAdmission} from '@/lib/attendance/meeting-admission'
 import {createPortalRequestTiming} from '@/lib/portal-request-timing';
 import {GET as grantStatus} from './status/route';
 import {wakePortalGrantWorker} from '@/lib/network/portal-grant-worker';
+import { withSourceRateLimit } from '@/lib/request-rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,7 +53,7 @@ export const dynamic = 'force-dynamic';
  *   - phone:      (optional) phone number
  *   - campaignId: (optional) campaign ID
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const timing=createPortalRequestTiming('connect');
   const startedAt=Date.now();
   let auditMac:string|undefined;
@@ -146,8 +147,11 @@ export async function GET(req: NextRequest) {
     if(unifiRequest)await timing.measure('source',()=>assertPortalRequestSource(req,mac));
     const unifiAuthorization = unifiRequest ? await timing.measure('authorization',()=>authorizeUnifiPortal(portalSessionId)) : null;
 
+    // Only a signed portal session (verified by resolvePortalAccess) may name a device in
+    // WifiUser/Log: unsigned legacy queries could overwrite any MAC's record (F-5f8f6bc864).
+    const recordable = !!portalSessionId && validMac(normalizeMac(mac));
     // Upsert wifi user
-    if (mac) {
+    if (recordable) {
       try {
         await prisma.wifiUser.upsert({
           where: { mac },
@@ -160,7 +164,7 @@ export async function GET(req: NextRequest) {
     }
 
     // Log the connection
-    if (campaign && !isMeetingCampaignId(campaign.id) && mac) {
+    if (campaign && !isMeetingCampaignId(campaign.id) && recordable) {
       try {
         await prisma.log.create({
           data: {
@@ -218,7 +222,7 @@ export async function GET(req: NextRequest) {
 }
 
 /** JSON/form POST is consent admission; durable status reads never run authorization. */
-export async function POST(req:NextRequest){
+async function handlePOST(req:NextRequest){
  try{
   const length=Number(req.headers.get('content-length')||0);if(length>16384)return portalConnectionFailure(req,413);
   const text=await req.text();if(text.length>16384)return portalConnectionFailure(req,413);
@@ -227,6 +231,11 @@ export async function POST(req:NextRequest){
   const body=text?(req.headers.get('content-type')?.includes('application/json')?JSON.parse(text):Object.fromEntries(new URLSearchParams(text))):{};
   if(!body||typeof body!=='object'||Array.isArray(body))return portalConnectionFailure(req,400);
   const url=new URL(req.url);for(const [key,value] of Object.entries(body)){if(typeof value==='string')url.searchParams.set(key,value);else return portalConnectionFailure(req,400);}
-  return GET(new NextRequest(url,{method:'POST',headers:req.headers}));
+  return handleGET(new NextRequest(url,{method:'POST',headers:req.headers}));
  }catch{return portalConnectionFailure(req,400);}
 }
+// A GET that grants WiFi spends the write budget like POST (F-9367d9f741); attemptId status polls are
+// delegated to /api/connect/status, which charges portalRead itself.
+const writeGET=withSourceRateLimit('portalWrite', handleGET);
+export const GET = (req: NextRequest) => new URL(req.url).searchParams.has('attemptId') ? handleGET(req) : writeGET(req);
+export const POST = withSourceRateLimit('portalWrite', handlePOST);

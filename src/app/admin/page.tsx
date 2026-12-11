@@ -233,7 +233,7 @@ export default function DashboardPage() {
           <Link href="/admin/unifi/clients">Xem thiết bị khách UniFi</Link>
         </div>
         <div className="admin-table-scroll">
-          <table>
+          <table className="ui-table-cards ui-table-cards-kv">
             <caption className="sr-only">
               Danh sách các lượt đăng nhập WiFi gần đây
             </caption>
@@ -250,11 +250,11 @@ export default function DashboardPage() {
               {data?.recentLogs?.length ? (
                 data.recentLogs.map((log) => (
                   <tr key={log.id}>
-                    <td className="font-mono">{log.mac}</td>
-                    <td>{log.phone || "—"}</td>
-                    <td>{log.campaign?.name || "—"}</td>
-                    <td>{log.campaign?.ssid || "—"}</td>
-                    <td>{new Date(log.loginTime).toLocaleString("vi-VN")}</td>
+                    <td className="font-mono font-medium">{log.mac}</td>
+                    <td data-label="Điện thoại">{log.phone || "—"}</td>
+                    <td data-label="Chiến dịch">{log.campaign?.name || "—"}</td>
+                    <td data-label="SSID">{log.campaign?.ssid || "—"}</td>
+                    <td data-label="Thời gian">{new Date(log.loginTime).toLocaleString("vi-VN")}</td>
                   </tr>
                 ))
               ) : (

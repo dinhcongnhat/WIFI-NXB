@@ -55,7 +55,7 @@ export async function readUnifiPortalAssociation(client:Controller,connectionId:
   const aps=devices.filter(d=>d.type==='uap'&&d.state===1&&normalizeMac(d.mac)===normalizeMac(context.apMac));const mgmt=settings.find(s=>s.key==='mgmt');
   if(aps.length!==1||!mgmt)throw Error('Managed AP unavailable');
   controllerVaps=aps[0].vap_table;
-  snapshot=await readManagedApSnapshot({connectionId,site:context.unifiSite,apMac:context.apMac,host:aps[0].ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password});
+  snapshot=await readManagedApSnapshot({connectionId,site:context.unifiSite,apMac:context.apMac,host:aps[0].ip,username:mgmt.x_ssh_username??mgmt.ssh_username,password:mgmt.x_ssh_password??mgmt.ssh_password,requirePinned:true,deadlineMs:PORTAL_AP_DEADLINE_MS,stationMac:context.mac});
  }catch{
   // Discovery may fall back to controller telemetry. An authorization success
   // requires AP enforcement evidence; an SSH timeout must never become success.

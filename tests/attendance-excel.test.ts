@@ -212,8 +212,10 @@ describe('Attendance Excel Workbook Generator', () => {
     expect(summary.getRow(2).getCell(7).value).toBe(170);
     expect(summary.getRow(2).getCell(8).value).toBe(3);
     expect(summary.getRow(2).getCell(9).value).toBe(10);
+    expect(summary.getRow(2).getCell(10).value).toBe('Tham gia đủ');
     const technical = JSON.stringify(workbook.getWorksheet('Chi tiết kỹ thuật')!.getSheetValues());
-    expect(technical).toContain('Phòng họp 1');
+    expect(technical).not.toContain('AP cuối');
+    expect(technical).not.toContain('Phòng họp 1');
     expect(technical).toContain('Hết pin điện thoại');
     expect(technical).toContain('70:a7:41:99:88:77');
     expect(JSON.stringify(workbook.getWorksheet('Thông tin buổi họp')!.getSheetValues())).toContain('Tạm thời');
@@ -224,6 +226,24 @@ describe('Attendance Excel Workbook Generator', () => {
       expect(sheet.pageSetup.orientation).toBe('landscape');
       expect(sheet.headerFooter.oddHeader).toContain('TẠM THỜI');
     }
+  });
+
+  it('judges Kết quả by total absence against the threshold, never by live status (24/11)', async () => {
+    const data = structuredClone(mockData);
+    const reg = data.registrations[0];
+    const result = async () => {
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(await generateAttendanceExcelWorkbook(data) as any);
+      return workbook.worksheets[0].getRow(2).getCell(10).value;
+    };
+    reg.status = 'PRESENT'; reg.totalAbsentSeconds = 15 * 60;
+    expect(await result()).toBe('Tham gia đủ');
+    reg.status = 'TEMPORARY_ABSENT'; reg.totalAbsentSeconds = 5 * 60;
+    expect(await result()).toBe('Tham gia đủ');
+    reg.status = 'PRESENT'; reg.totalAbsentSeconds = 16 * 60;
+    expect(await result()).toBe('Quá thời gian cho phép');
+    data.session.warningThresholdMinutes = 20;
+    expect(await result()).toBe('Tham gia đủ');
   });
 
   it('protects untrusted form labels and technical history from formulas', async () => {

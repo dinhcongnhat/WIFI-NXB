@@ -30,7 +30,9 @@ async function monitorCycle():Promise<TickResult> {
   const candidates=await prisma.attendanceSession.findMany({where:{status:{in:['ACTIVE','READY']}}});
   const sessionConfigs=await Promise.all(candidates.map(async session=>({session,settings:await readMeetingSettings(prisma,session.id)})));
   const initialSettings=new Map(sessionConfigs.map(({session,settings})=>[session.id,settings]));
-  const sessions=sessionConfigs.filter(({session,settings})=>new Date()>=session.endTime || (settings.attendanceEnabled && new Date()>=session.startTime)).map(({session})=>session);
+  // Managed UniFi room WiFi is live during early check-in: enforce it before startTime too (F-eccc100ac0).
+  const enforcedEarly=(session:{ssid:string},settings:{attendanceEnabled:boolean;manageRoomWifi:boolean})=>settings.attendanceEnabled&&settings.manageRoomWifi&&session.ssid===MEETING_ROOM_SSID&&!isGatewaySsid(session.ssid);
+  const sessions=sessionConfigs.filter(({session,settings})=>new Date()>=session.endTime || (settings.attendanceEnabled && new Date()>=session.startTime) || enforcedEarly(session,settings)).map(({session})=>session);
   const result:TickResult={activeSessionsCount:sessions.length,processedRegistrations:0,unregisteredClientsCount:0,timestamp:new Date().toISOString()};
   if(!sessions.length)return result;
   const sites=Array.from(new Set(sessions.map(s=>s.unifiSite || 'default')));
@@ -62,7 +64,8 @@ async function monitorCycle():Promise<TickResult> {
       return {mac,name:d?.name || d?.model || mac,model:d?.model,status:online.has(mac)?'online':'offline'};
     });
     const healthy=source.healthy && roomPresenceHealthy!==false && online.size>0 && (!targets.length || targets.every(mac=>online.has(mac)));
-    try { await prisma.$transaction(async tx=>{
+    // Before startTime only the access enforcement below runs; attendance state starts at startTime.
+    if(now>=candidate.startTime) try { await prisma.$transaction(async tx=>{
       await lockAttendanceSession(tx,candidate.id);
       const session=await tx.attendanceSession.findUnique({where:{id:candidate.id},include:{registrations:{include:{intervals:{orderBy:{joinedAt:'asc'}}}}}});
       if(!session || (session.status!=='ACTIVE' && session.status!=='READY'))return;
@@ -176,17 +179,25 @@ async function monitorCycle():Promise<TickResult> {
     const settings=initialSettings.get(candidate.id);
     // MikroTik Hotspot meeting SSIDs are enforced by the gateway session worker instead.
     if(settings?.manageRoomWifi&&settings.attendanceEnabled&&candidate.ssid===MEETING_ROOM_SSID&&!isGatewaySsid(candidate.ssid)
-      &&candidate.wlanConfId&&targets.length>0&&now>=candidate.startTime&&now<candidate.endTime
+      &&targets.length>0&&now<candidate.endTime
       &&source.healthy&&targets.every(mac=>online.has(mac))){
       try{
         const controller=source.controller;
         if(!controller)throw new Error('Controller observation handle unavailable');
+        // wlanConfId is optional on a meeting: resolve the room WLAN from the controller instead of skipping enforcement.
+        let wlanConfId=candidate.wlanConfId;
+        if(!wlanConfId){
+          const wlans=await controller.siteRequest('rest/wlanconf') as {data?:Record<string,unknown>[]};
+          const room=(Array.isArray(wlans?.data)?wlans.data:[]).filter(w=>String(w.name??w.ssid??'').trim()===MEETING_ROOM_SSID);
+          if(room.length!==1||typeof room[0]._id!=='string')throw new Error('Meeting WLAN identity unavailable');
+          wlanConfId=room[0]._id;
+        }
         const payload=await controller.siteRequest('stat/guest');
         const nativeRows=Array.isArray(payload)?payload:Array.isArray((payload as any)?.data)?(payload as any).data:[];
         const authorizedStations=source.clients.filter(row=>row.isWired!==true&&row.is_wired!==true&&row.connected!==false&&row.authorized===true
           &&String(row.ssid??row.essid??'').trim()===candidate.ssid
           &&targets.includes(normalizedMac(row.apMac??row.ap_mac))
-          &&String(row.wlanconf_id??row.wlan_id??'')===candidate.wlanConfId);
+          &&String(row.wlanconf_id??row.wlan_id??'')===wlanConfId);
         const distinct=new Map<string,any[]>();
         for(const station of authorizedStations){const mac=normalizedMac(station.mac??station.macAddress);if(!mac)continue;distinct.set(mac,[...(distinct.get(mac)||[]),station]);}
         for(const [mac,rows] of distinct){
@@ -195,14 +206,14 @@ async function monitorCycle():Promise<TickResult> {
           const activeGrants=nativeRows.filter((grant:any)=>normalizedMac(grant.mac)===mac&&grant.expired===false);
           const liveMeeting=await prisma.attendanceSession.findUnique({where:{id:candidate.id},select:{status:true,endTime:true,ssid:true,wlanConfId:true,targetApMacs:true,unifiSite:true}});
           if(!liveMeeting||!['ACTIVE','READY'].includes(liveMeeting.status)||new Date(liveMeeting.endTime)<=new Date()
-            ||liveMeeting.ssid!==candidate.ssid||liveMeeting.wlanConfId!==candidate.wlanConfId
+            ||liveMeeting.ssid!==candidate.ssid||(liveMeeting.wlanConfId??wlanConfId)!==wlanConfId
             ||(liveMeeting.unifiSite||'default')!==(candidate.unifiSite||'default'))continue;
           const freshTargets=Array.isArray(liveMeeting.targetApMacs)?liveMeeting.targetApMacs.map(normalizedMac):[];
           const freshSettings=await readMeetingSettings(prisma,candidate.id);
           const registration=await prisma.attendanceRegistration.findFirst({where:{sessionId:candidate.id,primaryMac:mac},select:{status:true}});
-          const observation={managed:freshSettings.manageRoomWifi&&freshSettings.attendanceEnabled,sessionActive:new Date()>=candidate.startTime&&new Date()<liveMeeting.endTime,
+          const observation={managed:freshSettings.manageRoomWifi&&freshSettings.attendanceEnabled,sessionActive:new Date()<liveMeeting.endTime,
             controllerHealthy:source.healthy,apOnline:online.has(apMac),targetAp:freshTargets.includes(apMac),ssidMatches:String(station.ssid??station.essid??'').trim()===liveMeeting.ssid,
-            wlanMatches:String(station.wlanconf_id??station.wlan_id??'')===liveMeeting.wlanConfId,stationAuthorized:station.authorized===true,
+            wlanMatches:String(station.wlanconf_id??station.wlan_id??'')===wlanConfId,stationAuthorized:station.authorized===true,
             activeNativeGrantCount:activeGrants.length,attendanceStatus:registration?.status};
           if(!shouldRevokeMeetingGuestAccess(observation)||await hasMeetingGuestAdmission(candidate.id,mac))continue;
           const enforcementKey=`attendance:enforce:${candidate.id}:${mac.replace(/:/g,'')}`;
@@ -215,6 +226,13 @@ async function monitorCycle():Promise<TickResult> {
             if(admitted)continue;
             const revoked=await controller.unauthorizeGuest(mac);
             if(!revoked)continue;
+            // Native revoke leaves the AP's guest_authorized_mac entry forwarding; purge it on this room AP (F-81f646ccdb).
+            try{
+              const [{resolveConnection},{clearUniFiGuestCache}]=await Promise.all([import('@/lib/network/connections'),import('@/lib/network/unifi-guest-cache')]);
+              const connection=await resolveConnection('UNIFI');
+              const left=await clearUniFiGuestCache(controller,{campaignId:'meeting_'+candidate.id,connectionId:connection.id,site:candidate.unifiSite||'default',wlanId:wlanConfId,ssid:candidate.ssid,mac,apMac},[apMac]);
+              if(left.length)console.warn('[attendance-monitor] Room AP cache purge pending',{sessionId:candidate.id,client:mac.slice(-5),apMac});
+            }catch(error){console.warn('[attendance-monitor] Room AP cache purge failed',candidate.id,error instanceof Error?error.message:'AP unavailable');}
             const latest=await prisma.attendanceRegistration.findFirst({where:{sessionId:candidate.id,primaryMac:mac},select:{status:true}});
             if(meetingAttendanceComplete(latest?.status))continue;
             await controller.kickClient(mac);

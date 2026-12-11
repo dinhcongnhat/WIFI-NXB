@@ -147,6 +147,7 @@ export async function saveObservation(
       );
     }
   } catch (error) {
+    zabbix.forget?.(identity.key);
     await redis.set(
       "monitor:zabbix:error",
       JSON.stringify({
@@ -529,7 +530,8 @@ export async function collectOnce() {
         .filter((r) => r.status === "rejected")
         .map(() => "Network collection failed"),
     );
-    for (const mode of ["frontend", "backend", "collector"]) {
+    // The collector runs inside the backend; a separate "collector" process only exists in standalone mode.
+    for (const mode of ["frontend", "backend", ...(process.env.APP_SERVER_MODE === "collector" ? ["collector"] : [])]) {
       const raw = await redis.get(`monitor:process:${mode}`);
       if (raw) {
         const snapshot = JSON.parse(raw);
@@ -618,12 +620,17 @@ export async function collectOnce() {
     } catch {
       errors.push("Operational health collection failed");
     }
+    // Independent: a stuck queue drain must not also stop syslog ingestion (F-41573f0da9).
     try {
       await drainLogs();
+    } catch {
+      errors.push("Log ingest failed");
+    }
+    try {
       const syslog = await tailSyslog();
       if (!syslog.available) errors.push("Syslog not configured or missing");
     } catch {
-      errors.push("Log ingest failed");
+      errors.push("Syslog ingest failed");
     }
     try {
       const access = await collectPortalAccess((observation) => saveObservation(observation, assertLease));
@@ -718,5 +725,6 @@ export async function collectOnce() {
       300,
     );
     return { errors };
-  });
+  // 45 s (renewed every 15 s): a lease orphaned by a killed container expires well inside Zabbix's 120 s nodata window.
+  }, Math.max(15_000, Number(process.env.MONITOR_LEASE_MS || 45_000)));
 }

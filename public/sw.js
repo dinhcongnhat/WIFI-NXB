@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wifi-marketing-pwa-v1';
+const CACHE_NAME = 'wifi-marketing-pwa-v2';
 const PRECACHE_ASSETS = [
   '/manifest.json',
   '/favicon-32x32.png',

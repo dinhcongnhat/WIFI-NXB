@@ -1,7 +1,18 @@
 import { legacyMutation } from '@/lib/network/legacy-mutation';
-import { withPermission } from '@/lib/api-access';
+import { AccessError, getIdentity, withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { createMikrotikClientFromRequest } from '@/lib/mikrotik';
+
+const HOTSPOT_ACTIONS = new Set([
+  'enable-user',
+  'disable-user',
+  'add-user',
+  'remove-user',
+  'kick-active',
+  'add-binding',
+  'remove-binding',
+  'toggle-binding',
+]);
 
 export const dynamic = 'force-dynamic';
 
@@ -100,6 +111,10 @@ async function handlePOST(req: NextRequest) {
       type?: string;
     };
 
+    if (!action || !HOTSPOT_ACTIONS.has(action)) {
+      return NextResponse.json({ success: false, error: 'Action không hợp lệ' }, { status: 400 });
+    }
+
     const client = await createMikrotikClientFromRequest(req);
 
     // User actions
@@ -181,4 +196,13 @@ async function handlePOST(req: NextRequest) {
 }
 
 export const GET = withPermission('read', handleGET);
-export const POST = withPermission('operate', legacyMutation('MIKROTIK', handlePOST, handleGET));
+const hotspotMutation = legacyMutation('MIKROTIK', handlePOST, handleGET);
+// State-changing Hotspot user/session/binding mutations on production routers are Superadmin-only (F-02).
+export const POST = withPermission('admin', async (req: NextRequest) => {
+  if ((await getIdentity(req)).role !== 'SUPERADMIN') throw new AccessError(403, 'Tài khoản không có quyền thực hiện thao tác này.');
+  const body = await req.clone().json().catch(() => null) as { action?: unknown } | null;
+  if (!body || typeof body.action !== 'string' || !HOTSPOT_ACTIONS.has(body.action)) {
+    throw new AccessError(400, 'Action không hợp lệ');
+  }
+  return hotspotMutation(req);
+});

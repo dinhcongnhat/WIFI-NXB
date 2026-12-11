@@ -20,5 +20,5 @@ it('stops a full global queue within its deadline',async()=>{
 it('passes the configured limits to the Redis admission script',async()=>{
  const evaluate=vi.fn().mockResolvedValue(1);
  const release=await acquireDistributedApWork('ap','interactive','read',1000,evaluate,{active:24,background:4,readsPerAp:4});
- expect(evaluate.mock.calls[0].slice(7)).toEqual(['interactive','read',24,4,4]);await release();
+ expect(evaluate.mock.calls[0].slice(8)).toEqual(['interactive','read',24,4,4]);await release();
 });

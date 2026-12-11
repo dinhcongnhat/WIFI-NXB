@@ -40,30 +40,41 @@ export function HealthStrip({
     tone === "crit" ? "Có nguồn gián đoạn" : tone === "warn" ? `Cần chú ý${openEvents ? ` · ${openEvents} cảnh báo` : ""}` : tone === "ok" ? "Bình thường" : "Chưa xác định";
   const Icon = tone === "crit" ? XCircle : tone === "warn" ? AlertTriangle : CheckCircle2;
   return (
-    <section aria-label="Tình trạng chung" className="ui-panel flex flex-wrap items-center gap-3 px-4 py-3">
-      <StatusPill tone={tone} icon={<Icon aria-hidden="true" />}>
-        <strong className="font-semibold">{label}</strong>
-      </StatusPill>
-      <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-        <span className="ui-stamp" data-tone={qualityTone(collector?.quality || "unknown")}>
+    <section aria-label="Tình trạng chung" className="ui-panel ui-health-strip">
+      <div className="ui-health-head">
+        <StatusPill tone={tone} icon={<Icon aria-hidden="true" />}>
+          <strong className="font-semibold">{label}</strong>
+        </StatusPill>
+        <span className="ui-hint">
+          Chu kỳ 30 giây
+          {collector?.at && (
+            <>
+              {" · "}
+              <time dateTime={collector.at}>
+                {new Date(collector.at).toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hour12: false })}
+              </time>
+            </>
+          )}
+        </span>
+      </div>
+      <div className="ui-health-sources">
+        <span className="ui-stamp" data-tone={qualityTone(collector?.quality || "unknown")} title="Nguồn dữ liệu giám sát">
           <span className="ui-dot" data-tone={qualityTone(collector?.quality || "unknown")} aria-hidden="true" />
-          <span>Nguồn dữ liệu giám sát</span>·<span>{qualityLabel(collector?.quality || "unknown")}</span>
-          {collector?.at && <>·<time dateTime={collector.at}>{new Date(collector.at).toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hour12: false })}</time></>}
+          <span className="ui-stamp-text"><span>Nguồn dữ liệu giám sát</span> · <span>{qualityLabel(collector?.quality || "unknown")}</span></span>
         </span>
         {connections.map((c) => (
-          <span key={c.id} className="ui-stamp" data-tone={qualityTone(c.status)}>
+          <span key={c.id} className="ui-stamp" data-tone={qualityTone(c.status)} title={`${c.name || c.provider} · ${qualityLabel(c.status)}`}>
             <span className="ui-dot" data-tone={qualityTone(c.status)} aria-hidden="true" />
-            {c.name || c.provider} · {qualityLabel(c.status)}
+            <span className="ui-stamp-text">{(c.name || c.provider).replace(/^MikroTik - /, "")} · {qualityLabel(c.status)}</span>
           </span>
         ))}
         {failures.slice(0, 3).map((f) => (
-          <span key={f.name} className="ui-stamp" data-tone="warn" title={f.reason}>
+          <span key={f.name} className="ui-stamp" data-tone="warn" title={`${f.name} · ${f.reason}`}>
             <span className="ui-dot" data-tone="warn" aria-hidden="true" />
-            {f.name} · {f.reason}
+            <span className="ui-stamp-text">{f.name} · {f.reason}</span>
           </span>
         ))}
       </div>
-      <span className="ui-hint">Chu kỳ 30 giây</span>
     </section>
   );
 }

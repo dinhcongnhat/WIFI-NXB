@@ -344,44 +344,42 @@ export default function UnifiNetworksPage() {
       />
 
       {/* Tabs */}
-      <div className="flex gap-4 mb-6">
+      <div className="ui-pill-tabs mb-5" role="tablist" aria-label="Phân mục mạng UniFi">
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "networks"}
           onClick={() => setActiveTab("networks")}
-          className={`px-4 py-2 rounded-lg font-medium transition-colors ${
-            activeTab === "networks"
-              ? "bg-blue-600 text-white"
-              : "bg-white text-slate-600 hover:bg-slate-100"
-          }`}
+          className={activeTab === "networks" ? "is-active" : undefined}
         >
-          Networks
+          Mạng
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "usergroups"}
           onClick={() => setActiveTab("usergroups")}
-          className={`px-4 py-2 rounded-lg font-medium transition-colors ${
-            activeTab === "usergroups"
-              ? "bg-blue-600 text-white"
-              : "bg-white text-slate-600 hover:bg-slate-100"
-          }`}
+          className={activeTab === "usergroups" ? "is-active" : undefined}
         >
-          User Groups
+          Nhóm người dùng
         </button>
       </div>
 
       {activeTab === "networks" ? (
         <>
           {/* Stats */}
-          <div className="grid grid-cols-4 gap-4 mb-6">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 mb-6">
             <div className="bg-white rounded-xl border border-slate-200 p-4 text-center">
               <p className="text-2xl font-bold text-slate-900">
                 {networks.length}
               </p>
-              <p className="text-xs text-slate-500">Tổng Networks</p>
+              <p className="text-xs text-slate-500">Tổng mạng</p>
             </div>
             <div className="bg-white rounded-xl border border-green-200 p-4 text-center">
               <p className="text-2xl font-bold text-green-600">
                 {networks.filter((n) => n.enabled).length}
               </p>
-              <p className="text-xs text-slate-500">Active</p>
+              <p className="text-xs text-slate-500">Đang bật</p>
             </div>
             <div className="bg-white rounded-xl border border-slate-200 p-4 text-center">
               <p className="text-2xl font-bold text-slate-900">
@@ -393,7 +391,7 @@ export default function UnifiNetworksPage() {
               <p className="text-2xl font-bold text-slate-900">
                 {networks.reduce((sum, n) => sum + (n.numStations || 0), 0)}
               </p>
-              <p className="text-xs text-slate-500">Connected Devices</p>
+              <p className="text-xs text-slate-500">Thiết bị kết nối</p>
             </div>
           </div>
 
@@ -402,14 +400,14 @@ export default function UnifiNetworksPage() {
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h2 className="text-lg font-semibold text-slate-900">
-                  Network Topology
+                  Sơ đồ mạng
                 </h2>
                 <p className="text-sm text-slate-500">
                   Sơ đồ kết nối lấy trực tiếp từ UniFi Controller
                 </p>
               </div>
               <span className="inline-flex items-center px-2.5 py-1 text-xs font-medium rounded-full bg-blue-50 text-blue-700">
-                {topology?.nodes.length || 0} nodes
+                {topology?.nodes.length || 0} nút
               </span>
             </div>
 
@@ -433,7 +431,7 @@ export default function UnifiNetworksPage() {
                 </p>
               </div>
               <div className="rounded-lg border border-slate-200 bg-white p-3">
-                <p className="text-xs text-slate-500">Networks</p>
+                <p className="text-xs text-slate-500">Mạng</p>
                 <p className="text-xl font-semibold text-slate-900">
                   {topology?.summary.networks || 0}
                 </p>
@@ -507,11 +505,11 @@ export default function UnifiNetworksPage() {
                     : "border-slate-300 opacity-75"
                 }`}
               >
-                <div className="p-5">
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-4">
+                <div className="p-4 sm:p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3 sm:gap-4">
                       <div
-                        className={`w-12 h-12 rounded-xl flex items-center justify-center ${
+                        className={`w-12 h-12 shrink-0 rounded-xl flex items-center justify-center ${
                           network.enabled ? "bg-blue-100" : "bg-slate-100"
                         }`}
                       >
@@ -523,9 +521,9 @@ export default function UnifiNetworksPage() {
                           {getPurposeIcon(network.purpose)}
                         </div>
                       </div>
-                      <div>
-                        <div className="flex items-center gap-3">
-                          <h3 className="text-lg font-semibold text-slate-900">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                          <h3 className="text-lg font-semibold text-slate-900 break-words">
                             {network.name}
                           </h3>
                           <span
@@ -546,7 +544,7 @@ export default function UnifiNetworksPage() {
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-4 mt-1 text-sm text-slate-500">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-sm text-slate-500">
                           {network.ipSubnet && (
                             <span className="font-mono">
                               {network.ipSubnet}
@@ -554,7 +552,7 @@ export default function UnifiNetworksPage() {
                           )}
                           {network.dhcpdEnabled && (
                             <span className="flex items-center gap-1">
-                              <Zap className="w-4 h-4" />
+                              <Zap className="w-4 h-4 shrink-0" />
                               DHCP: {network.dhcpdStart} - {network.dhcpdStop}
                             </span>
                           )}
@@ -562,7 +560,7 @@ export default function UnifiNetworksPage() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2 sm:gap-3 ml-auto">
                       <button
                         onClick={() => openEditModal(network)}
                         className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors"
@@ -586,9 +584,9 @@ export default function UnifiNetworksPage() {
             <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
               <Network className="w-16 h-16 text-slate-300 mx-auto mb-4" />
               <h3 className="text-lg font-medium text-slate-700 mb-2">
-                Không có network nào
+                Chưa có mạng nào
               </h3>
-              <p className="text-slate-500 mb-4">Tạo network mới để bắt đầu</p>
+              <p className="text-slate-500 mb-4">Tạo mạng mới để bắt đầu</p>
               <button
                 onClick={() => setCreateModal(true)}
                 className="ui-btn ui-btn-primary"
@@ -602,63 +600,65 @@ export default function UnifiNetworksPage() {
         <>
           {/* User Groups */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-            <table className="w-full">
-              <thead>
-                <tr className="bg-slate-50">
-                  <th className="text-left px-5 py-3 text-xs font-semibold text-slate-500 uppercase">
-                    Name
-                  </th>
-                  <th className="text-left px-5 py-3 text-xs font-semibold text-slate-500 uppercase">
-                    Download
-                  </th>
-                  <th className="text-left px-5 py-3 text-xs font-semibold text-slate-500 uppercase">
-                    Upload
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {userGroups.map((group) => (
-                  <tr
-                    key={group._id}
-                    className="hover:bg-slate-50 transition-colors"
-                  >
-                    <td className="px-5 py-4">
-                      <span className="font-medium text-slate-900">
-                        {group.name}
-                      </span>
-                    </td>
-                    <td className="px-5 py-4">
-                      {group.bandwidthPolicyDown ? (
-                        <span className="text-slate-700">
-                          {group.bandwidthPolicyDown} Kbps
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">Unlimited</span>
-                      )}
-                    </td>
-                    <td className="px-5 py-4">
-                      {group.bandwidthPolicyUp ? (
-                        <span className="text-slate-700">
-                          {group.bandwidthPolicyUp} Kbps
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">Unlimited</span>
-                      )}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="bg-slate-50">
+                    <th className="text-left px-5 py-3 text-xs font-semibold text-slate-500 uppercase">
+                      Name
+                    </th>
+                    <th className="text-left px-5 py-3 text-xs font-semibold text-slate-500 uppercase">
+                      Download
+                    </th>
+                    <th className="text-left px-5 py-3 text-xs font-semibold text-slate-500 uppercase">
+                      Upload
+                    </th>
                   </tr>
-                ))}
-                {userGroups.length === 0 && (
-                  <tr>
-                    <td
-                      colSpan={3}
-                      className="px-5 py-8 text-center text-slate-400"
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {userGroups.map((group) => (
+                    <tr
+                      key={group._id}
+                      className="hover:bg-slate-50 transition-colors"
                     >
-                      Không có user group nào
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+                      <td className="px-5 py-4">
+                        <span className="font-medium text-slate-900">
+                          {group.name}
+                        </span>
+                      </td>
+                      <td className="px-5 py-4">
+                        {group.bandwidthPolicyDown ? (
+                          <span className="text-slate-700">
+                            {group.bandwidthPolicyDown} Kbps
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Unlimited</span>
+                        )}
+                      </td>
+                      <td className="px-5 py-4">
+                        {group.bandwidthPolicyUp ? (
+                          <span className="text-slate-700">
+                            {group.bandwidthPolicyUp} Kbps
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Unlimited</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {userGroups.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={3}
+                        className="px-5 py-8 text-center text-slate-400"
+                      >
+                        Không có user group nào
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
       )}

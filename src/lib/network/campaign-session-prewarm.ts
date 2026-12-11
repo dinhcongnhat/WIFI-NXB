@@ -5,6 +5,7 @@ import {campaignResetEpoch,campaignResetKey} from './campaign-reset-policy';
 import {readSessionPolicyConfig,sessionPolicyKey,workSessionDeadline,nativeGrantMinutes} from './campaign-session-policy';
 import {parseGuestSession,saveGuestSession,sessionKey,withGuestLease,verifyNativeDeadline,assertNativeGrantBudget,type CampaignGuestSession,type SessionController} from './campaign-sessions';
 import {readDeviceExemption} from './unifi-exempt-store';
+import {assertManagedMeetingAdmission} from '@/lib/attendance/meeting-admission';
 /** Constructed only from a pinned AP snapshot by the backend worker, never from a portal request. */
 export interface VerifiedGuestAp {verified:true;checkedAt:number;connectionId:string;site:string;apMac:string;wlanId:string;ssid:string}
 export type PrewarmResult={status:'queued';deadline:number}|{status:'pending'|'ineligible'};
@@ -18,6 +19,8 @@ export async function prewarmTimedGuest(expected:CampaignGuestSession,target:Ver
   const record=await prisma.systemSetting.findUnique({where:{key}});if(!record)return {status:'ineligible'} as const;
   const current=parseGuestSession(record.value);if(!eligible(current)||Date.now()-target.checkedAt>45000)return {status:'ineligible'} as const;
   if(await readDeviceExemption(current))return {status:'ineligible'} as const;
+  // Meeting grants are prewarmed only for a still-admitted device on a target AP of the live meeting (F-8339141fbf).
+  if(current.campaignId.startsWith('meeting_')&&!await assertManagedMeetingAdmission({campaignId:current.campaignId,site:current.site,ssid:current.ssid,mac:current.mac,apMac:target.apMac}).catch(()=>false))return {status:'ineligible'} as const;
   const policy=readSessionPolicyConfig((await prisma.systemSetting.findUnique({where:{key:sessionPolicyKey(current.campaignId)}}))?.value);
   const deadline=Math.min(current.expiresAt,workSessionDeadline(current,policy),campaignEnd.getTime());if(!Number.isFinite(deadline)||nativeGrantMinutes(nativeWorkSessionDeadline(current,deadline,campaignEnd.getTime()),Date.now())<1)return {status:'ineligible'} as const;
   const epoch=await campaignResetEpoch(prisma,current.campaignId,current.mac),reset=await prisma.systemSetting.findUnique({where:{key:campaignResetKey(current.campaignId)}});

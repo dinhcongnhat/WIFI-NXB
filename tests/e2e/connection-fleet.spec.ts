@@ -10,7 +10,7 @@ test('MikroTik inventory keeps fleet roles and SwOS metadata while preserving en
   });
   await page.route('**/api/**', async route => {
     const req = route.request(), path = new URL(req.url()).pathname;
-    if (path === '/api/auth/me') return route.fulfill({ json: { success: true, data: { id: 'admin', username: 'admin', role: 'ADMIN' } } });
+    if (path === '/api/auth/me') return route.fulfill({ json: { success: true, data: { id: 'admin', username: 'admin', role: 'SUPERADMIN' } } });
     if (path === '/api/network/connections') {
       if (req.method() === 'POST') {
         expect(req.headers().authorization).toBeTruthy();

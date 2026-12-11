@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
     attendanceSession: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), count: vi.fn() },
     attendanceRegistration: { create: vi.fn(), update: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn() },
     template: { findUnique: vi.fn(), findFirst: vi.fn(), delete: vi.fn() },
-    campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
+    campaign: { findFirst: vi.fn(), findUnique: vi.fn(), count: vi.fn() },
     attendanceLog: { create: vi.fn() }, attendanceInterval: { create: vi.fn(), update: vi.fn() }, attendanceUnregisteredClient: { deleteMany: vi.fn() },
     wifiUser: { upsert: vi.fn() }, log: { create: vi.fn() }, $transaction: vi.fn(), $executeRaw: vi.fn(),
   },
@@ -46,12 +46,13 @@ beforeEach(() => {
   mocks.db.systemSetting={findUnique:vi.fn(async()=>null),findMany:vi.fn(async()=>[]),upsert:vi.fn(async()=>({}))};
   mocks.watched.mockReset();
   mocks.auth.mockReturnValue({ id: 'admin', username: 'admin' });
-  mocks.db.admin.findUnique.mockResolvedValue({id:'admin',username:'admin',role:'ADMIN',disabled:false});
+  mocks.db.admin.findUnique.mockResolvedValue({id:'admin',username:'admin',role:'SUPERADMIN',disabled:false});
   mocks.db.attendanceSession.findMany.mockResolvedValue([]);
   mocks.db.attendanceRegistration.findMany.mockResolvedValue([]);
   mocks.db.attendanceSession.findFirst.mockResolvedValue(null);
   mocks.db.attendanceSession.findUnique.mockResolvedValue(session);
   mocks.db.campaign.findFirst.mockResolvedValue(null);
+  mocks.db.campaign.count.mockResolvedValue(0);
   mocks.db.campaign.findUnique.mockResolvedValue({ id: 'campaign', template: template('campaign') });
   mocks.db.template.findUnique.mockImplementation(async ({ where }: any) => template(where.id));
   mocks.db.attendanceSession.count.mockResolvedValue(0);
@@ -62,10 +63,14 @@ beforeEach(() => {
   mocks.db.$transaction.mockImplementation(async (fn: any) => fn(mocks.db));
 });
 afterEach(()=>vi.unstubAllEnvs());
+// Attendance needs a verified network (security audit F-c1aba02a01): a UniFi site the controller agrees with.
+const verified=(url:string)=>{
+  mocks.inspect.mockImplementation(async(context:any)=>{const {resolvePortalRuntime}=await import('@/lib/attendance/runtime');return {liveVerified:false,campaign:{id:(await resolvePortalRuntime(mocks.db as any,context)).campaign?.id},connectionId:'test-controller',resolvedApMac:context.apMac};});
+  return req(url.replace('/api/portal?','/api/portal?unifiSite=default&'));
+};
 describe('attendance/public route safety', () => {
   it('rejects forged immediate video completion before a server-started published wait',async()=>{
-    mocks.db.attendanceSession.findMany.mockResolvedValue([{...session,templateId:'video'}]);
-    mocks.db.template.findUnique.mockResolvedValue(template('video','video_gate'));
+    mocks.db.campaign.findFirst.mockResolvedValue({id:'video-campaign',template:template('video','video_gate')});
     const data=(await(await portal(req('/api/portal?ssid=Office&mac=aa'))).json()).data;
     const response=await complete(req('/api/video-complete',{portalSessionId:data.portalSessionId,mac:'aa'}));
     expect(response.status).toBe(409);
@@ -74,12 +79,12 @@ describe('attendance/public route safety', () => {
   it('guest attendance skip authorizes only attendance and still requires the published video',async()=>{
     mocks.db.attendanceSession.findMany.mockResolvedValue([session]);
     mocks.db.template.findUnique.mockResolvedValue({...template('direct'),publishedRevision:{id:'rev-direct',layoutJson:{elements:[{type:'video_gate',enabled:true},{type:'attendance_gate',enabled:true}]}}});
-    const data=(await(await portal(req('/api/portal?ssid=Office&mac=02:11:22:33:44:55'))).json()).data;
+    const unverified=(await(await portal(req('/api/portal?ssid=Office&mac=02:11:22:33:44:55'))).json()).data;
+    expect(unverified.attendanceSession).toBeNull();
+    expect((await skipAttendance(req('/api/attendance/portal/skip',{portalSessionId:unverified.portalSessionId,mac:'02:11:22:33:44:55',ssid:'Office'}))).status).toBe(400);
+    const data=(await(await portal(verified('/api/portal?ssid=Office&mac=02:11:22:33:44:55'))).json()).data;
+    expect(data.attendanceSession?.id).toBe('meeting');
     expect((await skipAttendance(req('/api/attendance/portal/skip',{portalSessionId:data.portalSessionId,mac:'02:11:22:33:44:55',ssid:'Office'}))).status).toBe(200);
-    const connection=()=>connect(req(`/api/connect?ssid=Office&mac=02:11:22:33:44:55&portalSessionId=${encodeURIComponent(data.portalSessionId)}&trial=http://192.168.1.1/login`));
-    expect((await connection()).status).toBe(403);
-    mocks.watched.mockResolvedValue(true);
-    expect((await connection()).status).toBe(302);
     expect(mocks.db.attendanceRegistration.create).not.toHaveBeenCalled();
     expect(mocks.db.attendanceLog.create).not.toHaveBeenCalled();
     expect(mocks.setWatched).not.toHaveBeenCalled();
@@ -94,8 +99,8 @@ describe('attendance/public route safety', () => {
     mocks.db.attendanceSession.findFirst.mockResolvedValue(session);
     mocks.db.attendanceSession.findMany.mockResolvedValue([session]);
     mocks.db.campaign.findFirst.mockResolvedValue({ id: 'campaign', template: template('campaign') });
-    const first = (await (await portal(req('/api/portal?ssid=Office&mac=AA'))).json()).data;
-    const second = (await (await portal(req('/api/portal?ssid=Office&mac=aa'))).json()).data;
+    const first = (await (await portal(verified('/api/portal?ssid=Office&mac=AA'))).json()).data;
+    const second = (await (await portal(verified('/api/portal?ssid=Office&mac=aa'))).json()).data;
     expect(first.templateId).toBe('direct');
     expect(first.publishedRevisionId).toBe('rev-direct');
     expect(first.portalSessionId).toBeTruthy();
@@ -139,6 +144,11 @@ describe('attendance/public route safety', () => {
     mocks.db.template.findUnique.mockResolvedValue({ ...template('direct'), publishedRevision: null });
     expect((await update(req('/api/attendance/sessions/meeting', { status: 'ACTIVE' }), { params: Promise.resolve({ id: 'meeting' }) })).status).toBe(400);
   });
+  it('blocks deleting a template a campaign still uses instead of cascading the campaign away', async () => {
+    mocks.db.campaign.count.mockResolvedValue(1);
+    expect((await deleteTemplate(req('/api/templates/direct'), { params: Promise.resolve({ id: 'direct' }) })).status).toBe(409);
+    expect(mocks.db.template.delete).not.toHaveBeenCalled();
+  });
   it('blocks deleting a directly referenced template', async () => {
     mocks.db.attendanceSession.count.mockResolvedValue(1);
     expect((await deleteTemplate(req('/api/templates/direct'), { params: Promise.resolve({ id: 'direct' }) })).status).toBe(409);
@@ -169,18 +179,15 @@ describe('attendance/public route safety', () => {
     expect(payload.data[0].displayName).toBe('Nguyễn Văn A');
   });
   it('refuses an activation on a template whose only video settings are draft settings', async () => {
-    const video = { ...template('draft-video'), layoutJson: { elements: [{ type: 'video_gate', enabled: true }] } };
-    mocks.db.attendanceSession.findMany.mockResolvedValue([{ ...session, templateId: video.id }]);
-    mocks.db.template.findUnique.mockResolvedValue(video);
-    mocks.db.attendanceRegistration.findFirst.mockResolvedValue({ id: 'registered' });
+    const video = { ...template('draft-video', 'banner'), layoutJson: { elements: [{ type: 'video_gate', enabled: true }] } };
+    mocks.db.campaign.findFirst.mockResolvedValue({ id: 'draft-video-campaign', template: video });
     const data = (await (await portal(req('/api/portal?ssid=Office&mac=aa'))).json()).data;
     const response = await login(req('/api/login', { ssid: 'Office', mac: 'aa', portalSessionId: data.portalSessionId, trial: 'http://192.168.1.1/login' }));
     expect(response.status).toBe(200);
     expect(mocks.watched).not.toHaveBeenCalled();
   });
   it('completes the published video using the issued portal token and permits the same token on connect', async () => {
-    mocks.db.attendanceSession.findMany.mockResolvedValue([{ ...session, templateId: 'video' }]);
-    mocks.db.template.findUnique.mockResolvedValue(template('video', 'video_gate'));
+    mocks.db.campaign.findFirst.mockResolvedValue({ id: 'video-campaign', template: template('video', 'video_gate') });
     const data = (await (await portal(req('/api/portal?ssid=Office&mac=AA'))).json()).data;
     const body={portalSessionId:data.portalSessionId,mac:'aa'};
     expect((await startVideo(req('/api/video-start',body))).status).toBe(200);
@@ -267,7 +274,7 @@ describe('attendance/public route safety', () => {
     expect((await connect(req(`/api/connect?mac=aa&portalSessionId=${encodeURIComponent(data.portalSessionId)}&trial=http://192.168.1.1/login`))).status).toBe(403);
     expect((await submit(req('/api/attendance/portal/submit', { sessionId: 'meeting', ssid: 'Office', mac: 'aa', answers: { old: 'Visitor' } }))).status).toBe(400);
   });
-  it('signs and returns the requested device, and only that device visible gates apply', async () => {
+  it('signs and returns the requested device, and a gate visible on any variant applies to every device', async () => {
     const deviceTemplate = template('devices');
     const variant = (enabled: boolean, hidden = false) => ({ flow: { videoGate: { hidden, element: { type: 'video_gate', enabled } } }, sections: [] });
     deviceTemplate.publishedRevision.layoutJson = { schemaVersion: 2, variants: { mobile: variant(false), tablet: variant(true, true), desktop: variant(true) } } as any;
@@ -277,12 +284,15 @@ describe('attendance/public route safety', () => {
     const tablet = (await (await portal(req('/api/portal?ssid=Office&mac=aa&device=tablet'))).json()).data;
     expect(desktop.params.device).toBe('desktop');
     expect(desktop.portalSessionId).not.toBe(mobile.portalSessionId);
-    expect((await complete(req('/api/video-complete', { portalSessionId: mobile.portalSessionId, mac: 'aa' }))).status).toBe(400);
-    expect((await complete(req('/api/video-complete', { portalSessionId: tablet.portalSessionId, mac: 'aa' }))).status).toBe(400);
-    expect((await complete(req('/api/video-complete', { portalSessionId: desktop.portalSessionId, mac: 'aa' }))).status).toBe(409);
-    expect((await connect(req(`/api/connect?mac=aa&portalSessionId=${encodeURIComponent(mobile.portalSessionId)}&trial=http://192.168.1.1/login`))).status).toBe(302);
-    expect((await connect(req(`/api/connect?mac=aa&portalSessionId=${encodeURIComponent(tablet.portalSessionId)}&trial=http://192.168.1.1/login`))).status).toBe(302);
-    expect((await connect(req(`/api/connect?mac=aa&portalSessionId=${encodeURIComponent(desktop.portalSessionId)}&trial=http://192.168.1.1/login`))).status).toBe(403);
+    for (const data of [mobile, tablet, desktop]) {
+      expect((await complete(req('/api/video-complete', { portalSessionId: data.portalSessionId, mac: 'aa' }))).status).toBe(409);
+      expect((await connect(req(`/api/connect?mac=aa&portalSessionId=${encodeURIComponent(data.portalSessionId)}&trial=http://192.168.1.1/login`))).status).toBe(403);
+    }
+    const ungated = template('ungated');
+    ungated.publishedRevision.layoutJson = { schemaVersion: 2, variants: { mobile: variant(false), tablet: variant(true, true), desktop: variant(false) } } as any;
+    mocks.db.campaign.findFirst.mockResolvedValue({ id: 'ungated', template: ungated });
+    const open = (await (await portal(req('/api/portal?ssid=Office&mac=aa&device=desktop'))).json()).data;
+    expect((await connect(req(`/api/connect?mac=aa&portalSessionId=${encodeURIComponent(open.portalSessionId)}&trial=http://192.168.1.1/login`))).status).toBe(302);
   });
   it('rejects invalid public device selectors and attempts to change a signed device', async () => {
     expect((await portal(req('/api/portal?ssid=Office&mac=aa&device=television'))).status).toBe(400);
@@ -469,4 +479,22 @@ describe('signed attendance submissions',()=>{
   expect(mocks.db.attendanceRegistration.create).not.toHaveBeenCalled();
  });
  it('protects guest skip against a rejected network source',async()=>{const b=await body();const {CampaignHotspotError}=await import('@/lib/network/campaign-hotspot-policy');mocks.source.mockRejectedValue(new CampaignHotspotError('Source rejected',403));expect((await skipAttendance(req('/api/attendance/portal/skip',b))).status).toBe(403);expect(mocks.skipStore.size).toBe(0);});
+  it('never resolves meetings, registrations or gateway SSIDs for an unverified portal request (F-c1aba02a01)', async () => {
+    mocks.db.attendanceSession.findMany.mockResolvedValue([session]);
+    mocks.db.attendanceRegistration.findFirst.mockResolvedValue({ id: 'registered', status: 'PRESENT' });
+    const data = (await (await portal(req('/api/portal?ssid=Office&mac=02:11:22:33:44:55'))).json()).data;
+    expect(data.attendanceSession).toBeNull();
+    expect(data.isAlreadyRegistered).toBe(false);
+    expect(mocks.source).toHaveBeenCalled();
+    expect((await submit(req('/api/attendance/portal/submit', { portalSessionId: data.portalSessionId, mac: '02:11:22:33:44:55', answers: { old: 'Visitor' } }))).status).toBe(400);
+    vi.stubEnv('HOTSPOT_GATEWAY_NETWORKS', '192.168.8.0/22=hs-meeting=Office');
+    expect((await portal(req('/api/portal?ssid=Office&mac=02:11:22:33:44:55'))).status).toBe(403);
+  });
+  it('serves only published revisions for an explicit templateId (F-9bb80094f9, F-770f449ed0)', async () => {
+    mocks.db.template.findFirst.mockResolvedValue(null);
+    const data = (await (await portal(req('/api/portal?templateId=draft-only'))).json()).data;
+    expect(data.templateId).toBeNull();
+    expect(JSON.stringify(data.layout)).not.toContain('"draft"');
+    for (const call of mocks.db.template.findFirst.mock.calls) expect(call[0].where).toMatchObject({ status: 'published', publishedRevisionId: { not: null } });
+  });
 });

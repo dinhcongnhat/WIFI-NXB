@@ -6,6 +6,8 @@ import {normalizeMac,validMac,CampaignHotspotError} from './campaign-hotspot-pol
  * reads are spent on it until the worker sees the MAC associated again (or the
  * consent deadline passes). The returning visitor does not click again. */
 export const ASSOCIATION_RETRY_LIMIT=8;
+/** A lease/identity mismatch that persists this many tries is a denial, not a transient (F-a0e47fc235). */
+export const DHCP_RETRY_LIMIT=6;
 export const DEVICE_AWAY='DEVICE_AWAY';
 export type GrantState='accepted'|'resolving'|'granting'|'confirming'|'ready'|'retryable'|'expired'|'denied';
 export interface GrantContext {mac:string;ssid:string;apMac:string;unifiSite:string;campaignId:string;resetEpoch?:string;device:string;attendanceSessionId:string;templateId:string;revisionId:string}
@@ -59,7 +61,7 @@ export async function processPortalGrantAttempt(db:Db,id:string,deps:GrantProces
   timings.outcome='ready';await update({state:'ready',redirectUrl:result.redirect,errorCode:null,leaseUntil:null});
  }catch(error){
   if((error as any)?.attemptCode==='ATTEMPT_LEASE_LOST')return;
-  const diagnostic=String((error as any)?.diagnosticCode||''),dhcpTransient=/^DHCP_/.test(diagnostic);
+  const diagnostic=String((error as any)?.diagnosticCode||''),dhcpTransient=/^DHCP_/.test(diagnostic)&&(diagnostic==='DHCP_UNAVAILABLE'||row.retries+1<DHCP_RETRY_LIMIT);
   const status=Number((error as any)?.status),policyChanged=(error as any)?.constructor?.name==='GuestPortalChangedError',denied=policyChanged||status>=400&&status<500&&status!==408&&status!==409&&status!==429&&!dhcpTransient;
   const code=diagnostic|| (policyChanged?'PORTAL_SESSION_REFRESH':status===403?'SOURCE_OR_POLICY_CHANGED':status===409?'ASSOCIATION_PENDING':status===408?'AP_TIMEOUT':'GRANT_UNAVAILABLE');
   const departed=!denied&&code==='ASSOCIATION_PENDING'&&row.retries+1>=ASSOCIATION_RETRY_LIMIT;

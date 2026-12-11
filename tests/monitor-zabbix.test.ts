@@ -204,6 +204,32 @@ describe("Zabbix 7 transport", () => {
   });
 });
 
+describe("provision cache", () => {
+  it("reuses a provisioned host while the metric set is unchanged and reconciles when it changes", async () => {
+    const methods: string[] = [];
+    const transport = vi.fn(async (_url: any, request: any) => {
+      const { method } = JSON.parse(request.body);
+      methods.push(method);
+      if (method === "hostgroup.get" || method === "templategroup.get") return reply([{ groupid: "1" }]);
+      if (method === "template.get") return reply([{ templateid: "2" }]);
+      if (method === "host.get") return reply([{ hostid: "3", status: "0" }]);
+      if (method === "item.get") return reply([{ itemid: "9", key_: "available" }]);
+      return reply([]);
+    });
+    const client = new ZabbixClient("http://local", "token", transport as any);
+    await client.provision("ap1", "AP", { available: 1 });
+    const first = methods.length;
+    await client.provision("ap1", "AP", { available: 0 });
+    expect(methods.length).toBe(first);
+    await client.provision("ap1", "AP", { available: 1, "cpu.percent": 3 });
+    expect(methods.length).toBeGreaterThan(first);
+    client.forget("ap1");
+    const before = methods.length;
+    await client.provision("ap1", "AP", { available: 1, "cpu.percent": 3 });
+    expect(methods.length).toBeGreaterThan(before);
+  });
+});
+
 describe("host Agent2 automatic onboarding", () => {
   it("creates active host template, transforms idle into used CPU, and retains actual item mapping", async () => {
     const created: any[] = [],
@@ -394,7 +420,7 @@ describe('operational triggers',()=>{
   const keys=['dhcp.free.percent','dhcp.conflicts.count','uplink.mbps','tls.remaining.days','tls.check.failed','worker.age.seconds','worker.heartbeat.missing','worker.failed.count','worker.blocked.count'];
   await client.ensureTriggers('1','test',keys.map(key=>({key_:key,itemid:key,name:key,value_type:'0'})));
   expect(triggers.some(t=>t.expression.includes('/dhcp.free.percent')&&t.expression.includes('<20'))).toBe(true);
-  expect(triggers.some(t=>t.expression.includes('/dhcp.conflicts.count')&&t.expression.includes('>0'))).toBe(true);
+  expect(triggers.some(t=>t.expression.includes('/dhcp.conflicts.count')&&t.expression.includes('>=5'))).toBe(true);
   expect(triggers.some(t=>t.expression.includes('/uplink.mbps')&&t.expression.includes('<1000'))).toBe(true);
   expect(triggers.some(t=>t.expression.includes('/tls.remaining.days')&&t.expression.includes('<30'))).toBe(true);
   expect(triggers.some(t=>t.expression.includes('/worker.age.seconds')&&t.expression.includes('>120'))).toBe(true);

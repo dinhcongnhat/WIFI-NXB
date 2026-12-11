@@ -23,3 +23,15 @@ it('preserves an administrator block while removing only its native guest grant'
 it('never saves revoked state without valid native readback',async()=>{client.siteRequest.mockResolvedValue({data:[{mac:scope.mac}]});expect(await run()).toMatchObject({pending:1,revoked:0,failed:1});expect(m.rows.get(sessionKey(scope)).value.state).toBe('active');});
 it('limits native mutations to four and eventually clears the entire meeting queue',async()=>{for(let i=0;i<9;i++){const s={...scope,mac:`aa:bb:cc:dd:ee:0${i}`};m.rows.set(sessionKey(s),{value:s});grants.push({mac:s.mac,expired:false});}const first=await run();expect(first).toEqual({pending:6,revoked:4,failed:0});expect(client.unauthorizeGuest).toHaveBeenCalledTimes(4);await run();expect(await run()).toEqual({pending:0,revoked:2,failed:0});});
 it('keeps retrying remaining MACs fairly when one native grant refuses revocation',async()=>{for(let i=0;i<5;i++){const s={...scope,mac:`aa:bb:cc:dd:ee:0${i}`};m.rows.set(sessionKey(s),{value:s});grants.push({mac:s.mac,expired:false});}client.unauthorizeGuest.mockImplementation(async(mac:string)=>{if(mac.endsWith('00'))return false;grants=grants.filter(g=>g.mac!==mac);return true;});await run();await run();expect(await run()).toMatchObject({pending:1});expect(Array.from(m.rows.values()).filter(r=>r.value.state==='revoked')).toHaveLength(5);});
+it('F-8952fbf06e: purges the room APs, every AP advertising the meeting SSID, the grant AP and the AP the client roamed to',async()=>{
+ const devices=[
+  {type:'uap',mac:'AA:00:00:00:00:01',vap_table:[{essid:'WIFI PHÒNG HỌP',is_guest:true}]},
+  {type:'uap',mac:'aa:00:00:00:00:02',vap_table:[{essid:'NXBST-2026',is_guest:true}]},
+ ];
+ const stations=[{mac:scope.mac,ap_mac:'aa:00:00:00:00:03'}];
+ client.siteRequest.mockImplementation(async(path:string)=>({data:path==='stat/device'?devices:path==='stat/sta'?stations:grants}));
+ expect(await run()).toMatchObject({revoked:1});
+ const pending=client.clearGuestCache.mock.calls[0][1] as string[];
+ expect(pending).toEqual(expect.arrayContaining(['a4:f8:ff:32:b4:b7',scope.apMac,'aa:00:00:00:00:01','aa:00:00:00:00:03']));
+ expect(pending).not.toContain('aa:00:00:00:00:02');
+});

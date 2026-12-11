@@ -7,6 +7,7 @@ export const QUALITY_LABELS: Record<string, string> = {
   offline: 'Ngoại tuyến',
   connected: 'Đã kết nối',
   failed: 'Lỗi kết nối',
+  error: 'Lỗi kết nối',
   stale: 'Dữ liệu cũ',
   missing: 'Thiếu dữ liệu',
   unavailable: 'Tạm gián đoạn',
@@ -21,7 +22,7 @@ export const QUALITY_LABELS: Record<string, string> = {
 export function qualityTone(value?: string | null): Tone {
   if (!value) return 'neutral';
   if (['fresh', 'online', 'connected'].includes(value)) return 'ok';
-  if (['offline', 'unavailable', 'failed', 'source-unavailable'].includes(value)) return 'crit';
+  if (['offline', 'unavailable', 'failed', 'error', 'source-unavailable'].includes(value)) return 'crit';
   if (['stale', 'missing', 'degraded'].includes(value)) return 'warn';
   return 'neutral';
 }

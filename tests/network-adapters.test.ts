@@ -86,3 +86,27 @@ describe('legacy RouterOS supplied ID boundaries',()=>{
   expect(fetch).not.toHaveBeenCalled();
  });
 });
+describe('audit 2026-12-11 UniFi session hardening',()=>{
+ it('F-53ff91b0fc: an API-key 401 fails once instead of recursing through login',async()=>{
+  const fetch=vi.fn().mockImplementation(async()=>json({message:'Unauthorized'},401));vi.stubGlobal('fetch',fetch);
+  const client=new UnifiClient({controllerUrl:'https://controller.test',apiKey:'revoked-key',site:'site-uuid'});
+  await expect(client.login()).rejects.toThrow();
+  expect(fetch.mock.calls.length).toBeLessThanOrEqual(2);
+ });
+ it('F-8dea80c8fb: remote logout never re-logs in on a 401',async()=>{
+  const fetch=vi.fn().mockImplementation(async()=>json({meta:{rc:'error',msg:'api.err.LoginRequired'}},401));vi.stubGlobal('fetch',fetch);
+  const client=new UnifiClient({controllerUrl:'https://controller.test',username:'u',password:'p'});
+  await client.logout(true);
+  expect(fetch.mock.calls.every(([url])=>String(url).includes('/logout'))).toBe(true);
+ });
+ it('F-4c363005b3: a cached session is not reused with a different password',async()=>{
+  const fetch=vi.fn().mockImplementation(async(url:string)=>String(url).includes('/login')?new Response(JSON.stringify({meta:{rc:'ok'},data:[]}),{status:200,headers:{'Content-Type':'application/json','set-cookie':'unifises=abc; Path=/'}}):json({meta:{rc:'ok'},data:[]}));vi.stubGlobal('fetch',fetch);
+  await new UnifiClient({controllerUrl:'https://controller.test',username:'u',password:'right',site:'default'}).login();
+  const logins=()=>fetch.mock.calls.filter(([url])=>String(url).includes('/login')).length;
+  const first=logins();
+  await new UnifiClient({controllerUrl:'https://controller.test',username:'u',password:'right',site:'default'}).login();
+  expect(logins()).toBe(first);
+  await new UnifiClient({controllerUrl:'https://controller.test',username:'u',password:'wrong',site:'default'}).login();
+  expect(logins()).toBeGreaterThan(first);
+ });
+});

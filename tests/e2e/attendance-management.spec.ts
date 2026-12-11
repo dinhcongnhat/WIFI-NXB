@@ -1,16 +1,17 @@
 import {test,expect,type Page} from '@playwright/test';
 import {DEFAULT_FORM_FIELDS} from '../../src/lib/attendance/constants';
+import { accountIdentity } from './support/accounts';
 function fixture(){
  const make=(id:string,name:string,status:string,startTime:string)=>({id,name,status,startTime,endTime:status==='ACTIVE'?'2099-10-29T03:00:00Z':startTime,createdAt:startTime,updatedAt:startTime,endedAt:status==='ENDED'?startTime:null,location:'Hội trường tầng 11',templateId:'template',templateName:'Mẫu hội nghị',effectiveTemplateId:'template',templateReadiness:{published:true,attendanceReady:true},campaignId:null,attendanceEnabled:true,manageRoomWifi:false,ssid:'Meeting',unifiSite:'default',wlanConfId:'ssid',targetApMacs:['aa:bb:cc:dd:ee:01'],targetAps:[{mac:'aa:bb:cc:dd:ee:01',name:'AP hội trường',status:'online'}],formSchema:DEFAULT_FORM_FIELDS,nameFieldKey:'fullname',idFieldKey:'fullname',dialogTitle:'Điểm danh',confirmButtonText:'Xác nhận',successMessage:'Đã điểm danh',warningThresholdMinutes:5,stats:{totalRegistered:1,presentCount:1,temporaryAbsentCount:0,alertAbsentCount:0,unknownCount:0,totalWarnings:0,unregisteredCount:0,syncHealth:'healthy',lastSyncTime:new Date().toISOString(),syncMessage:'Đã nhận dữ liệu từ UniFi Controller.'},registrations:[{id:'reg',sessionId:id,displayName:'Nguyễn Văn An',identityValue:'NV001',primaryMac:'aa:bb:cc:dd:ee:ff',currentApMac:'aa:bb:cc:dd:ee:01',status:'PRESENT',currentRssi:-54,formAnswers:{fullname:'Nguyễn Văn An',department:'Ban Biên tập'},totalPresentSeconds:1800,totalAbsentSeconds:0,totalUnknownSeconds:0,warningCount:0,firstSeenAt:startTime,lastSeenAt:new Date().toISOString(),createdAt:startTime,intervals:[{id:'interval',status:'PRESENT',joinedAt:startTime,leftAt:null}]}],logs:[{id:'log',message:'Đại biểu đã hoàn tất điểm danh.',createdAt:startTime,type:'REGISTER'}],unregisteredClients:[]});
  return [make('oct','Hội nghị giao ban tháng 10','ENDED','2026-10-20T01:00:00Z'),make('sep','Họp chuyên đề tháng 9','ENDED','2026-09-15T01:00:00Z'),make('live','Hội nghị đang diễn ra','ACTIVE','2026-10-28T01:00:00Z')];
 }
-async function setup(page:Page,role='ADMIN'){
+async function setup(page:Page,role='SUPERADMIN'){
  const sessions=fixture(),writes:any[]=[],reads:string[]=[],errors:string[]=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{localStorage.setItem('token',`audit.${btoa(JSON.stringify({exp:4102444800}))}.audit`);localStorage.setItem('username','audit');});
  await page.route('**/api/**',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname;reads.push(url.pathname+url.search);
-  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',role}}});
+  if(path==='/api/auth/me')return route.fulfill({json:{success:true,data:{id:'audit',username:'audit',...accountIdentity(role)}}});
   if(req.method()!=='GET'){
    const body=req.postData()?req.postDataJSON():{};writes.push({path,method:req.method(),body,headers:req.headers()});
    if(req.method()==='DELETE'){const index=sessions.findIndex(s=>path.endsWith(s.id));sessions.splice(index,1);return route.fulfill({json:{success:true}});}

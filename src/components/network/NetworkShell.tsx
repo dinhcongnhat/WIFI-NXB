@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -11,6 +11,12 @@ import {
   RefreshCw,
   Plus,
   Server,
+  Users,
+  Radio,
+  Cable,
+  Shield,
+  Globe,
+  SlidersHorizontal,
 } from "lucide-react";
 import type { Provider } from "@/lib/network/resources";
 import { networkFetch } from "./client";
@@ -127,16 +133,38 @@ export default function NetworkShell({
     router.push(`${pathname}?${q}`, { scroll: false });
     setError("");
   };
-  const links = [
-    ["", "Tổng quan", LayoutDashboard],
-    ["/manage", "Quản lý", Settings2],
-    ["/topology", "Sơ đồ mạng", Network],
-    ...(provider === "mikrotik"
-      ? [["/inventory", "Thiết bị MikroTik", Server]]
-      : [["/devices", "Thiết bị", Server]]),
-    ...(provider === "unifi" ? [["/exempt-devices", "Miễn xác thực", ShieldCheck]] : []),
-    ...(canAdmin ? [["/raw", "API nâng cao", Terminal]] : []),
-  ] as const;
+  const navRef = useRef<HTMLElement>(null);
+  const links = (
+    provider === "mikrotik"
+      ? [
+          ["", "Tổng quan", LayoutDashboard],
+          ["/topology", "Sơ đồ mạng", Network],
+          ...(canAdmin ? [["/inventory", "Thiết bị MikroTik", Server] as const] : []),
+          ["/interfaces", "Cổng mạng", Cable],
+          ["/ip", "IP & DHCP", Globe],
+          ["/firewall", "Tường lửa", Shield],
+          ["/hotspot", "Hotspot", Radio],
+          ["/queues", "Băng thông", SlidersHorizontal],
+          ["/manage", "Quản lý", Settings2],
+          ...(canAdmin ? [["/raw", "API nâng cao", Terminal] as const] : []),
+        ]
+      : [
+          ["", "Tổng quan", LayoutDashboard],
+          ["/topology", "Sơ đồ mạng", Network],
+          ["/devices", "Thiết bị", Server],
+          ["/clients", "Thiết bị khách", Users],
+          ["/ssids", "SSID / WiFi", Radio],
+          ["/networks", "Mạng LAN", Cable],
+          ["/firewall", "Tường lửa", Shield],
+          ["/exempt-devices", "Miễn xác thực", ShieldCheck],
+          ["/manage", "Quản lý", Settings2],
+          ...(canAdmin ? [["/raw", "API nâng cao", Terminal] as const] : []),
+        ]
+  ) as readonly (readonly [string, string, typeof LayoutDashboard])[];
+  useEffect(() => {
+    const activeEl = navRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    activeEl?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [pathname]);
   const linkHref = (suffix: string) => {
     const q = new URLSearchParams(params.toString());
     q.delete("add");
@@ -153,9 +181,9 @@ export default function NetworkShell({
     return `/admin/${provider}${suffix}?${q}`;
   };
   return (
-    <div className="network-shell space-y-5 text-sm text-slate-800">
-      <div className="network-scopebar flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
-        <div className="flex flex-wrap items-center gap-3">
+    <div className="network-shell space-y-4 text-sm text-slate-800">
+      <div className="network-scopebar flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-3">
+        <div className="network-scopebar-controls flex flex-wrap items-center gap-3">
           {!inventory && (
             <label className="text-xs font-medium text-slate-500">
               {provider === "unifi" ? "Controller" : "Thiết bị"}
@@ -163,7 +191,7 @@ export default function NetworkShell({
                 aria-label={provider === "unifi" ? "Controller" : "Router"}
                 value={fleet ? "fleet" : connectionId}
                 onChange={(e) => choose("connectionId", e.target.value)}
-                className="mt-1 block min-w-48 rounded-md border border-slate-300 bg-white p-2 text-sm text-slate-900"
+                className="mt-1 block min-w-44 rounded-md border border-slate-300 bg-white p-2 text-sm text-slate-900"
               >
                 {topology && (
                   <option value="fleet">
@@ -186,7 +214,7 @@ export default function NetworkShell({
                 aria-label="Site"
                 value={siteId}
                 onChange={(e) => choose("siteId", e.target.value)}
-                className="mt-1 block min-w-40 rounded-md border border-slate-300 bg-white p-2 text-sm text-slate-900"
+                className="mt-1 block min-w-36 rounded-md border border-slate-300 bg-white p-2 text-sm text-slate-900"
               >
                 <option value="">Chọn site</option>
                 {sites.map((s) => (
@@ -198,17 +226,21 @@ export default function NetworkShell({
             </label>
           )}
         </div>
-        <nav aria-label="Công cụ mạng" className="flex flex-wrap gap-1">
-          {links.map(([suffix, title, Icon]) => (
-            <Link
-              key={String(suffix)}
-              href={linkHref(String(suffix))}
-              className={`flex items-center gap-2 rounded-md px-3 py-2 text-xs ${pathname === `/admin/${provider}${suffix}` ? "bg-blue-50 text-blue-700" : "text-slate-600 hover:bg-slate-100"}`}
-            >
-              <Icon size={16} />
-              {String(title)}
-            </Link>
-          ))}
+        <nav ref={navRef} aria-label="Công cụ mạng" className="ui-pill-tabs">
+          {links.map(([suffix, title, Icon]) => {
+            const active = pathname === `/admin/${provider}${suffix}`;
+            return (
+              <Link
+                key={String(suffix)}
+                href={linkHref(String(suffix))}
+                aria-current={active ? "page" : undefined}
+                className={active ? "is-active" : undefined}
+              >
+                <Icon size={15} aria-hidden="true" />
+                {String(title)}
+              </Link>
+            );
+          })}
         </nav>
       </div>
       {(connectionError || error) && (

@@ -15,6 +15,12 @@ export function resolveSealedRequestSource(request:Request,env:Environment=proce
  return isIP(source)?source:null;
 }
 
+/** Fail closed in production: binding is on unless explicitly set to 'false' (F-435fe15a09). */
+export function portalSourceBindingEnabled(env:Environment=process.env):boolean{
+ const value=env.PORTAL_SOURCE_BINDING_ENABLED;
+ return value==='true'||(value===undefined&&env.NODE_ENV==='production');
+}
+
 /** Saved default only: request parameters cannot select another router or trigger legacy imports. */
 async function readPortalLeases():Promise<unknown>{
  const [{prisma},{decryptCredentials},{MikrotikClient}]=await Promise.all([import('@/lib/prisma'),import('./secrets'),import('@/lib/mikrotik')]);
@@ -28,7 +34,7 @@ async function readPortalLeases():Promise<unknown>{
 /** Recheck each discovery/grant request against current DHCP, including already-active clients. */
 export async function assertPortalRequestSource(request:Request,mac:string,options:{env?:Environment;readLeases?:()=>Promise<unknown>}={}):Promise<string|null>{
  const env=options.env??process.env;
- if(env.PORTAL_SOURCE_BINDING_ENABLED!=='true')return null;
+ if(!portalSourceBindingEnabled(env))return null;
  if(env.PORTAL_SOURCE_PRESERVED!=='true')throw failure(503);
  const source=resolveSealedRequestSource(request,env),normalized=normalizeMac(mac);
  if(!source||!validMac(normalized)||(parseInt(normalized.slice(0,2),16)&1)!==0)throw failure(403);
@@ -43,7 +49,7 @@ export async function assertPortalRequestSource(request:Request,mac:string,optio
 
 /** Worker identity readback uses the saved, already sealed peer; never forwarding headers. */
 export async function assertPortalLeaseSource(source:string|null,mac:string,options:{env?:Environment;readLeases?:()=>Promise<unknown>}={}):Promise<void>{
- const env=options.env??process.env;if(env.PORTAL_SOURCE_BINDING_ENABLED!=='true')return;
+ const env=options.env??process.env;if(!portalSourceBindingEnabled(env))return;
  if(env.PORTAL_SOURCE_PRESERVED!=='true'||!source||!isIP(source))throw failure(403);
  let leases:unknown;try{leases=await (options.readLeases??readPortalLeases)();}catch{throw failure(503,'DHCP_UNAVAILABLE');}
  if(!Array.isArray(leases)||leases.some(l=>!l||typeof l!=='object'))throw failure(503,'DHCP_UNAVAILABLE');

@@ -44,3 +44,13 @@ it('checks a prepared status with GET and never creates another consent POST',as
  await expect(connectPortalInline('https://wifi.nxbctqg.net/api/connect/status?attemptId=a1&portalSessionId=signed',new AbortController().signal,vi.fn())).resolves.toBe('https://stbook.vn/');
  expect(fetcher.mock.calls[0][1]?.method).toBe('GET');
 });
+it('keeps phone and the signed session out of the /api/connect URL (audit F-183fb264e2)',async()=>{
+ const fetcher=vi.fn((..._args:Parameters<typeof fetch>)=>Promise.resolve(new Response(''))).mockResolvedValueOnce(pending()).mockResolvedValueOnce(new Response(JSON.stringify({success:true,data:{authorized:true,redirectUrl:'https://stbook.vn/'}})));
+ vi.stubGlobal('fetch',fetcher);const outcome=connectPortalInline(url+'&phone=0912345678&portalSessionId=signed',new AbortController().signal,vi.fn());await vi.advanceTimersByTimeAsync(3000);
+ expect(await outcome).toBe('https://stbook.vn/');
+ for(const [endpoint,init] of fetcher.mock.calls){
+  expect(String(endpoint)).toBe('https://wifi.nxbctqg.net/api/connect');expect(init?.method).toBe('POST');
+  expect(JSON.parse(String(init?.body))).toMatchObject({phone:'0912345678',portalSessionId:'signed',mac:'aa:bb:cc:dd:ee:ff'});
+  expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json');
+ }
+});

@@ -1,8 +1,9 @@
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
-const m=vi.hoisted(()=>({rows:new Map<string,any>(),set:vi.fn(),eval:vi.fn(),save:vi.fn(),exempt:vi.fn()}));
+const m=vi.hoisted(()=>({admission:vi.fn(),rows:new Map<string,any>(),set:vi.fn(),eval:vi.fn(),save:vi.fn(),exempt:vi.fn()}));
 vi.mock('@/lib/prisma',()=>({prisma:{systemSetting:{findUnique:async({where}:any)=>m.rows.get(where.key)||null,upsert:m.save}}}));
 vi.mock('@/lib/redis',()=>({redis:{set:m.set,eval:m.eval}}));
 vi.mock('@/lib/network/unifi-exempt-store',()=>({readDeviceExemption:m.exempt}));
+vi.mock('@/lib/attendance/meeting-admission',()=>({assertManagedMeetingAdmission:m.admission}));
 import {prewarmTimedGuest} from '@/lib/network/campaign-session-prewarm';
 import {sessionKey} from '@/lib/network/campaign-sessions';
 import {campaignResetKey} from '@/lib/network/campaign-reset-policy';
@@ -28,3 +29,13 @@ it('leaves a newly approved exemption to its own policy worker',async()=>{m.exem
 it('retains an API timeout as pending rather than assuming delivery',async()=>{client.authorizeGuest.mockRejectedValue(Error('timeout'));expect(await warm()).toEqual({status:'pending'});});
 it('still fences Reset when an ambiguous API call throws',async()=>{client.authorizeGuest.mockImplementation(async()=>{m.rows.set(campaignResetKey(scope.campaignId),{value:{version:1,epoch:'new',resetAt:now}});throw Error('timeout')});expect(await warm()).toEqual({status:'ineligible'});expect(client.unauthorizeGuest).toHaveBeenCalledWith(scope.mac);});
 it.each([[],[{mac:scope.mac,expired:true,end:(now+100000)/1000}],[{mac:scope.mac,expired:false}],[{mac:scope.mac,expired:false,end:(now+100000)/1000},{mac:scope.mac,expired:false,end:(now+100000)/1000}]].map(data=>[data]))('does not confirm an absent or ambiguous native deadline: %j',async data=>{client.siteRequest.mockResolvedValue({data});expect(await warm()).toEqual({status:'pending'});});
+
+it('F-8339141fbf: never prewarms a meeting grant for a device that is no longer admitted or on a non-target AP',async()=>{
+ const meeting={...scope,campaignId:'meeting_m1'};m.rows.set(sessionKey(meeting),{value:structuredClone(meeting)});
+ m.admission.mockRejectedValue(Object.assign(Error('not admitted'),{status:403}));
+ expect(await prewarmTimedGuest(meeting,target(),client,new Date(now+86400000))).toEqual({status:'ineligible'});
+ expect(client.authorizeGuest).not.toHaveBeenCalled();
+ expect(m.admission).toHaveBeenCalledWith(expect.objectContaining({campaignId:'meeting_m1',apMac:target().apMac,mac:scope.mac}));
+ m.admission.mockResolvedValue(true);
+ expect(await prewarmTimedGuest(meeting,target(),client,new Date(now+86400000))).toMatchObject({status:'queued'});
+});

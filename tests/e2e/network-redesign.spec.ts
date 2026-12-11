@@ -24,7 +24,7 @@ const noParticles = "Lưu lượng trực tiếp: không có line đang chạy";
 async function setup(page: Page, graph: Graph = fixture, provider = "unifi") {
   const state = { feed: "fresh" as Feed, stamp: Date.now(), frozen: false, topologyReads: 0, trafficReads: 0 };
   await page.addInitScript(() => {
-    localStorage.setItem("token", `test.${btoa(JSON.stringify({ id: "qa", username: "qa", role: "VIEWER", exp: 4102444800 }))}.test`);
+    localStorage.setItem("token", `test.${btoa(JSON.stringify({ id: "qa", username: "qa", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"}, exp: 4102444800 }))}.test`);
     localStorage.setItem("username", "qa");
   });
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -41,7 +41,7 @@ async function setup(page: Page, graph: Graph = fixture, provider = "unifi") {
     if (!route.request().headers().authorization)
       return route.fulfill({ status: 401, json: { success: false, error: "Authentication required" } });
     if (pathname === "/api/auth/me")
-      return route.fulfill({ json: { success: true, data: { id: "qa", username: "qa", role: "VIEWER" } } });
+      return route.fulfill({ json: { success: true, data: { id: "qa", username: "qa", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} } } });
     if (pathname === "/api/network/connections")
       return route.fulfill({ json: { success: true, data: [{ id: provider === "unifi" ? "controller" : "router-office", name: provider === "unifi" ? "UniFi văn phòng" : "Router văn phòng", provider, isDefault: true, config: { site: "default" } }] } });
     if (pathname === "/api/unifi/info")

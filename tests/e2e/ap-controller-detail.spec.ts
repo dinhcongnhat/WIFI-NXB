@@ -2,9 +2,9 @@ import {test,expect,type Page} from '@playwright/test';
 async function setup(page:Page){
  let version=1,fail=false;const requests:string[]=[];
  const device={id:'device:aa:bb:cc:dd:ee:ff',mac:'aa:bb:cc:dd:ee:ff',type:'ap',name:'T6 - 601',ip:'192.168.0.35',status:'online',meta:{model:'U7Pro',controllerId:'ap-id'},traffic:{downloadBps:100,uploadBps:20,downloadBytes:1000,uploadBytes:200,source:'Old topology',sampledAt:new Date().toISOString()}};
- await page.addInitScript(()=>{localStorage.setItem('token',`test.${btoa(JSON.stringify({id:'qa',username:'qa',role:'ADMIN',exp:4102444800}))}.test`);Object.defineProperty(Element.prototype,'requestFullscreen',{configurable:true,value:()=>Promise.reject(Error('fallback'))});});
+ await page.addInitScript(()=>{localStorage.setItem('token',`test.${btoa(JSON.stringify({id:'qa',username:'qa',role:'SUPERADMIN',exp:4102444800}))}.test`);Object.defineProperty(Element.prototype,'requestFullscreen',{configurable:true,value:()=>Promise.reject(Error('fallback'))});});
  await page.route('**/api/**',async route=>{const u=new URL(route.request().url());requests.push(u.pathname);let data:any=[];
- if(u.pathname==='/api/auth/me')data={id:'qa',username:'qa',role:'ADMIN'};
+ if(u.pathname==='/api/auth/me')data={id:'qa',username:'qa',role:'SUPERADMIN'};
  else if(u.pathname==='/api/network/connections')data=[{id:'fixture',provider:'UNIFI',name:'Controller',isDefault:true,config:{site:'default'}}];
  else if(u.pathname==='/api/unifi/info')data=[{name:'default',desc:'Default'}];
  else if(u.pathname.endsWith('/devices/detail')){if(fail)return route.fulfill({status:502,json:{success:false,error:'Controller unavailable'}});data={observedAt:new Date().toISOString(),device:{...device,meta:{...device.meta,provider:'unifi',cpuUsage:4.5,memUsage:48,clients:3,hostname:'ap-601',uplink:{name:'eth0',uplink_mac:'11:22:33:44:55:66',speed:1000,up:true},radioTable:[{radio:'na',channel:48,bw:80,cu_total:15,tx_power:17,num_sta:3}],vapTable:[{essid:'Office',radio:'na',channel:48,num_sta:3}]},traffic:{...device.traffic,scope:'ap-uplink',downloadBps:version*10000000,uploadBps:2000000,source:'UniFi · AP uplink eth0',sampledAt:new Date().toISOString()}}};}

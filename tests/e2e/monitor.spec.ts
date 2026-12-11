@@ -4,7 +4,7 @@ async function authenticate(page: import("@playwright/test").Page) {
   await page.addInitScript(() => {
     localStorage.setItem(
       "token",
-      `e30.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, role: "VIEWER" }))}.test`,
+      `e30.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} }))}.test`,
     );
     localStorage.setItem("username", "viewer");
   });
@@ -12,8 +12,8 @@ async function authenticate(page: import("@playwright/test").Page) {
     route.fulfill({
       json: {
         success: true,
-        data: { id: "test", username: "viewer", role: "VIEWER" },
-        user: { id: "test", username: "viewer", role: "VIEWER" },
+        data: { id: "test", username: "viewer", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} },
+        user: { id: "test", username: "viewer", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} },
       },
     }),
   );
@@ -339,7 +339,7 @@ test("monitoring retains stale history, filters logs, and shows missing sources 
   await page.addInitScript(() => {
     localStorage.setItem(
       "token",
-      `e30.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, role: "VIEWER" }))}.test`,
+      `e30.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} }))}.test`,
     );
     localStorage.setItem("username", "viewer");
   });
@@ -347,8 +347,8 @@ test("monitoring retains stale history, filters logs, and shows missing sources 
     route.fulfill({
       json: {
         success: true,
-        data: { id: "test", username: "viewer", role: "VIEWER" },
-        user: { id: "test", username: "viewer", role: "VIEWER" },
+        data: { id: "test", username: "viewer", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} },
+        user: { id: "test", username: "viewer", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} },
       },
     }),
   );
@@ -461,7 +461,7 @@ test("overview polls at most four endpoints and operator acknowledges through an
   await page.addInitScript(() => {
     localStorage.setItem(
       "token",
-      `e30.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, role: "OPERATOR" }))}.test`,
+      `e30.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, role: "OPERATOR", permissions: {dashboard:"edit",monitor:"edit",attendance:"edit",templates:"edit",campaigns:"edit",media:"edit",reports:"edit",unifi:"edit",mikrotik:"edit"} }))}.test`,
     );
     localStorage.setItem("username", "operator");
   });
@@ -469,7 +469,7 @@ test("overview polls at most four endpoints and operator acknowledges through an
     route.fulfill({
       json: {
         success: true,
-        data: { id: "operator", username: "operator", role: "OPERATOR" },
+        data: { id: "operator", username: "operator", role: "OPERATOR", permissions: {dashboard:"edit",monitor:"edit",attendance:"edit",templates:"edit",campaigns:"edit",media:"edit",reports:"edit",unifi:"edit",mikrotik:"edit"} },
       },
     }),
   );

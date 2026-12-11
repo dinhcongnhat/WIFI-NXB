@@ -1,10 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
+import { accountIdentity } from './support/accounts';
 test.use({ video: "on" });
 const connections = [
   { id: "router-a", name: "Router văn phòng", isDefault: true, config: {} },
   { id: "router-b", name: "Router kho", isDefault: false, config: {} },
 ];
-async function setup(page: Page, role = "ADMIN", empty = false) {
+async function setup(page: Page, role = "SUPERADMIN", empty = false) {
   await page.addInitScript(
     ({ role }) => {
       localStorage.setItem(
@@ -27,7 +28,7 @@ async function setup(page: Page, role = "ADMIN", empty = false) {
       return route.fulfill({
         json: {
           success: true,
-          data: { id: "test-user", username: "kiemthu", role },
+          data: { id: "test-user", username: "kiemthu", ...accountIdentity(role) },
         },
       });
     if (path === "/api/network/connections")
@@ -266,7 +267,7 @@ test("URL router selector scopes reads, resource forms and navigation", async ({
 test("empty connections finish loading and offer configuration", async ({
   page,
 }) => {
-  await setup(page, "ADMIN", true);
+  await setup(page, "SUPERADMIN", true);
   await page.goto("/admin/mikrotik/manage");
   await expect(
     page.getByText("Chưa có kết nối mạng được cấu hình."),

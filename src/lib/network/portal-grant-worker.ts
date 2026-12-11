@@ -1,3 +1,4 @@
+import {hasAttendanceGuestSkip} from '@/lib/attendance/guest-skip';
 import {redis,isVideoWatched} from '@/lib/redis';
 import {prisma} from '@/lib/prisma';
 import {cleanMac,hasPublishedGate,readPortalSessionId,resolvePortalAccess} from '@/lib/attendance/runtime';
@@ -50,20 +51,25 @@ export function wakePortalGrantWorker():void{
  wakeScheduled=true;
  queueMicrotask(()=>{wakeScheduled=false;void runPortalGrantTick().catch(()=>console.error('[portal-grant] worker wake failed'));});
 }
+/** Same gates as /api/connect admission: video, and attendance unless registered/guest/skipped (F-cfac79ae82). */
+async function assertPublishedGates(runtime:NonNullable<Awaited<ReturnType<typeof resolvePortalAccess>>>,mac:string):Promise<void>{
+ if(hasPublishedGate(runtime.layout,'video_gate',runtime.device)&&!(await isVideoWatched(`${runtime.portalSessionId}:${cleanMac(mac)}`)))throw new CampaignHotspotError('Published video is not complete',403);
+ if(runtime.attendanceSession&&!runtime.isAlreadyRegistered&&!runtime.isGuest&&(runtime.strictMeetingAttendanceRequired||hasPublishedGate(runtime.layout,'attendance_gate',runtime.device)&&!(await hasAttendanceGuestSkip(runtime.portalSessionId))))throw new CampaignHotspotError('Attendance registration required',403);
+}
 const deps:GrantProcessor={
  record:timing=>console.info('[portal-grant-timing]',timing),
  validate:async(token,attempt)=>{
   const signed=readPortalSessionId(token);if(!signed)throw new CampaignHotspotError('Invalid frozen consent',403);
   const [runtime,connection]=await Promise.all([resolvePortalAccess(prisma,signed,token),resolveConnection('UNIFI')]);
   if(!runtime||runtime.attendanceAmbiguous||runtime.attendanceScopeExcluded||connection.id!==attempt.connectionId||runtime.campaign?.id!==attempt.campaignId||runtime.campaign?.wlanConfId&&runtime.campaign.wlanConfId!==attempt.wlanId)throw new CampaignHotspotError('Portal policy changed',403);
-  if(hasPublishedGate(runtime.layout,'video_gate',runtime.device)&&!(await isVideoWatched(`${runtime.portalSessionId}:${cleanMac(signed.mac)}`)))throw new CampaignHotspotError('Published video is not complete',403);
+  await assertPublishedGates(runtime,signed.mac);
  },source:(source,mac)=>assertPortalLeaseSource(source,mac),authorize:(token,acceptedAt,beforeNative)=>authorizeUnifiPortal(token,acceptedAt,async()=>{
   await beforeNative();
   // Proof may expire, or a revision/Reset may change while controller/AP checks run.
   const signed=readPortalSessionId(token);
   const current=signed?await resolvePortalAccess(prisma,signed,token):null;
   if(!current)throw new CampaignHotspotError('Portal policy changed',403);
-  if(hasPublishedGate(current.layout,'video_gate',current.device)&&!(await isVideoWatched(`${current.portalSessionId}:${cleanMac(signed!.mac)}`)))throw new CampaignHotspotError('Published video is not complete',403);
+  await assertPublishedGates(current,signed!.mac);
  }),
 };
 /** Each attempt runs independently: a slow AP or departed device never holds back the next click. */

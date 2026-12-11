@@ -17,6 +17,6 @@
 .online {color:var(--ok-text);background:var(--ok-soft);}.offline {color:var(--warn-text);background:var(--warn-soft);}.pending{color:var(--ink-500);background:var(--surface-2);}
 .online::before,.offline::before,.pending::before {content:'';width:6px;height:6px;border-radius:50%;background:currentColor;}
 .root [role="dialog"] {max-height:calc(100dvh - 32px);color:var(--ink-700);}
-.root [role="dialog"] > header {position:sticky;top:0;background:white;z-index:1;}
+.root [role="dialog"] > header {position:sticky;top:0;background:var(--surface);z-index:1;}
 .root [role="dialog"] h2 {font-size:20px;line-height:28px;}
-@media(max-width:1023px){.root nav[aria-label="Nhóm tài nguyên"]{position:static;max-height:240px;min-height:0;}}
+@media(max-width:1023px){.root nav[aria-label="Nhóm tài nguyên"]{position:static;max-height:none;min-height:0;display:flex;gap:12px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:8px 10px;}.root nav[aria-label="Nhóm tài nguyên"]::-webkit-scrollbar{display:none;}.root nav[aria-label="Nhóm tài nguyên"] > div{display:flex;align-items:center;gap:6px;margin-bottom:0!important;flex-shrink:0;}.root nav[aria-label="Nhóm tài nguyên"] h2{padding:0 4px 0 0;white-space:nowrap;}.root nav[aria-label="Nhóm tài nguyên"] button{width:auto!important;white-space:nowrap;flex-shrink:0;min-height:36px;}}

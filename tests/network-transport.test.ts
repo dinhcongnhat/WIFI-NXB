@@ -20,3 +20,16 @@ describe('per-connection device TLS policy',()=>{
   finally{if(previous===undefined)delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;else process.env.NODE_TLS_REJECT_UNAUTHORIZED=previous;}
  });
 });
+describe('fetch path limits (audit F-4ff8bd8ed2)',()=>{
+ it('rejects redirects, oversized bodies and non-HTTP schemes on the plain fetch path',async()=>{
+  const {createServer:createHttp}=await import('node:http');
+  const plain=createHttp((req,res)=>{if(req.url==='/redirect'){res.writeHead(302,{location:'http://169.254.169.254/'});res.end();return;}if(req.url==='/big'){res.writeHead(200);const chunk=Buffer.alloc(1024*1024);let n=0;const pump=()=>{while(n<21){n++;if(!res.write(chunk))return res.once('drain',pump);}res.end();};pump();return;}res.end('ok');});
+  await new Promise<void>(resolve=>plain.listen(0,'127.0.0.1',resolve));const base=`HTTP://127.0.0.1:${(plain.address() as {port:number}).port}`;
+  try{
+   await expect(deviceFetch(`${base}/redirect`)).rejects.toThrow(/redirect/i);
+   await expect(deviceFetch(`${base}/big`)).rejects.toThrow(/size limit/);
+   expect(await (await deviceFetch(`${base}/ok`)).text()).toBe('ok');
+   await expect(deviceFetch('file:///etc/passwd')).rejects.toThrow(/scheme/);
+  }finally{plain.closeAllConnections();await new Promise<void>(resolve=>plain.close(()=>resolve()));}
+ });
+});

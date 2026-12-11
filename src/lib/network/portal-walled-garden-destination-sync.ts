@@ -15,13 +15,21 @@ export async function syncCampaignDestinationWalledGarden(scopeKey:string,client
  const previous=state?ownedDestinationDomains(state.entries):[];
  if(!hosts.length&&!previous.length)return;
  // DNS calls are capped and finite. Do not authorize any address, including shared CDN IPs.
+ // Re-validated every tick and per host: a host that fails (or rebinds to a private address) is
+ // excluded, so the plan below revokes its slot while the other destinations keep syncing (F-a1a91ee121).
+ const verified:string[]=[];
  for(const host of hosts){
-  publicDestinationHost('https://'+host,excluded);
   let timer:ReturnType<typeof setTimeout>|undefined;
-  try{const addresses=await Promise.race([lookup(host,{all:true}),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('Destination DNS timeout')),2000);})]);if(!addresses.length||addresses.length>16||addresses.some(a=>!isPublicDestinationAddress(a.address)))throw Error('Non-public destination DNS');}finally{if(timer)clearTimeout(timer);}
+  try{
+   publicDestinationHost('https://'+host,excluded);
+   const addresses=await Promise.race([lookup(host,{all:true}),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('Destination DNS timeout')),2000);})]);
+   if(!addresses.length||addresses.length>16||addresses.some(a=>!isPublicDestinationAddress(a.address)))throw Error('Non-public destination DNS');
+   verified.push(host);
+  }catch(error){console.warn('[walled-garden] destination excluded',{host,reason:error instanceof Error?error.message:'invalid'});}
+  finally{if(timer)clearTimeout(timer);}
  }
  const read=async()=>{const response=await client.siteRequest('get/setting');const rows=response?.data;if(!Array.isArray(rows))throw Error('Invalid destination settings');const settings=rows.filter((r:any)=>r?.key==='guest_access');if(settings.length!==1||settings[0].portal_enabled!==true||settings[0].auth!=='custom'||!process.env.UNIFI_PORTAL_SERVER||settings[0].custom_ip!==process.env.UNIFI_PORTAL_SERVER)throw Error('External portal configuration changed');return settings[0] as Record<string,unknown>;};
- const settings=await read(),plan=destinationDomainPlan(settings,hosts,previous.filter(e=>!excluded.includes(e.value)));
+ const settings=await read(),plan=destinationDomainPlan(settings,verified,previous.filter(e=>!excluded.includes(e.value)));
  const save=async(entries:DestinationEntry[])=>{await assertLease();const value={version:1,scopeKey,entries:entries.map(e=>({...e})),updatedAt:new Date().toISOString()} as Prisma.InputJsonValue;await prisma.systemSetting.upsert({where:{key},create:{key,value},update:{value}});};
  if(Object.keys(plan.patch).length){
   const intent=[...new Map([...previous,...plan.entries].map(e=>[e.field+'='+e.value,e])).values()];await save(intent);

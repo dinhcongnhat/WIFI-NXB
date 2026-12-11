@@ -4,21 +4,29 @@ import { AuthProvider, useAuth } from '@/components/auth/AuthProvider';
 import LoginForm from '@/components/auth/LoginForm';
 import AdminSidebar from '@/components/admin/AdminSidebar';
 import AdminHeader from '@/components/admin/AdminHeader';
-import { useCallback, useState } from 'react';
-import { usePathname } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { adminPageFor, canOpenAdminPage, firstAdminPage } from '@/components/admin/navigation';
 
 function AdminContent({ children }: { children: React.ReactNode }) {
-  const { token, loading, canOperate } = useAuth();
+  const { token, loading, canOperate, role, permissions } = useAuth();
+  const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
   const pathname = usePathname();
   // A transformed ancestor collapses the fixed fullscreen CMS to this wrapper's height.
   const fullscreenCms = /^\/admin\/templates\/[^/]+\/builder\/?$/.test(pathname);
+  const allowed = canOpenAdminPage(adminPageFor(pathname), role, permissions);
+  const landing = role ? firstAdminPage(role, permissions) : undefined;
+  // Accounts without the overview land on their first granted tab instead of a refusal.
+  const redirectHome = !loading && !!token && pathname === '/admin' && !allowed && !!landing;
+  useEffect(() => { if (redirectHome && landing) router.replace(landing); }, [redirectHome, landing, router]);
 
   if (loading) {
     return <div className="admin-login admin-session-loading" role="status">Đang kiểm tra phiên đăng nhập…</div>;
   }
   if (!token) return <LoginForm />;
+  if (redirectHome) return <div className="admin-login admin-session-loading" role="status">Đang mở trang được cấp quyền…</div>;
 
   return (
     <div className="admin-shell" data-read-only={!canOperate || undefined}>
@@ -27,10 +35,10 @@ function AdminContent({ children }: { children: React.ReactNode }) {
       <div className="admin-workspace">
         <AdminHeader onMenuClick={() => setSidebarOpen(true)} sidebarOpen={sidebarOpen} />
         <main id="admin-main" className="admin-main" tabIndex={-1}>
-          {!canOperate && <p className="admin-readonly-notice">Chế độ chỉ xem. Tài khoản của bạn không có quyền thay đổi dữ liệu.</p>}
-          <div key={pathname} className={fullscreenCms ? undefined : 'admin-tab-transition'}>
+          {allowed && !canOperate && <p className="admin-readonly-notice">Chế độ chỉ xem. Tài khoản của bạn không có quyền thay đổi dữ liệu.</p>}
+          {allowed ? <div key={pathname} className={fullscreenCms ? undefined : 'admin-tab-transition'}>
             {children}
-          </div>
+          </div> : <p role="alert" className="admin-error">{role ? 'Tài khoản của bạn chưa được cấp quyền truy cập trang này. Liên hệ Superadmin nếu cần.' : 'Không tải được quyền truy cập. Vui lòng tải lại trang.'}</p>}
         </main>
       </div>
     </div>

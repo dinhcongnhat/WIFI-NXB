@@ -6,14 +6,14 @@ test("time-series crosshairs synchronize after asynchronous history arrives", as
   await page.addInitScript(() =>
     localStorage.setItem(
       "token",
-      `test.${btoa(JSON.stringify({ id: "sync", username: "viewer", role: "VIEWER", exp: 4102444800 }))}.test`,
+      `test.${btoa(JSON.stringify({ id: "sync", username: "viewer", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"}, exp: 4102444800 }))}.test`,
     ),
   );
   await page.route("**/api/auth/me", (route) =>
     route.fulfill({
       json: {
         success: true,
-        data: { id: "sync", username: "viewer", role: "VIEWER" },
+        data: { id: "sync", username: "viewer", role: "OPERATOR", permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"} },
       },
     }),
   );

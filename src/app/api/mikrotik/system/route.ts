@@ -1,5 +1,5 @@
 import { legacyMutation } from '@/lib/network/legacy-mutation';
-import { withPermission } from '@/lib/api-access';
+import { AccessError, getIdentity, withPermission } from '@/lib/api-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { createMikrotikClientFromRequest } from '@/lib/mikrotik';
 
@@ -38,16 +38,18 @@ async function handleGET(req: NextRequest) {
 async function handlePOST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { action } = body as { action?: string };
+    const { action, confirmed } = body as { action?: string; confirmed?: unknown };
 
-    const client = await createMikrotikClientFromRequest(req);
-
-    if (action === 'reboot') {
-      const result = await client.rebootRouter();
-      return NextResponse.json({ success: result });
+    if (action !== 'reboot') {
+      return NextResponse.json({ success: false, error: 'Action không hợp lệ' }, { status: 400 });
+    }
+    if (confirmed !== true) {
+      return NextResponse.json({ success: false, error: 'Cần xác nhận trước khi khởi động lại thiết bị.' }, { status: 400 });
     }
 
-    return NextResponse.json({ success: false, error: 'Action không hợp lệ' }, { status: 400 });
+    const client = await createMikrotikClientFromRequest(req);
+    const result = await client.rebootRouter();
+    return NextResponse.json({ success: result });
   } catch (error) {
     return NextResponse.json(
       {
@@ -60,4 +62,12 @@ async function handlePOST(req: NextRequest) {
 }
 
 export const GET = withPermission('read', handleGET);
-export const POST = withPermission('operate', legacyMutation('MIKROTIK', handlePOST, handleGET));
+const systemMutation = legacyMutation('MIKROTIK', handlePOST, handleGET);
+// Every system action (reboot) is strictly Superadmin-only and requires explicit confirmation (F-02).
+export const POST = withPermission('admin', async (req: NextRequest) => {
+  if ((await getIdentity(req)).role !== 'SUPERADMIN') throw new AccessError(403, 'Tài khoản không có quyền thực hiện thao tác này.');
+  const body = await req.clone().json().catch(() => null) as { action?: unknown; confirmed?: unknown } | null;
+  if (!body || body.action !== 'reboot') throw new AccessError(400, 'Action không hợp lệ');
+  if (body.confirmed !== true) throw new AccessError(400, 'Cần xác nhận trước khi khởi động lại thiết bị.');
+  return systemMutation(req);
+});

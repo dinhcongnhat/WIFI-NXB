@@ -180,29 +180,29 @@ export default function EditCampaignPage() {
 
         {/* UniFi SSID Selection */}
         <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
               <label className="block text-sm font-bold text-slate-800">
                 Mạng phát sóng & SSID (UniFi Controller)
               </label>
-              <p className="text-xs text-slate-500">Chỉ SSID mở, có chiến dịch hoạt động và mẫu đã xuất bản mới đi qua portal; SSID có mật khẩu vào thẳng.</p>
+              <p className="text-xs text-slate-500 mt-0.5">Chỉ SSID mở, có chiến dịch hoạt động và mẫu đã xuất bản mới đi qua portal; SSID có mật khẩu vào thẳng.</p>
             </div>
             <button
               type="button"
               onClick={() => { void fetchUnifiData(unifiSite); }}
               disabled={loadingUnifi}
-              className="ui-btn ui-btn-sm"
+              className="ui-btn ui-btn-sm shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingUnifi ? 'animate-spin text-blue-600' : ''}`} />
               Làm mới UniFi
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             <button
               type="button"
               onClick={() => setSsidMode('unifi')}
-              className={`flex-1 py-2 px-3 rounded-lg border text-xs font-bold transition-all ${
+              className={`flex-1 py-2.5 px-3 rounded-lg border text-xs font-bold transition-all ${
                 ssidMode === 'unifi'
                   ? 'border-blue-500 bg-blue-50 text-blue-700 shadow-sm'
                   : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -213,7 +213,7 @@ export default function EditCampaignPage() {
             <button
               type="button"
               onClick={() => setSsidMode('manual')}
-              className={`flex-1 py-2 px-3 rounded-lg border text-xs font-bold transition-all ${
+              className={`flex-1 py-2.5 px-3 rounded-lg border text-xs font-bold transition-all ${
                 ssidMode === 'manual'
                   ? 'border-blue-500 bg-blue-50 text-blue-700 shadow-sm'
                   : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -283,7 +283,7 @@ export default function EditCampaignPage() {
           </select>
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-2">Ngày bắt đầu</label>
             <input

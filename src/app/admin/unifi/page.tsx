@@ -360,7 +360,7 @@ export default function UnifiDashboardPage() {
       <PageHeader
         eyebrow="UniFi · Mạng không dây"
         title="Tổng quan UniFi"
-        description={`${data?.connection.controllerUrl || 'Controller'} · site ${data?.connection.site || 'default'}`}
+        description={`${data?.connection?.controllerUrl || 'Controller'} · site ${data?.connection?.site || 'default'}`}
         actions={<>
           <FreshnessStamp source="UniFi" at={lastRefresh?.toISOString()} staleAfter={60} />
           <button type="button" onClick={fetchData} disabled={loading} className="ui-btn"><RefreshCw className={loading ? 'animate-spin' : ''} />Làm mới</button>
@@ -474,23 +474,23 @@ export default function UnifiDashboardPage() {
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <section className="rounded-xl border border-slate-200 bg-white ">
-          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-            <div className="flex items-center gap-2">
-              <Activity className="h-5 w-5 text-blue-500" />
-              <h2 className="text-lg font-semibold text-slate-900">
+        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 sm:px-5 py-4">
+            <div className="flex min-w-0 items-center gap-2">
+              <Activity className="h-5 w-5 shrink-0 text-blue-500" />
+              <h2 className="truncate text-lg font-semibold text-slate-900">
                 Thiết bị UniFi
               </h2>
             </div>
             <Link
               href="/admin/unifi/devices"
-              className="text-sm font-semibold text-blue-600 hover:text-blue-700"
+              className="shrink-0 whitespace-nowrap text-sm font-semibold text-blue-600 hover:text-blue-700"
             >
               Quản lý
             </Link>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full">
+            <table className="w-full ui-table-cards ui-table-cards-kv">
               <thead>
                 <tr className="bg-slate-50">
                   <th className="px-5 py-3 text-left text-xs font-semibold uppercase text-slate-500">
@@ -517,18 +517,18 @@ export default function UnifiDashboardPage() {
                     className="transition-colors hover:bg-slate-50"
                   >
                     <td className="px-5 py-4">
-                      <div className="flex items-center gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
                         <DeviceIcon device={{ type: device.type, name: device.name || "Unnamed", meta: { provider: "unifi", model: device.model } }} size={36} fallback={<Server className="h-8 w-8 text-slate-500" />} />
-                        <div><p className="text-base font-semibold text-slate-900">{device.name || "Unnamed"}</p>
-                        <p className="font-mono text-xs text-slate-500">{device.mac}</p></div>
+                        <div className="min-w-0"><p className="truncate text-base font-semibold text-slate-900">{device.name || "Unnamed"}</p>
+                        <p className="truncate font-mono text-xs text-slate-500">{device.mac}</p></div>
                       </div>
                     </td>
-                    <td className="px-5 py-4">
+                    <td data-label="Loại" className="px-5 py-4 whitespace-nowrap">
                       <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
                         {device.type.toUpperCase()}
                       </span>
                     </td>
-                    <td className="px-5 py-4">
+                    <td data-label="Trạng thái" className="px-5 py-4 whitespace-nowrap">
                       <span
                         className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${["online", "connected"].includes(device.status) ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}
                       >
@@ -538,12 +538,12 @@ export default function UnifiDashboardPage() {
                         {["online", "connected"].includes(device.status) ? "Online" : device.status || "Chưa rõ"}
                       </span>
                     </td>
-                    <td className="px-5 py-4 text-sm font-semibold text-slate-600">
+                    <td data-label="Client" className="px-5 py-4 whitespace-nowrap text-sm font-semibold text-slate-600">
                       {formatNumber(
                         (device.userNumSta || 0) + (device.guestNumSta || 0),
                       )}
                     </td>
-                    <td className="px-5 py-4 text-sm font-semibold text-slate-500">
+                    <td data-label="Uptime" className="px-5 py-4 whitespace-nowrap text-sm font-semibold text-slate-500">
                       {device.uptime > 0 ? formatUptime(device.uptime) : "-"}
                     </td>
                   </tr>
@@ -683,36 +683,36 @@ export default function UnifiDashboardPage() {
           <MiniBarList items={topSsids} tone="emerald" />
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white ">
-          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-            <div className="flex items-center gap-2">
-              <Wifi className="h-5 w-5 text-blue-500" />
-              <h2 className="text-lg font-semibold text-slate-900">
+        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 sm:px-5 py-4">
+            <div className="flex min-w-0 items-center gap-2">
+              <Wifi className="h-5 w-5 shrink-0 text-blue-500" />
+              <h2 className="truncate text-lg font-semibold text-slate-900">
                 Clients đang kết nối
               </h2>
             </div>
             <Link
               href="/admin/unifi/clients"
-              className="text-sm font-semibold text-blue-600 hover:text-blue-700"
+              className="shrink-0 whitespace-nowrap text-sm font-semibold text-blue-600 hover:text-blue-700"
             >
               Xem tất cả
             </Link>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full">
+            <table className="w-full ui-table-cards ui-table-cards-kv">
               <thead>
                 <tr className="bg-slate-50">
-                  <th className="px-5 py-3 text-left text-xs font-semibold uppercase text-slate-500">
+                  <th className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500 whitespace-nowrap">
                     Client
                   </th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold uppercase text-slate-500">
+                  <th className="px-3.5 py-3 text-left text-xs font-semibold uppercase text-slate-500 whitespace-nowrap">
                     Loại
                   </th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold uppercase text-slate-500">
+                  <th className="px-3.5 py-3 text-left text-xs font-semibold uppercase text-slate-500 whitespace-nowrap">
                     Signal
                   </th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold uppercase text-slate-500">
-                    Tổng lưu lượng
+                  <th className="px-4 py-3 text-right text-xs font-semibold uppercase text-slate-500 whitespace-nowrap">
+                    Lưu lượng
                   </th>
                 </tr>
               </thead>
@@ -722,27 +722,27 @@ export default function UnifiDashboardPage() {
                     key={client._id}
                     className="transition-colors hover:bg-slate-50"
                   >
-                    <td className="px-5 py-4">
-                      <div className="flex items-center gap-3">
+                    <td className="px-4 py-3.5">
+                      <div className="flex min-w-0 items-center gap-3">
                         <DeviceIcon device={{ type: "client", name: client.hostname || "Unknown", meta: { hostname: client.hostname } }} size={36} fallback={<Users className="h-8 w-8 text-slate-500" />} />
-                        <div><p className="text-base font-semibold text-slate-900">{client.hostname || "Unknown"}</p>
-                        <p className="font-mono text-xs text-slate-500">{client.mac}</p></div>
+                        <div className="min-w-0 md:max-w-[175px] 2xl:max-w-[240px]"><p className="truncate text-base font-semibold text-slate-900" title={client.hostname || "Unknown"}>{client.hostname || "Unknown"}</p>
+                        <p className="truncate font-mono text-xs text-slate-500">{client.mac}</p></div>
                       </div>
                     </td>
-                    <td className="px-5 py-4">
+                    <td data-label="Loại" className="px-3.5 py-3.5 whitespace-nowrap">
                       <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
                         {client.isWired ? "Wired" : "WiFi"}
                       </span>
                     </td>
-                    <td className="px-5 py-4">
+                    <td data-label="Signal" className="px-3.5 py-3.5 whitespace-nowrap">
                       <span
-                        className={`inline-flex items-center gap-2 text-sm font-semibold ${getSignalColor(client.signal)}`}
+                        className={`inline-flex items-center gap-1.5 text-sm font-semibold ${getSignalColor(client.signal)}`}
                       >
-                        <Signal className="h-4 w-4" />
+                        <Signal className="h-4 w-4 shrink-0" />
                         {client.isWired || !client.signal ? "—" : `${client.signal} dBm`}
                       </span>
                     </td>
-                    <td className="px-5 py-4 text-sm font-semibold text-slate-600">
+                    <td data-label="Tổng lưu lượng" className="px-4 py-3.5 text-right whitespace-nowrap text-sm font-semibold text-slate-600">
                       {formatBytes(
                         (client.rxBytes || 0) + (client.txBytes || 0),
                       )}

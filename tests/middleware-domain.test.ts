@@ -25,3 +25,9 @@ it('keeps the primary hostname and localhost API routing without accepting suffi
   expect(r.headers.get('location')).toBeNull();expect(r.headers.get('x-middleware-rewrite')).toBe('http://127.0.0.1:3001/api/auth/me');
  }
 });
+it('never lets a shared cache keep the legacy-domain redirect chosen from X-Forwarded-Host',()=>{
+ const r=middleware(new NextRequest('https://wifi.nxbctqg.net/_next/static/app.js',{headers:{'x-forwarded-host':'solutionai.com.vn','host':'wifi.nxbctqg.net'}}));
+ expect(r.status).toBe(308);
+ expect(r.headers.get('cache-control')).toBe('no-store');
+ expect(r.headers.get('vary')).toContain('X-Forwarded-Host');
+});

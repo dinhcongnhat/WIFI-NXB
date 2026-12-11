@@ -3,17 +3,19 @@ import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
 
-async function main() {
-  const hashedPassword = await bcrypt.hash('admin123', 10);
-
-  await prisma.admin.upsert({
-    where: { username: 'admin' },
-    update: {},
-    create: {
-      username: 'admin',
-      password: hashedPassword,
-    },
+async function seedSuperadmin() {
+  if (await prisma.admin.count({ where: { role: 'SUPERADMIN' } })) return;
+  const password = process.env.SEED_ADMIN_PASSWORD || '';
+  if (password.length < 12 || password === 'admin123') {
+    throw new Error('SEED_ADMIN_PASSWORD (>= 12 characters) is required to create the first SUPERADMIN account');
+  }
+  await prisma.admin.create({
+    data: { username: process.env.SEED_ADMIN_USERNAME || 'admin', password: await bcrypt.hash(password, 12), role: 'SUPERADMIN' },
   });
+}
+
+async function main() {
+  await seedSuperadmin();
 
   const sampleLayout = {
     type: 'page',
@@ -104,5 +106,5 @@ async function main() {
 }
 
 main()
-  .catch(console.error)
+  .catch((error) => { console.error(error); process.exitCode = 1; })
   .finally(() => prisma.$disconnect());

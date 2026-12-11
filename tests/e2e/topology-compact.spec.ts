@@ -2,14 +2,14 @@ import {test,expect,type Page} from '@playwright/test';
 const root='.tmp/topology-compact-20261030';
 async function setup(page:Page,provider='unifi'){
  const state={mode:'fresh' as 'fresh'|'zero'|'missing'|'stale'};
- await page.addInitScript(()=>{localStorage.setItem('token',`test.${btoa(JSON.stringify({id:'qa',username:'qa',role:'VIEWER',exp:4102444800}))}.test`);Object.defineProperty(Element.prototype,'requestFullscreen',{configurable:true,value:()=>Promise.reject(Error('fixture fallback'))});});
+ await page.addInitScript(()=>{localStorage.setItem('token',`test.${btoa(JSON.stringify({id:'qa',username:'qa',role:'OPERATOR', permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"},exp:4102444800}))}.test`);Object.defineProperty(Element.prototype,'requestFullscreen',{configurable:true,value:()=>Promise.reject(Error('fixture fallback'))});});
  await page.emulateMedia({reducedMotion:'no-preference'});
  const nodes:any[]=provider==='unifi'?[{id:'gateway',type:'gateway',name:'Gateway thực',ip:'192.168.0.1',status:'online'},...Array.from({length:60},(_,i)=>({id:`ap${i}`,type:'ap',name:`AP${i+1}`,status:'online',ip:`192.168.0.${i+10}`})),...Array.from({length:120},(_,i)=>({id:`c${i}`,type:'client',name:`Máy khách ${i}`,status:'observed',ip:`10.0.0.${i+1}`}))]:Array.from({length:5},(_,i)=>({id:`r${i}`,type:i?'switch':'gateway',name:`Thiết bị ${i}`,ip:`192.168.0.${i+1}`,status:'online',meta:{provider:'mikrotik',managed:true,deviceRole:i?'access-switch':'router'}}));
  const links:any[]=provider==='unifi'?[...Array.from({length:60},(_,i)=>({id:`u${i}`,source:'gateway',target:`ap${i}`,type:'uplink'})),...Array.from({length:120},(_,i)=>({id:`w${i}`,source:`ap${i%60}`,target:`c${i}`,type:'wireless'}))]:nodes.flatMap(a=>nodes.filter(b=>b.id!==a.id).map(b=>({id:`${a.id}-${b.id}`,source:a.id,target:b.id,type:'neighbor',sourcePort:'ether2',targetPort:'ether3'})));
  const sample=()=>state.mode==='missing'?undefined:({downloadBps:state.mode==='zero'?0:1200000,uploadBps:state.mode==='zero'?0:340000,downloadBytes:1200000,uploadBytes:340000,sampledAt:new Date(Date.now()-(state.mode==='stale'?60000:0)).toISOString(),source:'observed fixture',perspective:provider==='unifi'?'user':'interface'});
  await page.route('**/api/**',route=>{
   const path=new URL(route.request().url()).pathname;let data:any=[];
-  if(path==='/api/auth/me')data={id:'qa',username:'qa',role:'VIEWER'};
+  if(path==='/api/auth/me')data={id:'qa',username:'qa',role:'OPERATOR', permissions: {dashboard:"view",monitor:"view",attendance:"view",templates:"view",campaigns:"view",media:"view",reports:"view",unifi:"view",mikrotik:"view"}};
   else if(path==='/api/network/connections')data=[{id:'fixture',name:'Fixture',provider:provider.toUpperCase(),isDefault:true,config:{site:'default'}}];
   else if(path==='/api/unifi/info')data=[{name:'default',desc:'Office'}];
   else if(path.endsWith('/topology/traffic'))data={nodes:Object.fromEntries(nodes.map(n=>[n.id,sample()])),links:Object.fromEntries(links.map(e=>[e.id,sample()])),sampledAt:new Date().toISOString()};

@@ -3,18 +3,25 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { vietnamHour } from '@/lib/vietnam-time';
 import { prisma } from '@/lib/prisma';
-import { authenticateRequest } from '@/lib/auth';
+import { getIdentity, withPermission } from '@/lib/api-access';
+import { canAccessFeature } from '@/lib/permissions';
 
-export async function GET(req: NextRequest) {
-  const user = authenticateRequest(req);
-  if (!user) {
-    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
-  }
+const MAX_REPORT_DAYS = 90;
+function maskMac(mac: string | null | undefined): string {
+  if (!mac) return '—';
+  const parts = mac.split(':');
+  return parts.length === 6 ? `${parts[0]}:${parts[1]}:**:**:${parts[4]}:${parts[5]}` : '***';
+}
 
+// Authentication and the Báo cáo feature permission are checked by withPermission.
+export const GET = withPermission('read', async (req: NextRequest) => {
   try {
+    const actor = await getIdentity(req);
+    const isSuperadmin = actor.role === 'SUPERADMIN';
+    const canViewInfra = isSuperadmin || canAccessFeature(actor.role, actor.permissions, 'monitor', 'view') || canAccessFeature(actor.role, actor.permissions, 'unifi', 'view');
     const { searchParams } = new URL(req.url);
     const daysParam = parseInt(searchParams.get('days') || '30', 10);
-    const days = Number.isFinite(daysParam) ? Math.min(Math.max(daysParam, 1), 365) : 30;
+    const days = Number.isFinite(daysParam) ? Math.min(Math.max(daysParam, 1), MAX_REPORT_DAYS) : 30;
     const campaignFilter = searchParams.get('campaignId') || undefined;
     const fromParam = searchParams.get('from');
     const toParam = searchParams.get('to');
@@ -37,12 +44,14 @@ export async function GET(req: NextRequest) {
     if (toParam) {
       const parsedTo = new Date(toParam);
       if (!isNaN(parsedTo.getTime())) {
-        endDate = parsedTo;
+        endDate = parsedTo > now ? now : parsedTo;
       }
     }
 
     // Set time boundaries
     startDate.setHours(0, 0, 0, 0);
+    // Bound the scanned window and rows so one request cannot load the whole log table (F-01 / F-d062e75f19).
+    if (endDate.getTime() - startDate.getTime() > MAX_REPORT_DAYS * 86400000) startDate = new Date(endDate.getTime() - MAX_REPORT_DAYS * 86400000);
 
     const [
       campaigns,
@@ -87,14 +96,17 @@ export async function GET(req: NextRequest) {
           campaign: { select: { id: true, name: true, ssid: true } },
         },
         orderBy: { loginTime: 'asc' },
+        take: 200000,
       }),
       prisma.log.count(),
       prisma.wifiUser.count(),
-      prisma.monitoringTarget.findMany({
-        where: { kind: { in: ['ap', 'router', 'controller'] } },
-        select: { id: true, name: true, kind: true, status: true, metadata: true },
-        orderBy: { name: 'asc' },
-      }),
+      canViewInfra
+        ? prisma.monitoringTarget.findMany({
+            where: { kind: { in: ['ap', 'router', 'controller'] } },
+            select: { id: true, name: true, kind: true, status: true, metadata: true },
+            orderBy: { name: 'asc' },
+          })
+        : Promise.resolve([]),
     ]);
 
     // 1. Group daily stats across date window
@@ -256,8 +268,8 @@ export async function GET(req: NextRequest) {
         },
         recentLogs: logsInRange.slice(-50).reverse().map((l) => ({
           id: l.id,
-          mac: l.mac,
-          phone: l.phone || null,
+          mac: isSuperadmin ? l.mac : maskMac(l.mac),
+          phone: isSuperadmin ? (l.phone || null) : null,
           loginTime: l.loginTime.toISOString(),
           campaign: l.campaign ? { id: l.campaign.id, name: l.campaign.name, ssid: l.campaign.ssid } : null,
         })),
@@ -271,4 +283,4 @@ export async function GET(req: NextRequest) {
       { status: 500 }
     );
   }
-}
+});
