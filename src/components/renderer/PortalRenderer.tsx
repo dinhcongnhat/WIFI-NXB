@@ -73,8 +73,8 @@ export function RenderElement({
     case 'logo': return <LogoRenderer el={element} isPreview={isPreview} />;
     case 'title': return <TitleRenderer el={element} />;
     case 'description': return <DescriptionRenderer el={element} />;
-    case 'image': return <ImageRenderer el={element} isDesktop={isDesktop} />;
-    case 'image_slider': return <ImageSliderRenderer el={element} isDesktop={isDesktop} />;
+    case 'image': return <ImageRenderer el={element} isDesktop={isDesktop} isPreview={isPreview} />;
+    case 'image_slider': return <ImageSliderRenderer el={element} isDesktop={isDesktop} isPreview={isPreview} />;
     case 'video': return <VideoRenderer el={element} isDesktop={isDesktop} autoPlayTrigger={autoPlayTrigger} />;
     case 'connect_button': return <ConnectButtonRenderer el={element} params={params} isPreview={isPreview} isPortalScreen={isPortalScreen} redirectUrl={redirectUrl} campaignId={campaignId} isDesktop={isDesktop} onSimulateConnect={onSimulateConnect} onConnectionStart={onConnectionStart} portalSessionId={portalSessionId} />;
     case 'spacer': return <SpacerRenderer el={element} isDesktop={isDesktop} />;
@@ -207,7 +207,7 @@ function LogoRenderer({ el, isPreview }: { el: LogoElement; isPreview?: boolean 
             : undefined
         }
       >
-        <img {...portalImageProps(el.src,false,true)} alt="Logo" style={{ width: el.width, height: 'auto', objectFit: 'contain', display: 'block' }} />
+        <img {...portalImageProps(el.src,false,true,isPreview)} alt="Logo" style={{ width: el.width, height: 'auto', objectFit: 'contain', display: 'block' }} />
       </div>
     </div>
   );
@@ -282,7 +282,7 @@ function DescriptionRenderer({ el }: { el: DescriptionElement }) {
   return <p style={style}><EditableText id={el.id} field="content" text={el.content} formatting={el.textFormatting}/></p>;
 }
 
-function ImageRenderer({ el, isDesktop }: { el: ImageElement; isDesktop?: boolean }) {
+function ImageRenderer({ el, isDesktop, isPreview }: { el: ImageElement; isDesktop?: boolean; isPreview?: boolean }) {
   const imgSrc = isDesktop && el.srcDesktop ? el.srcDesktop : el.src;
   if (!imgSrc) {
     return (
@@ -337,7 +337,7 @@ function ImageRenderer({ el, isDesktop }: { el: ImageElement; isDesktop?: boolea
         }}
       >
         <img
-          {...portalImageProps(imgSrc,!!isDesktop)}
+          {...portalImageProps(imgSrc,!!isDesktop,false,isPreview)}
           alt={el.alt || 'Hình ảnh'}
           style={{
             width: '100%',
@@ -386,7 +386,7 @@ function ImageRenderer({ el, isDesktop }: { el: ImageElement; isDesktop?: boolea
   );
 }
 
-function ImageSliderRenderer({ el, isDesktop }: { el: ImageSliderElement; isDesktop?: boolean }) {
+function ImageSliderRenderer({ el, isDesktop, isPreview }: { el: ImageSliderElement; isDesktop?: boolean; isPreview?: boolean }) {
   const [current, setCurrent] = useState(0);
   const [visited,setVisited]=useState<number[]>([0]);
   useEffect(()=>{setVisited(previous=>previous.includes(current)?previous:[...previous,current]);},[current]);
@@ -463,7 +463,7 @@ function ImageSliderRenderer({ el, isDesktop }: { el: ImageSliderElement; isDesk
         {images.map((img, i) => (
           <img
             key={i}
-            {...((i===current||visited.includes(i))?portalImageProps(img.src,!!isDesktop):{decoding:'async' as const})}
+            {...((i===current||visited.includes(i))?portalImageProps(img.src,!!isDesktop,false,isPreview):{decoding:'async' as const})}
             alt={img.alt || ''}
             style={{
               position: 'absolute',

@@ -1,12 +1,15 @@
 services:
   wifi-domain-proxy:
-    image: ${WIFI_DOMAIN_CADDY_IMAGE:-caddy@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5}
+    image: ${WIFI_DOMAIN_CADDY_IMAGE:-nxb-patched/caddy:2.11.9-coraza-20261222}
     container_name: wifi-marketing-domain-proxy
     restart: unless-stopped
     network_mode: host
     environment:
       CAPPORT_PROXY_TOKEN: ${CAPPORT_PROXY_TOKEN:-}
     read_only: true
+    # Coraza WAF needs a writable /tmp (filesystem check at start-up, request body buffering).
+    tmpfs:
+      - /tmp:size=256m,mode=1777
     cap_drop:
       - ALL
     cap_add:

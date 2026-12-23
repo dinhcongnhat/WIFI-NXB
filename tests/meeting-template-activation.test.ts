@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+vi.mock('@/lib/attendance/meeting-guests', () => ({ hasMeetingGuestAdmission: async () => false }));
 import { createPresetDocument, TEMPLATE_PRESETS } from '@/lib/template-presets';
 import { clone, DEVICE_KEYS, flowNode } from '@/lib/template-document';
 import { hasPublishedGate, isAttendanceTemplateReady, resolvePortalRuntime } from '@/lib/attendance/runtime';

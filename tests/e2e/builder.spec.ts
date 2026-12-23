@@ -40,6 +40,9 @@ async function setup(page: Page, useFlow = false, slowFirstSave = false, nested 
   await page.getByRole('navigation', {name:'Màn hình thiết kế'}).waitFor();
   const frame = page.frameLocator('iframe[title="Canvas thiết kế"]');
   await frame.locator('[data-screen="portal"]').waitFor();
+  // Pointer deltas below are expressed at 75%. Fit-to-window depends on the toolbar and viewport.
+  await page.getByLabel('Thu phóng canvas').selectOption('0.75');
+  await expect.poll(async () => (await page.locator('iframe[title="Canvas thiết kế"]').boundingBox())?.width).toBe(390 * 0.75);
   return { ...data, frame, writes, release, saved: () => document };
 }
 async function drag(page: Page, selector: ReturnType<Page['locator']>, dx: number, dy: number) {
@@ -119,12 +122,17 @@ test('slow autosave drains a newer edit after the first request finishes', async
   await expect.poll(()=>writes.length).toBe(2);
   expect(writes[1].body.layoutJson.variants.mobile.sections[0].nodes[0].layout.x).toBe(112);
 });
-test('Flow alignment and numeric positioning each undo as a single action', async ({page}) => {
+test('Flow text alignment retains responsive positioning and undoes as a single action', async ({page}) => {
   const {frame,title} = await setup(page,true);
   const el = frame.locator(`[data-node-id="${title.id}"]`);
-  await el.click(); await page.getByRole('button',{name:'Căn left',exact:true}).click();
-  await expect(el).toHaveCSS('position','absolute');
+  await el.click();
+  const heading = el.getByRole('heading');
+  await expect(heading).toHaveCSS('text-align', 'left');
+  await page.locator('[aria-label="Thao tác phần tử"]').getByRole('button',{name:'Căn phải',exact:true}).click();
+  await expect(heading).toHaveCSS('text-align', 'right');
+  await expect(el).toHaveCSS('position','relative');
   await page.getByRole('button',{name:/Hoàn tác/}).click();
+  await expect(heading).toHaveCSS('text-align', 'left');
   await expect(el).toHaveCSS('position','relative');
 });
 
@@ -132,6 +140,10 @@ test('Flow alignment and numeric positioning each undo as a single action', asyn
 test('media failure shows a retry action without an empty-state upload prompt and recovers', async ({page}) => {
   await setup(page);
   let failed = true;
+  // A valid renewed session can still be rejected by the media endpoint.
+  await page.route('**/api/auth/refresh', route => route.fulfill({json:{success:true,data:{
+    token:'refreshed',username:'audit',role:'SUPERADMIN',
+  }}}));
   await page.route('**/api/upload?**', route => {
     return route.fulfill(failed ? {status:401,json:{error:'Vui lòng đăng nhập để tiếp tục.'}} : {json:{success:true,total:0,data:[],folders:[]}});
   });
@@ -153,7 +165,8 @@ test('editing shared content synchronizes tablet and PC and one undo restores al
     }
   });
   await frame.locator(`[data-node-id="${title.id}"]`).click();
-  const content = page.locator('aside textarea').first();
+  const content = page.getByRole('textbox',{name:'Nội dung tiêu đề',exact:true});
+  await content.click();
   await content.fill('Thông báo đồng bộ');
   await expect.poll(()=>(saved().variants.tablet.sections[0].nodes[0].element as any).content).toBe('Thông báo đồng bộ');
   expect((saved().variants.desktop.sections[0].nodes[0].element as any).content).toBe('Thông báo đồng bộ');
@@ -165,7 +178,8 @@ test('editing shared content synchronizes tablet and PC and one undo restores al
 
 test('comparison displays the selected design screen for all three devices', async ({page}) => {
   await setup(page);
-  await page.getByRole('navigation',{name:'Màn hình thiết kế'}).getByRole('button',{name:'Thông báo'}).click();
+  await page.getByTitle('Đổi màn hình trong luồng WiFi Marketing').click();
+  await page.getByRole('button',{name:/Thông báo.*tin tức bắt buộc/}).click();
   await page.getByRole('button',{name:'So sánh',exact:true}).click();
   for (const device of ['Mobile','Tablet','PC']) {
     const frame = page.frameLocator(`iframe[title^="So sánh ${device}"]`);
@@ -184,7 +198,10 @@ test('image connect button supports keyboard and confirmation in isolated simula
   const frame = page.frameLocator('iframe[title="Canvas thiết kế"]');
   const button = frame.getByRole('button',{name:'Kết nối WiFi ngay',exact:true});
   await expect(button).toBeDisabled();
-  await frame.getByRole('checkbox',{name:/Tôi đồng ý/}).check();
+  const consent = frame.getByRole('checkbox',{name:/Tôi đồng ý/});
+  await consent.press('Space');
+  await expect(consent).toBeChecked();
+  await expect(button).toBeEnabled();
   await button.focus(); await button.press('Enter');
   await expect(frame.getByRole('status')).toContainText(/mô phỏng/i);
   expect(writes.filter(w=>!w.path.startsWith('/api/templates/'))).toHaveLength(0);
@@ -269,7 +286,7 @@ test('duplicating a nested layer retains its container', async ({page}) => {
   const {frame,section,saved} = await setup(page,false,false,true);
   const parent = section.nodes.at(-1)!, child = parent.children![0];
   await frame.locator(`[data-node-id="${child.id}"]`).click();
-  await page.locator('[aria-label="Thao tác phần tử"]').getByRole('button',{name:'Nhân bản',exact:true}).click();
+  await page.locator('[aria-label="Thao tác phần tử"]').getByRole('button',{name:'Nhân bản phần tử',exact:true}).click();
   await expect.poll(()=>saved().variants.mobile.sections[0].nodes.find(n=>n.id===parent.id)?.children?.length).toBe(2);
   expect(saved().variants.mobile.sections[0].nodes.length).toBe(section.nodes.length);
   await page.getByRole('button',{name:/^Lớp/}).click();
@@ -296,13 +313,16 @@ test('publish errors navigate to the exact blank PC component',async({page})=>{
 
 test('redesign preview replaces all three variants, downloads backup and supports undo',async({page})=>{
   const {saved}=await setup(page,false,false,false,doc=>Object.assign(doc,createPresetDocument('trien-lam')));
-  await page.getByRole('combobox',{name:'Chọn thiết kế mới'}).selectOption('xuat-ban-so');
+  await page.getByTitle('Tùy chọn mẫu & đồng bộ').click();
+  await page.locator('select').filter({has: page.locator('option[value="xuat-ban-so"]')}).selectOption('xuat-ban-so');
   const dialog=page.getByRole('dialog');
   await expect(dialog).toContainText('Thay thiết kế cả 3 thiết bị');
   const downloadPromise=page.waitForEvent('download');
   await dialog.getByRole('button',{name:'Áp dụng Mẫu 2',exact:true}).click();
   expect((await downloadPromise).suggestedFilename()).toContain('cms-draft-audit.json');
-  await expect.poll(()=>JSON.stringify(saved())).toContain('Đọc trên mọi thiết bị');
+  const sections = (doc: ReturnType<typeof createDocument>) =>
+    Object.values(doc.variants).map(variant => variant.sections[0].name);
+  await expect.poll(() => sections(saved())).toEqual(sections(createPresetDocument('xuat-ban-so')));
   await page.getByTitle('Hoàn tác (Ctrl+Z)').click();
-  await expect.poll(()=>JSON.stringify(saved())).toContain('Dấu ấn trên từng trang sách');
+  await expect.poll(() => sections(saved())).toEqual(sections(createPresetDocument('trien-lam')));
 });

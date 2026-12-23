@@ -1,0 +1,45 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "urn:nxb:vex:unifi-network-application:20261212",
+  "author": "NXB IT - WiFiMarketing",
+  "timestamp": "2026-12-12T00:00:00Z",
+  "version": 2,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2026-47884"
+      },
+      "products": [
+        {
+          "@id": "pkg:maven/org.springframework/spring-webmvc@6.2.19"
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Upstream fix spring-framework 692dbc9160 (Apply ResourceHandlerUtils checks in XsltView) backported to 6.2.19 and XsltView recompiled into usr/lib/unifi/lib/local/spring-webmvc-6.2.19.jar (manifest X-NXB-Backport). UniFi does not reference XsltView. Build: deploy/image-patches/unifi-network-application."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-47890"
+      },
+      "products": [
+        {
+          "@id": "pkg:maven/org.springframework/spring-webmvc@6.2.19"
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Upstream fix spring-framework 1994e0ebd0 (Escape SSE view fragments) backported to 6.2.19 and ResponseBodyEmitterReturnValueHandler recompiled into usr/lib/unifi/lib/local/spring-webmvc-6.2.19.jar (manifest X-NXB-Backport). UniFi does not use SSE view fragments. Build: deploy/image-patches/unifi-network-application."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-59281"
+      },
+      "products": [
+        {
+          "@id": "pkg:maven/org.springframework/spring-web@6.2.19"
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Upstream fix spring-framework ac0f8be0d8 / 8cb1151375 (Ensure consistent EscapedErrors field error escaping) hand-ported to 6.2.19 (@Nullable placement differs) and EscapedErrors recompiled into usr/lib/unifi/lib/local/spring-web-6.2.19.jar (manifest X-NXB-Backport). Patch: deploy/image-patches/unifi-network-application/spring-web-6.2.19-CVE-2026-59281.patch."
+    }
+  ]
+}

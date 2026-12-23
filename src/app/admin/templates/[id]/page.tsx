@@ -13,6 +13,7 @@ interface Template {
   id: string;
   name: string;
   status: string;
+  draftVersion: number;
   thumbnail?: string;
   createdAt: string;
   updatedAt: string;
@@ -43,13 +44,18 @@ export default function TemplateSettingsPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!canOperate) return;
+    if (!canOperate || !template || !name.trim()) return;
     setSaving(true);
     try {
-      await api.put(`/api/templates/${id}`, { name, status }, token!);
+      const res = await api.put<{data:Template}>(`/api/templates/${id}`, {
+        name:name.trim(), expectedVersion:template.draftVersion,
+        ...(status !== template.status ? {status} : {}),
+      }, token!);
+      setTemplate(res.data);
+      setName(res.data.name);
       toast.success('Đã cập nhật');
-    } catch {
-      toast.error('Cập nhật thất bại');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Cập nhật thất bại');
     } finally {
       setSaving(false);
     }
@@ -94,7 +100,7 @@ export default function TemplateSettingsPage() {
           </label>
           <input
             type="text"
-            defaultValue={name}
+            value={name}
             onChange={(e) => setName(e.target.value)}
             className="w-full px-4 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             required

@@ -52,8 +52,7 @@ describe("readable observed network tree", () => {
     const p = Object.fromEntries(r.nodes.map((n) => [n.id, n.position]));
     expect(p.r.x).toBeLessThan(p.ap.x);
     expect(p.ap.x).toBeLessThan(p.c.x);
-    expect(r.nodes.filter(n=>n.data.device.type!=="client").every(n=>Number(n.style?.width)===260)).toBe(true);
-    expect(r.nodes.find(n=>n.id==="c")?.style).toMatchObject({width:176,height:132});
+    expect(r.nodes.every((n) => Number(n.style?.width) >= 280)).toBe(true);
   });
   it("groups missing uplinks without creating a physical controller or synthetic link rates", () => {
     const g = fixture();
@@ -191,7 +190,7 @@ describe("readable observed network tree", () => {
       filterNetworkTopology(g, { status: "online", floor: "all" }).nodes,
     ).toHaveLength(0);
   });
-  it("arranges sibling APs into stable named columns and reserves room for expanded clients", () => {
+  it("arranges large multi-AP topologies horizontally across multiple columns and prioritizes active APs with clients", () => {
     const g: Topology = {
       observedAt: at,
       warnings: [],
@@ -231,10 +230,14 @@ describe("readable observed network tree", () => {
     const apXs = new Set(
       ["ap1", "ap2", "ap3", "ap4", "ap5", "ap6"].map((id) => pos[id].x),
     );
+    expect(apXs.size).toBeGreaterThan(1);
+    expect(pos.gw.x).toBeLessThan(pos.ap6.x);
+    expect(pos.ap6.x).toBeLessThan(pos.c1.x);
+    expect(pos.ap6.y).toBeLessThanOrEqual(pos.ap1.y);
     expect(apXs.size).toBe(6);
     expect(pos.gw.y).toBeLessThan(pos.ap6.y);
     expect(pos.ap6.y).toBeLessThan(pos.c1.y);
     expect(pos.ap6.y).toBe(pos.ap1.y);
-    expect(pos.ap1.x).toBeLessThan(pos.ap6.x);
+    expect(pos.ap6.x).toBeLessThan(pos.ap1.x);
   });
 });

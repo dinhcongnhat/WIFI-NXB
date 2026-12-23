@@ -66,15 +66,16 @@ async function handlePUT(
     if (templateStatus === 'published') {
       const current = await prisma.template.findUnique({ where: { id: params.id } });
       if (!current) return NextResponse.json({ success: false, error: 'Template not found' }, { status: 404 });
+      let publishVersion = version ?? current.draftVersion;
       if (name !== undefined || layoutJson !== undefined || thumbnail !== undefined) {
         delete data.status;
-        await saveDraft(prisma, params.id, version, data);
+        const draft = await saveDraft(prisma, params.id, layoutJson === undefined ? publishVersion : version, data);
+        publishVersion = draft.draftVersion;
       }
-      const updated = await prisma.template.findUniqueOrThrow({ where: { id: params.id } });
       const published = await publishDraft(
         prisma,
         params.id,
-        updated.draftVersion,
+        publishVersion,
         String(user.id || user.username || 'admin')
       );
       return NextResponse.json({ success: true, data: templateForRead(published) });

@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useCallback, useMemo, useRef } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { UploadActivity } from '@/components/media/UploadActivity';
+import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { X, Play } from 'lucide-react';
 import { syncDeviceChanges, syncDeviceContent, type DeviceSyncMode } from '@/lib/cms/device-sync';
@@ -114,13 +115,25 @@ export default function CmsBuilder({
     });
   }
 
-  const { state: saveState, error: saveError, version, markVersion, flush } = useDraftSave(
-    templateId,
-    document,
-    initialVersion,
-    token,
-    true
-  );
+  const router = useRouter();
+  const [uploads, setUploads] = useState(0);
+  const trackUpload = useCallback((delta: number) => setUploads(n => n + delta), []);
+  const uploading = uploads > 0;
+  const { state: saveState, error: saveError, version, markVersion, flush, backup, dismissBackup, backupError } =
+    useDraftSave(templateId, document, initialVersion, uploading);
+
+  function saveNow() {
+    if (uploading) return;
+    void flush().catch(() => { /* The persistent error banner offers retry and backup. */ });
+  }
+
+  async function leaveEditor() {
+    if (uploading) { toast.error('Hãy chờ tải tệp xong hoặc hủy tải trước khi rời trang.'); return; }
+    try {
+      await flush();
+      router.push('/admin/templates');
+    } catch { /* Stay on the document until the save is confirmed. */ }
+  }
 
   const [activePresetIndex, setActivePresetIndex] = useState(0);
   const [zoomMode, setZoomMode] = useState<'fit' | number>('fit');
@@ -136,6 +149,7 @@ export default function CmsBuilder({
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
   const [showPublishModal, setShowPublishModal] = useState(false);
   const [showRevisionsModal, setShowRevisionsModal] = useState(false);
+  const [insertMedia, setInsertMedia] = useState<'logo' | 'image' | 'video' | null>(null);
   const [showMediaPicker, setShowMediaPicker] = useState(false);
   const [replacementPreset, setReplacementPreset] = useState<TemplatePreset | null>(null);
   const [attendancePreviewState, setAttendancePreviewState] = useState<AttendanceFormPreviewState>('normal');
@@ -224,6 +238,10 @@ export default function CmsBuilder({
       return;
     }
     if (type === 'flow_content' || (screen !== 'portal' && type === 'connect_button')) return;
+    if (!media && (type === 'logo' || type === 'image' || type === 'video')) {
+      setInsertMedia(type);
+      return;
+    }
     const node = createNode(type, document.variants[activeDevice].viewport.width);
     if (media) {
       setNodeMedia(node, 'src', media.url);
@@ -259,9 +277,7 @@ export default function CmsBuilder({
 
     selectNode(node.id, newSectionId);
     toast.success(`Đã thêm ${node.name}`);
-    if (['logo', 'image'].includes(type) && !media) {
-      setShowMediaPicker(true);
-    }
+
   }
 
   const updateLayout = (sid: string, id: string, layout: NodeLayout) =>
@@ -357,8 +373,8 @@ export default function CmsBuilder({
     setShowMediaPicker(false);
   }
 
-  function downloadDraft() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(document, null, 2)], { type: 'application/json' }));
+  function downloadDraft(source = document) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(source, null, 2)], { type: 'application/json' }));
     const link = window.document.createElement('a');
     link.href = url;
     link.download = `cms-draft-${templateId}.json`;
@@ -434,6 +450,7 @@ export default function CmsBuilder({
   };
 
   return (
+    <UploadActivity.Provider value={trackUpload}>
     <div className="cms-editor fixed inset-0 z-50 flex flex-col overflow-hidden bg-slate-100 text-slate-900">
       {/* ─── Unified Clean Header Bar ─── */}
       <CmsTopBar
@@ -448,6 +465,9 @@ export default function CmsBuilder({
         mode={mode}
         saveState={saveState}
         saveError={saveError}
+        uploading={uploading}
+        onSave={saveNow}
+        onBack={() => void leaveEditor()}
         canUndo={canUndo}
         canRedo={canRedo}
         onSelectDevice={chooseDevice}
@@ -495,6 +515,27 @@ export default function CmsBuilder({
         onDownloadDraft={downloadDraft}
       />
 
+      {backup && (
+        <div className="fixed inset-0 z-[90] grid place-items-center bg-slate-950/40 p-4" role="alertdialog" aria-modal="true" aria-labelledby="draft-heading">
+          <div className="max-w-md space-y-4 rounded-xl bg-white p-5 shadow-xl">
+            <h2 id="draft-heading" className="font-semibold">Có bản nháp chưa lưu trên thiết bị này</h2>
+            <p>Bản cục bộ lúc {new Date(backup.updatedAt).toLocaleString('vi-VN')}.
+              {backup.version !== initialVersion && ' Mẫu trên máy chủ đã thay đổi. Bạn có thể tải bản cục bộ để đối chiếu.'}</p>
+            <div className="flex flex-wrap gap-2">
+              {backup.version === initialVersion && (
+                <button autoFocus className="rounded bg-blue-600 px-3 text-white" onClick={() => { commitRaw(backup.document); dismissBackup(); }}>
+                  Khôi phục bản nháp
+                </button>
+              )}
+              <button className="border px-3" onClick={() => downloadDraft(backup.document)}>Tải bản cục bộ</button>
+              <button className="border px-3" onClick={dismissBackup}>Bỏ bản cục bộ</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {backupError && <div role="alert" className="bg-amber-50 p-2 text-center text-sm text-amber-900">
+        Trình duyệt không thể lưu bản dự phòng. <button className="underline" onClick={() => downloadDraft()}>Tải bản nháp</button>
+      </div>}
       {/* Save conflict or error alert if any */}
       {(saveState === 'error' || saveState === 'conflict') && (
         <div role="alert" className="flex shrink-0 flex-wrap items-center gap-3 border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-800">
@@ -502,12 +543,13 @@ export default function CmsBuilder({
           {saveState === 'error' && (
             <button
               className="border border-rose-300 bg-white px-3 py-1 font-medium rounded"
+              disabled={uploading}
               onClick={() => void flush().catch((e) => toast.error(e instanceof Error ? e.message : 'Lưu thất bại.'))}
             >
               Thử lưu lại
             </button>
           )}
-          <button className="border border-rose-300 bg-white px-3 py-1 font-medium rounded" onClick={downloadDraft}>
+          <button className="border border-rose-300 bg-white px-3 py-1 font-medium rounded" onClick={() => downloadDraft()}>
             Tải bản nháp dự phòng
           </button>
         </div>
@@ -564,6 +606,7 @@ export default function CmsBuilder({
               onSelectSection={common.onSelectSection}
               onUpdateNodeLayout={updateLayout}
               onCommitGesture={commit}
+              onSave={saveNow}
               onUndo={undo}
               onRedo={redo}
               onDeleteNode={deleteNode}
@@ -628,6 +671,13 @@ export default function CmsBuilder({
       )}
 
       {/* Media Picker Modal */}
+      {insertMedia && (
+        <MediaPicker
+          accept={insertMedia === 'video' ? 'video/*' : 'image/*'}
+          onClose={() => setInsertMedia(null)}
+          onSelect={url => { addNode(insertMedia, undefined, {url}); setInsertMedia(null); }}
+        />
+      )}
       {showMediaPicker && (
         <MediaPicker
           onSelect={replaceMedia}
@@ -696,5 +746,6 @@ export default function CmsBuilder({
         }}
       />
     </div>
+    </UploadActivity.Provider>
   );
 }

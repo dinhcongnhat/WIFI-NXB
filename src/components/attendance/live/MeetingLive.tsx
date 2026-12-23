@@ -73,7 +73,7 @@ export function MeetingKpis({ stats, filter, onFilter, threshold }: {
     { key: 'PRESENT', label: 'Hiện diện', value: present, sub: 'Đang trong phòng', tone: 'ok' },
     { key: 'TEMPORARY_ABSENT', label: 'Mất kết nối', value: stats?.temporaryAbsentCount || 0, sub: 'Đang đếm ngưỡng', tone: 'warn' },
     { key: 'ALERT_ABSENT', label: 'Vắng quá ngưỡng', value: stats?.alertAbsentCount || 0, sub: `Quá ${threshold} phút`, tone: 'crit' },
-    { key: 'UNKNOWN', label: 'Chưa xác định', value: stats?.unknownCount || 0, sub: 'Chưa thấy trên AP', tone: 'neutral' },
+    { key: 'UNKNOWN', label: 'Chưa xác định', value: stats?.unknownCount || 0, sub: 'Chờ đồng bộ tín hiệu AP', tone: 'neutral' },
   ];
   return (
     <section aria-label="Chỉ số điểm danh" className="meeting-kpis">
@@ -102,9 +102,12 @@ export function PresenceTrend({ values }: { values: (number | null)[] }) {
 
 export function apLoad(registrations: AttendanceRegistrationDto[], aps: TargetAccessPoint[] = []) {
   const counts = new Map<string, number>();
-  for (const r of registrations) if (r.status === 'PRESENT' && r.currentApMac) counts.set(r.currentApMac, (counts.get(r.currentApMac) || 0) + 1);
+  for (const r of registrations) {
+    const mac = r.currentApMac?.trim().toLowerCase();
+    if (r.status === 'PRESENT' && mac) counts.set(mac, (counts.get(mac) || 0) + 1);
+  }
   return [...counts.entries()]
-    .map(([mac, value]) => ({ key: mac, label: aps.find(ap => ap.mac === mac)?.name || mac, title: mac, value }))
+    .map(([mac, value]) => ({ key: mac, label: aps.find(ap => ap.mac.trim().toLowerCase() === mac)?.name || mac, title: mac, value }))
     .sort((a, b) => b.value - a.value);
 }
 

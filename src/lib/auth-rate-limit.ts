@@ -63,10 +63,15 @@ export async function adminLoginLockRemaining(username:string,source:string,stor
  try{const ttl=await bounded(store.eval(LOCK_SCRIPT,1,lockKeys(username,source)[1]));if(typeof ttl!=='number'||!Number.isFinite(ttl))return null;return ttl>0?Math.ceil(ttl/1000):0;}catch{return null;}
 }
 /** Counts a wrong password or code. `lockedFor` is the new lock in seconds, `remaining` the tries left before it. */
-export async function recordAdminLoginFailure(username:string,source:string,store:RedisEval):Promise<{lockedFor:number;remaining:number}|null>{
+export async function recordAdminLoginFailure(username:string,source:string,store:RedisEval&{sadd?(key:string,...members:string[]):Promise<unknown>;pexpire?(key:string,ms:number):Promise<unknown>}):Promise<{lockedFor:number;remaining:number}|null>{
  try{
-  const result=await bounded(store.eval(FAILURE_SCRIPT,2,...lockKeys(username,source),FAILURE_MEMORY_MS,LOGIN_FAILURES_PER_LOCK,LOGIN_LOCK_BASE_MS,LOGIN_LOCK_MAX_MS));
+  const keys=lockKeys(username,source);
+  const result=await bounded(store.eval(FAILURE_SCRIPT,2,...keys,FAILURE_MEMORY_MS,LOGIN_FAILURES_PER_LOCK,LOGIN_LOCK_BASE_MS,LOGIN_LOCK_MAX_MS));
   if(!Array.isArray(result)||typeof result[0]!=='number'||typeof result[1]!=='number')return null;
+  if(store.sadd&&store.pexpire){
+   const idx='auth:lockout-index:v1:'+hash(username.trim().toLowerCase());
+   await bounded(Promise.all([store.sadd(idx,...keys),store.pexpire(idx,FAILURE_MEMORY_MS)])).catch(()=>{});
+  }
   return {lockedFor:Math.ceil(result[1]/1000),remaining:result[1]>0?LOGIN_FAILURES_PER_LOCK:LOGIN_FAILURES_PER_LOCK-result[0]%LOGIN_FAILURES_PER_LOCK};
  }catch{return null;}
 }
@@ -87,6 +92,27 @@ export async function acquireAdminLoginSlot(username:string,source:string,store:
 }
 export async function clearAdminLoginFailures(username:string,source:string,store:RedisEval):Promise<void>{
  try{await bounded(store.eval(CLEAR_SCRIPT,2,...lockKeys(username,source)));}catch{}
+}
+/**
+ * Targeted emergency unlock (TCVN 14423:2026 4.5.2.2b): clears lockout & login rate-limit keys
+ * for a single username without wiping lockouts belonging to other accounts or attackers.
+ */
+export async function clearAdminLockoutsForUser(
+ username:string,
+ store:{smembers?(key:string):Promise<string[]>;del?(...keys:string[]):Promise<unknown>},
+):Promise<number>{
+ if(!store.del)return 0;
+ const normalized=username.trim().toLowerCase();
+ const idx='auth:lockout-index:v1:'+hash(normalized);
+ const indexed=store.smembers?await bounded(store.smembers(idx)).catch(()=>[]):[];
+ const keys=new Set<string>([
+  idx,
+  'auth:login:v1:account:'+hash(normalized),
+  ...lockKeys(normalized,'unsealed'),
+  ...indexed,
+ ]);
+ const removed=await bounded(store.del(...Array.from(keys)));
+ return typeof removed==='number'?removed:0;
 }
 /** "3 phút", "1 phút 30 giây", "45 giây". */
 export function formatLockDuration(seconds:number):string{

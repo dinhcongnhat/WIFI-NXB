@@ -50,6 +50,12 @@ echarts.use([
 ]);
 
 interface ReportData {
+  allCampaigns?: Array<{
+    id: string;
+    name: string;
+    ssid: string;
+    active: boolean;
+  }>;
   summary: {
     totalCampaigns: number;
     activeCampaigns: number;
@@ -112,6 +118,12 @@ interface ReportData {
     loginTime: string;
     campaign: { id: string; name: string; ssid: string } | null;
   }>;
+  logsPagination?: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+  };
   updatedAt: string;
 }
 
@@ -138,7 +150,18 @@ export default function ReportsPage() {
   const [exportDays, setExportDays] = useState('30');
   const [exporting, setExporting] = useState(false);
   const [logSearch, setLogSearch] = useState('');
+  const [debouncedLogSearch, setDebouncedLogSearch] = useState('');
+  const [logsPage, setLogsPage] = useState(1);
+  const [logsPageSize, setLogsPageSize] = useState(50);
   const [isDark, setIsDark] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedLogSearch(logSearch.trim());
+      setLogsPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [logSearch]);
 
   // Synchronize dark mode state with HTML root class
   useEffect(() => {
@@ -164,6 +187,9 @@ export default function ReportsPage() {
         q.set('days', dateRange);
       }
       if (campaignFilter) q.set('campaignId', campaignFilter);
+      q.set('logsPage', String(logsPage));
+      q.set('logsPageSize', String(logsPageSize));
+      if (debouncedLogSearch) q.set('logsSearch', debouncedLogSearch);
 
       const res = await fetch(`/api/reports?${q.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -178,7 +204,7 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [token, dateRange, customRange, fromDate, toDate, campaignFilter]);
+  }, [token, dateRange, customRange, fromDate, toDate, campaignFilter, logsPage, logsPageSize, debouncedLogSearch]);
 
   useEffect(() => {
     void fetchReports();
@@ -238,7 +264,7 @@ export default function ReportsPage() {
 
     return {
       textStyle: { fontFamily: 'Inter, sans-serif' },
-      grid: { left: 45, right: 20, top: 35, bottom: 35 },
+      grid: { left: 16, right: 20, top: 38, bottom: 32, containLabel: true },
       tooltip: {
         trigger: 'axis',
         backgroundColor: isDark ? '#0f172a' : '#ffffff',
@@ -253,11 +279,13 @@ export default function ReportsPage() {
         type: 'category',
         data: data.charts.dailyGrowth.map((d: { label: string }) => d.label),
         axisLine: { lineStyle: { color: isDark ? '#334155' : '#e2e8f0' } },
-        axisLabel: { color: textCol, fontSize: 12 },
+        axisLabel: { color: textCol, fontSize: 12, hideOverlap: true },
       },
       yAxis: {
         type: 'value',
-        axisLabel: { color: textCol, fontSize: 12 },
+        minInterval: 1,
+        splitNumber: 4,
+        axisLabel: { color: textCol, fontSize: 12, hideOverlap: true },
         splitLine: { lineStyle: { color: splitLineCol } },
       },
       series: [
@@ -497,11 +525,14 @@ export default function ReportsPage() {
             </span>
             <select
               value={campaignFilter}
-              onChange={(e) => setCampaignFilter(e.target.value)}
+              onChange={(e) => {
+                setCampaignFilter(e.target.value);
+                setLogsPage(1);
+              }}
               className="min-w-0 flex-1 sm:max-w-xs rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             >
-              <option value="">Tất cả chiến dịch ({data?.charts.topCampaigns.length || 0})</option>
-              {(data?.charts.topCampaigns || []).map((c) => (
+              <option value="">Tất cả chiến dịch ({(data?.allCampaigns || data?.charts.topCampaigns || []).length})</option>
+              {(data?.allCampaigns || data?.charts.topCampaigns || []).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} ({c.ssid})
                 </option>
@@ -636,7 +667,7 @@ export default function ReportsPage() {
               </div>
               <div className="p-4">
                 {dailyChartOption && Object.keys(dailyChartOption).length > 0 ? (
-                  <ReactEChartsCore echarts={echarts} option={dailyChartOption} style={{ height: 280 }} />
+                  <ReactEChartsCore echarts={echarts} option={dailyChartOption} notMerge={true} lazyUpdate={true} style={{ height: 280 }} />
                 ) : (
                   <div className="admin-empty-state">Đang tải biểu đồ xu hướng...</div>
                 )}
@@ -650,7 +681,7 @@ export default function ReportsPage() {
               </div>
               <div className="p-4">
                 {ssidChartOption && Object.keys(ssidChartOption).length > 0 ? (
-                  <ReactEChartsCore echarts={echarts} option={ssidChartOption} style={{ height: 280 }} />
+                  <ReactEChartsCore echarts={echarts} option={ssidChartOption} notMerge={true} lazyUpdate={true} style={{ height: 280 }} />
                 ) : (
                   <div className="admin-empty-state">Chưa có số liệu SSID</div>
                 )}
@@ -666,7 +697,7 @@ export default function ReportsPage() {
             </div>
             <div className="p-4">
               {hourlyChartOption && Object.keys(hourlyChartOption).length > 0 ? (
-                <ReactEChartsCore echarts={echarts} option={hourlyChartOption} style={{ height: 220 }} />
+                <ReactEChartsCore echarts={echarts} option={hourlyChartOption} notMerge={true} lazyUpdate={true} style={{ height: 220 }} />
               ) : (
                 <div className="admin-empty-state">Đang tải biểu đồ khung giờ...</div>
               )}
@@ -1096,6 +1127,79 @@ export default function ReportsPage() {
               </tbody>
             </table>
           </div>
+          {data?.logsPagination && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
+              <div className="flex flex-wrap items-center gap-3">
+                <span>
+                  Hiển thị{' '}
+                  <strong>
+                    {data.logsPagination.total === 0
+                      ? 0
+                      : (data.logsPagination.page - 1) * data.logsPagination.pageSize + 1}
+                    –
+                    {Math.min(
+                      data.logsPagination.page * data.logsPagination.pageSize,
+                      data.logsPagination.total
+                    )}
+                  </strong>{' '}
+                  trong <strong>{fmt(data.logsPagination.total)}</strong> bản ghi
+                </span>
+                <label className="inline-flex items-center gap-1.5">
+                  <span>Mỗi trang:</span>
+                  <select
+                    aria-label="Số dòng mỗi trang"
+                    value={logsPageSize}
+                    onChange={(e) => {
+                      setLogsPageSize(Number(e.target.value));
+                      setLogsPage(1);
+                    }}
+                    className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  >
+                    <option value={20}>20</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                  </select>
+                </label>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-sm"
+                  disabled={loading || data.logsPagination.page <= 1}
+                  onClick={() => setLogsPage(1)}
+                >
+                  Đầu
+                </button>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-sm"
+                  disabled={loading || data.logsPagination.page <= 1}
+                  onClick={() => setLogsPage((p) => Math.max(1, p - 1))}
+                >
+                  Trang trước
+                </button>
+                <span className="px-2 font-mono">
+                  Trang {data.logsPagination.page} / {data.logsPagination.totalPages}
+                </span>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-sm"
+                  disabled={loading || data.logsPagination.page >= data.logsPagination.totalPages}
+                  onClick={() => setLogsPage((p) => Math.min(data.logsPagination!.totalPages, p + 1))}
+                >
+                  Trang sau
+                </button>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-sm"
+                  disabled={loading || data.logsPagination.page >= data.logsPagination.totalPages}
+                  onClick={() => setLogsPage(data.logsPagination!.totalPages)}
+                >
+                  Cuối
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       )}
 

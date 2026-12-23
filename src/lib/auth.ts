@@ -11,7 +11,9 @@ export function signToken(payload: Record<string, unknown>): string {
 
 export function verifyToken(token: string): Record<string, unknown> | null {
   try {
-    return jwt.verify(token, signingSecret(), { algorithms: ['HS256'] }) as Record<string, unknown>;
+    const payload = jwt.verify(token, signingSecret(), { algorithms: ['HS256'] }) as Record<string, unknown>;
+    if (payload?.typ === 'refresh') return null;
+    return payload;
   } catch {
     return null;
   }

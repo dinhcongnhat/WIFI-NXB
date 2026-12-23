@@ -60,6 +60,12 @@ vi.mock("@/lib/monitor/retention", () => ({ runRetention: async () => {} }));
 vi.mock("@/lib/monitor/syslog", () => ({
   tailSyslog: async () => ({ available: true }),
 }));
+vi.mock("@/lib/monitor/waf-audit", () => ({
+  tailWafAudit: async () => ({ available: true, alerts: 0 }),
+}));
+vi.mock("@/lib/minio", () => ({
+  checkS3Health: async () => {},
+}));
 vi.mock("@/lib/monitor/zabbix", () => ({
   zabbix: {
     call: async () => "7.0.32",

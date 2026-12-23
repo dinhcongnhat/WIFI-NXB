@@ -39,6 +39,14 @@ export function decodeHostapdSsid(value:string|undefined):string {
  * a short window. Each operation still authenticates its own pinned SSH session
  * and reads its per-station proof (hostapd_cli, ipset) fresh. Writes never share.
  * UNIFI_AP_MCA_DUMP_SHARE_MS=0 disables sharing. */
+type HostKeyFamily='ed25519'|'rsa'|'ecdsa';
+const HOST_KEY_ALGORITHMS:Record<HostKeyFamily,string[]>={
+ ed25519:['ssh-ed25519'],
+ rsa:['rsa-sha2-512','rsa-sha2-256','ssh-rsa'],
+ ecdsa:['ecdsa-sha2-nistp256','ecdsa-sha2-nistp384','ecdsa-sha2-nistp521'],
+};
+const HOST_KEY_FAMILIES:HostKeyFamily[]=['rsa','ecdsa','ed25519'];
+const hostKeyFamilies=new Map<string,HostKeyFamily>();
 const mcaDumps=new Map<string,{at:number;value:Promise<string>}>();
 function mcaDumpShareMs():number{const v=Number(process.env.UNIFI_AP_MCA_DUMP_SHARE_MS);return Number.isInteger(v)&&v>=0&&v<=3000?v:1000;}
 export function sharedMcaDump(key:string,load:()=>Promise<string>):Promise<string>{
@@ -49,19 +57,23 @@ export function sharedMcaDump(key:string,load:()=>Promise<string>):Promise<strin
  entry.value.catch(()=>{if(mcaDumps.get(key)===entry)mcaDumps.delete(key);});
  return entry.value;
 }
-export function clearSharedMcaDumps():void{mcaDumps.clear();}
+export function clearSharedMcaDumps():void{mcaDumps.clear();hostKeyFamilies.clear();}
 registerSharedCacheReset(clearSharedMcaDumps);
 /** Authenticated AP identity and pinned SSH host key precede all managed AP operations. */
 async function performManagedAp<T>(input:ManagedApConnection,work:(run:(command:string,stdin?:string)=>Promise<string>,identity:string)=>Promise<T>,identityCommand:'mca-cli-op info'|'mca-dump'='mca-cli-op info'):Promise<T>{
  const apMac=canonicalDeviceMac(input.apMac);
  if(input.deadlineMs!==undefined&&(!Number.isInteger(input.deadlineMs)||input.deadlineMs<500||input.deadlineMs>15000))throw Error('Invalid AP observation deadline');
  if(isIP(input.host)!==4||!(/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(input.host))||![input.connectionId,input.site].every(v=>/^[a-zA-Z\d_-]{1,100}$/.test(v))||!input.username||!input.password)throw Error('Invalid managed AP connection');
- const key=`unifi:ap-host:${input.connectionId}:${input.site}:${apMac}`;const stored=await prisma.systemSetting.findUnique({where:{key}});const expected=(stored?.value as {sha256?:unknown}|undefined)?.sha256;
+ const key=`unifi:ap-host:${input.connectionId}:${input.site}:${apMac}`;const stored=await prisma.systemSetting.findUnique({where:{key}});
+ const storedValue=stored?.value as {sha256?:unknown;keyFamily?:unknown}|undefined;
+ const expected=storedValue?.sha256;
+ const storedFamily=typeof storedValue?.keyFamily==='string'&&(HOST_KEY_FAMILIES as string[]).includes(storedValue.keyFamily)?storedValue.keyFamily as HostKeyFamily:undefined;
  if(stored&&(typeof expected!=='string'||!/^[a-f\d]{64}$/.test(expected)))throw Error('Invalid AP SSH host identity');
  if(input.requirePinned!==false&&!stored)throw Error('Managed AP requires an existing SSH host identity');
- const connection=new Client();let fingerprint='',expired=false;
+ let activeConnection=null as Ssh|null,fingerprint='',expired=false,matchedFamily:HostKeyFamily|undefined;
  const run=(command:string,stdin='')=>new Promise<string>((resolve,reject)=>{
-  if(expired){reject(Error('AP observation deadline exceeded'));return;}
+  const connection=activeConnection;
+  if(expired||!connection){reject(Error('AP observation deadline exceeded'));return;}
   const timer=setTimeout(()=>{connection.destroy();reject(Error('AP cache operation timed out'));},5000);
   connection.exec(command,(error,channel)=>{
    if(error){clearTimeout(timer);reject(Error('AP cache command unavailable'));return;}
@@ -69,19 +81,62 @@ async function performManagedAp<T>(input:ManagedApConnection,work:(run:(command:
    channel.on('error',()=>{clearTimeout(timer);reject(Error('AP cache command failed'));});channel.on('close',(code:number)=>{clearTimeout(timer);if(code===0)resolve(output);else reject(Error('AP cache command refused'));});channel.end(stdin);
   });
  });
+ const connectPinned=async()=>{
+  const cacheKey=typeof expected==='string'?`${key}|${expected}`:'';
+  const knownFamily=storedFamily??(cacheKey?hostKeyFamilies.get(cacheKey):undefined);
+  const candidates:Array<HostKeyFamily|undefined>=!expected
+   ?[undefined]
+   :knownFamily
+    ?[knownFamily,...HOST_KEY_FAMILIES.filter(f=>f!==knownFamily)]
+    :[undefined,...HOST_KEY_FAMILIES];
+  for(let i=0;i<candidates.length;i++){
+   if(expired)throw Error('AP observation deadline exceeded');
+   const family=candidates[i];
+   const conn=new Client();
+   activeConnection=conn;
+   let keyMismatch=false;
+   try{
+    await new Promise<void>((resolve,reject)=>{
+     conn.once('ready',resolve);
+     conn.on('error',()=>reject(Error('Cannot authenticate managed AP')));
+     conn.connect({
+      host:input.host,port:22,username:input.username,password:input.password,readyTimeout:5000,hostHash:'sha256',
+      ...(family?{algorithms:{serverHostKey:HOST_KEY_ALGORITHMS[family]}}:{}) ,
+      hostVerifier:(hash:string)=>{
+       fingerprint=hash;
+       const ok=!expected||hash===expected;
+       if(!ok)keyMismatch=true;
+       return ok;
+      },
+     });
+    });
+    matchedFamily=family;
+    return;
+   }catch(err){
+    conn.end();
+    if(activeConnection===conn)activeConnection=null;
+    if(!keyMismatch||expired||i===candidates.length-1)throw err;
+   }
+  }
+ };
  const perform=async()=>{
-  await new Promise<void>((resolve,reject)=>{connection.once('ready',resolve);connection.on('error',()=>reject(Error('Cannot authenticate managed AP')));connection.connect({host:input.host,port:22,username:input.username,password:input.password,readyTimeout:5000,hostHash:'sha256',hostVerifier:(hash:string)=>{fingerprint=hash;return !expected||hash===expected;}});});
+  await connectPinned();
   const info=identityCommand==='mca-dump'&&input.mode==='read'&&typeof expected==='string'?await sharedMcaDump(`${key}|${expected}`,()=>run('mca-dump')):await run(identityCommand);const actual=identityCommand==='mca-dump'?String(JSON.parse(info)?.mac||'').toLowerCase():/MAC(?: Address)?:\s*([a-f\d:]{17})/i.exec(info)?.[1]?.toLowerCase();if(actual!==apMac||!/^[a-f\d]{64}$/.test(fingerprint))throw Error('Managed AP identity mismatch');
   if(!stored){
-   try{await prisma.systemSetting.create({data:{key,value:{version:1,sha256:fingerprint}}});}catch{const concurrent=await prisma.systemSetting.findUnique({where:{key}});if((concurrent?.value as {sha256?:unknown}|undefined)?.sha256!==fingerprint)throw Error('AP SSH identity changed');}
+   try{await prisma.systemSetting.create({data:{key,value:{version:1,sha256:fingerprint,...(matchedFamily?{keyFamily:matchedFamily}:{})}}});}catch{const concurrent=await prisma.systemSetting.findUnique({where:{key}});if((concurrent?.value as {sha256?:unknown}|undefined)?.sha256!==fingerprint)throw Error('AP SSH identity changed');}
+  }else if(typeof expected==='string'&&matchedFamily){
+   hostKeyFamilies.set(`${key}|${expected}`,matchedFamily);
+   if(storedFamily!==matchedFamily){
+    try{await (prisma.systemSetting as {update?:(args:unknown)=>Promise<unknown>}).update?.({where:{key},data:{value:{...(storedValue&&typeof storedValue==='object'?storedValue:{}),version:1,sha256:expected,keyFamily:matchedFamily}}});}catch{/* best-effort pin metadata upgrade */}
+   }
   }
   return await work(run,info);
  };
  let deadline:ReturnType<typeof setTimeout>|undefined;
  try{
   if(input.deadlineMs===undefined)return await perform();
-  return await Promise.race([perform(),new Promise<never>((_,reject)=>{deadline=setTimeout(()=>{expired=true;reject(Error('AP observation deadline exceeded'));connection.destroy();},input.deadlineMs);})]);
- }finally{if(deadline)clearTimeout(deadline);connection.end();}
+  return await Promise.race([perform(),new Promise<never>((_,reject)=>{deadline=setTimeout(()=>{expired=true;reject(Error('AP observation deadline exceeded'));activeConnection?.destroy();},input.deadlineMs);})]);
+ }finally{if(deadline)clearTimeout(deadline);(activeConnection as Ssh|null)?.end();}
 }
 /** Queue wait counts toward the observation deadline; no snapshot is shared across calls. */
 async function withManagedAp<T>(input:ManagedApConnection,work:(run:(command:string,stdin?:string)=>Promise<string>,identity:string)=>Promise<T>,identityCommand:'mca-cli-op info'|'mca-dump'='mca-cli-op info'):Promise<T>{
@@ -232,8 +287,11 @@ export async function readManagedApAttendanceStations(input:ManagedApConnection&
     const mac=normalizeMac(block.split(/\r?\n/)[0]);
     if(!validMac(mac)||!/^flags=.*\[AUTH\].*\[ASSOC\]/m.test(block))continue;
     const station=(vap.sta_table||[]).find((s:Record<string,any>)=>normalizeMac(s.mac)===mac);
-    const signal=/^signal=(-?\d+)/m.exec(block)?.[1];
-    result.push({mac,ap_mac:input.apMac,essid:input.ssid,ip:station?.ip,is_wired:false,is_guest:!input.gateway,authorized:input.gateway?true:members.includes(mac),signal:signal===undefined?undefined:Number(signal),apControlVerified:true});
+    const rawHostapdSignal=/^signal=(-?\d+)/m.exec(block)?.[1];
+    const hostapdSignal=rawHostapdSignal===undefined?NaN:Number(rawHostapdSignal);
+    const mcaSignal=typeof station?.signal==='number'&&Number.isFinite(station.signal)&&station.signal<0?station.signal:undefined;
+    const resolvedSignal=Number.isFinite(hostapdSignal)&&hostapdSignal<0?hostapdSignal:mcaSignal;
+    result.push({mac,ap_mac:input.apMac,essid:input.ssid,ip:station?.ip,is_wired:false,is_guest:!input.gateway,authorized:input.gateway?true:members.includes(mac),signal:resolvedSignal,apControlVerified:true});
    }
   }
   return result;

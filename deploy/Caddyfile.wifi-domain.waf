@@ -1,0 +1,171 @@
+{
+	admin off
+	auto_https disable_redirects
+	# Coraza WAF (OWASP CRS v4) replaces the SafeLine WAF on the Internet listener.
+	order coraza_waf first
+}
+
+(portal_log) {
+	# Bounded diagnostics: keep path/status only, never query strings or headers.
+	log {
+		output file /data/portal-access.json {
+			roll_size 5MiB
+			roll_keep 2
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>uri delete
+				resp_headers delete
+			}
+		}
+	}
+	log_append <portal_path {http.request.uri.path}
+}
+
+(cms_firewall) {
+	coraza_waf {args[0]} {
+		load_owasp_crs
+		directives `
+			Include @coraza.conf-recommended
+			SecArgumentsLimit {args[1]}
+			Include @crs-setup.conf.example
+			# The admin API uses PUT/PATCH/DELETE (CRS default allows only GET HEAD POST OPTIONS).
+			SecAction "id:900200,phase:1,pass,t:none,nolog,setvar:'tx.allowed_methods=|GET| |HEAD| |POST| |OPTIONS| |PUT| |PATCH| |DELETE|'"
+			# Admin content editors (templates/campaigns/announcements/attendance) legitimately submit HTML.
+			# For those authenticated admin endpoints only, skip the XSS rule group on body/query args;
+			# all other CRS groups (SQLi, RCE, LFI, scanners, protocol) still apply. Guest/public APIs keep the full rule set.
+			# Method and path are matched in ONE rule (REQUEST_LINE): Coraza runs ctl actions of a chain's first rule
+			# before the rest of the chain is evaluated.
+			SecRule REQUEST_LINE "@rx ^(?:POST|PUT|PATCH) /api/(?:templates|campaigns|announcements|attendance/templates|attendance/sessions)(?:/[^ ?]*)?(?:\?[^ ]*)? HTTP/" "id:1000,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=attack-xss;ARGS"
+			# Chunked media upload parts (authenticated admin, 8 MiB binary, SHA-256 checked by the backend): do not buffer
+			# or inspect the binary body and allow its octet-stream type (920420); URL, headers, method still go through CRS.
+			SecRule REQUEST_LINE "@rx ^PUT /api/media/uploads/[A-Za-z0-9_-]+/parts/[0-9]+ HTTP/" "id:1001,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off,ctl:ruleRemoveById=920420"
+			# Next.js dynamic-route chunks (/_next/static/chunks/app/admin/attendance/%5Bid%5D/page-*.js) trip 932130
+			# ("Unix shell expression") on the literal [id] folder name. GET/HEAD of built static JS only; all other rules apply.
+			SecRule REQUEST_LINE "@rx ^(?:GET|HEAD) /_next/static/chunks/app/[A-Za-z0-9/%._-]+\.js(?:\?[A-Za-z0-9=&._-]*)? HTTP/" "id:1002,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=932130"
+			Include @owasp_crs/*.conf
+			SecRuleEngine On
+			SecRequestBodyLimit 110100480
+			SecRequestBodyNoFilesLimit 1048576
+			SecRequestBodyLimitAction Reject
+			SecResponseBodyAccess Off
+			SecAuditEngine RelevantOnly
+			SecAuditLogParts ABHZ
+			SecAuditLogType Serial
+			SecAuditLog /data/waf-audit.log
+		`
+	}
+}
+
+(portal_routes) {
+	encode zstd gzip
+	# Enforce transport & browser security headers across every response (200/307/404/API) (F-11 / F-14).
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Frame-Options "DENY"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' about:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+		-Server
+		-X-Powered-By
+		-X-Middleware-Rewrite
+	}
+	# Captive portal form POSTs to /api/connect which 302-redirects to campaign destination URLs.
+	@portalCsp path /portal /portal/* /wifi /wifi/* /api/connect /api/connect/*
+	header @portalCsp {
+		>Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' about:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https: http:; upgrade-insecure-requests"
+	}
+	# Portal HTML and connection responses must not retain an old bundle or epoch.
+	# Defer the override until upstream has written its response headers.
+	@portalFresh path /portal /portal/* /wifi /wifi/* /api/portal /api/connect /api/connect/* /api/captive
+	header @portalFresh {
+		>Cache-Control "private, no-store, no-cache, max-age=0, must-revalidate"
+		>Pragma "no-cache"
+		>Expires "0"
+	}
+	@capport path /api/captive
+	handle @capport {
+		# Always overwrite client-supplied headers. The backend also verifies
+		# this secret and requires a source-preserving LAN path before enabling.
+		reverse_proxy 127.0.0.1:3001 {
+			header_up -X-Waf-Proxy-Token
+			header_up X-Portal-Client-IP {client_ip}
+			header_up X-Portal-Proxy-Token {$CAPPORT_PROXY_TOKEN}
+			header_up X-Portal-Proto https
+			header_up X-Portal-Authority wifi.nxbctqg.net
+			header_up X-Capport-Client-IP {client_ip}
+			header_up X-Capport-Proxy-Token {$CAPPORT_PROXY_TOKEN}
+			header_up X-Capport-Proto https
+			header_up X-Capport-Authority wifi.nxbctqg.net
+		}
+	}
+	# Route API traffic directly to the backend container so large uploads never stall
+	# inside Next.js frontend middleware proxy and X-Middleware-Rewrite cannot leak (F-06 / F-14).
+	@api path /api/*
+	handle @api {
+		reverse_proxy 127.0.0.1:3001 {
+			header_up -X-Waf-Proxy-Token
+			header_up X-Portal-Client-IP {client_ip}
+			header_up X-Portal-Proxy-Token {$CAPPORT_PROXY_TOKEN}
+			header_up X-Portal-Proto https
+			header_up X-Portal-Authority wifi.nxbctqg.net
+		}
+	}
+	handle {
+		# Seal every HTTPS request, including standalone Portal, legacy callback
+		# redirects, and admin login. Never copy incoming forwarded identities.
+		reverse_proxy 127.0.0.1:3000 {
+			header_up -X-Waf-Proxy-Token
+			header_up X-Portal-Client-IP {client_ip}
+			header_up X-Portal-Proxy-Token {$CAPPORT_PROXY_TOKEN}
+			header_up X-Portal-Proto https
+			header_up X-Portal-Authority wifi.nxbctqg.net
+		}
+	}
+}
+
+# LAN clients (WiFi guests, staff) connect here directly, as before.
+https://wifi.nxbctqg.net {
+	# Static wildcard certificate; renewal is managed by the operator.
+	tls /etc/caddy/certs/wifi.nxbctqg.net.fullchain.crt /etc/caddy/certs/wifi.nxbctqg.net.key
+	import portal_log
+	import portal_routes
+}
+
+# Internet clients: router dst-nat WAN:443 -> 192.168.1.253:8445 (formerly SafeLine).
+# TLS terminates here and every request passes the Coraza WAF (OWASP CRS v4, blocking mode)
+# before any portal handler. {client_ip} is the real client (direct connection, no proxy headers trusted).
+https://wifi.nxbctqg.net:8445 {
+	bind 192.168.1.253
+	tls /etc/caddy/certs/wifi.nxbctqg.net.fullchain.crt /etc/caddy/certs/wifi.nxbctqg.net.key
+	import portal_log
+	# A normal three-device layout already contains >1,600 JSON values.
+	# Keep both argument overflow rules and the 1 MiB JSON limit enabled.
+	@cmsWrite {
+		method POST PUT
+		path_regexp ^/api/templates(/[A-Za-z0-9_-]+)?$
+		header Content-Type application/json*
+	}
+	@otherRequests {
+		not {
+			method POST PUT
+			path_regexp ^/api/templates(/[A-Za-z0-9_-]+)?$
+			header Content-Type application/json*
+		}
+	}
+	import cms_firewall @cmsWrite 20000
+	import cms_firewall @otherRequests 1000
+	route {
+		# CAPPORT (RFC 8908) is LAN-only; return non-captive RFC 8908 JSON for Internet clients without sealing.
+		handle /api/captive {
+			header Content-Type "application/captive+json"
+			header Cache-Control "private, no-store, no-cache, max-age=0, must-revalidate"
+			header Referrer-Policy "no-referrer"
+			respond `{"captive":false,"user-portal-url":"https://wifi.nxbctqg.net/portal"}` 200
+		}
+		import portal_routes
+	}
+}

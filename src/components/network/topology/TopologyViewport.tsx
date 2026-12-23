@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef } from "react";
-import { useReactFlow, useStore } from "@xyflow/react";
+import { useReactFlow, useNodesStore } from "@xyflow/react";
 
 /** Measure each new structure before fitting and enabling viewport culling. */
 export function TopologyViewport({ structureKey, onFitted }: {
@@ -9,7 +9,7 @@ export function TopologyViewport({ structureKey, onFitted }: {
 }) {
   // Controlled nodes do not echo dimension changes through onNodesChange.
   // Read the measured internals rather than the cached nodesInitialized flag.
-  const initialized = useStore(state => state.nodeLookup.size > 0 &&
+  const initialized = useNodesStore(state => state.nodeLookup.size > 0 &&
     Array.from(state.nodeLookup.values()).every(node => !!node.measured.width && !!node.measured.height));
   const { fitView, getViewport, setViewport, getNodes, viewportInitialized } = useReactFlow();
   const fitted = useRef("");

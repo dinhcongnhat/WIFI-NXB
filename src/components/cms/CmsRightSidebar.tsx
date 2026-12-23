@@ -125,24 +125,12 @@ function SliderInput({
     onChange(next); // Realtime preview dispatch
   };
 
-  const handleTextChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value;
-    setText(raw);
+  // Typing a multi-digit position is one edit. Sliders still preview in real time.
+  const commitNumber = (raw: string) => {
     const num = Number(raw);
-    if (raw.trim() !== '' && Number.isFinite(num) && num >= min && num <= max) {
-      onChange(num); // Realtime preview dispatch
-    }
-  };
-
-  const handleBlur = () => {
-    const num = Number(text);
-    if (!text.trim() || !Number.isFinite(num)) {
-      setText(String(safeVal));
-      return;
-    }
-    const clamped = Math.min(max, Math.max(min, num));
-    setText(String(clamped));
-    if (clamped !== safeVal) onChange(clamped);
+    const next = raw.trim() && Number.isFinite(num) ? Math.min(max, Math.max(min, num)) : safeVal;
+    setText(String(next));
+    if (next !== safeVal) onChange(next);
   };
 
   const pct = Math.max(0, Math.min(100, ((safeVal - min) / (max - min)) * 100));
@@ -161,13 +149,13 @@ function SliderInput({
             max={max}
             step={step}
             value={text}
-            onChange={handleTextChange}
-            onBlur={handleBlur}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                handleBlur();
-                e.currentTarget.blur();
-              }
+            onChange={e => setText(e.currentTarget.value)}
+            onBlur={e => commitNumber(e.currentTarget.value)}
+            onKeyDown={e => {
+              if (e.key !== 'Enter' && e.key !== 'Escape') return;
+              e.preventDefault();
+              if (e.key === 'Escape') e.currentTarget.value = String(safeVal);
+              e.currentTarget.blur();
             }}
             className="w-11 text-right text-xs text-slate-900 font-mono tabular-nums bg-transparent outline-none"
           />
@@ -1379,7 +1367,7 @@ export default function CmsRightSidebar({
 
       {/* ──────────────────────── TAB 4: THUỘC TÍNH (INSPECTOR) ──────────────────────── */}
       {activeTab === 'inspector' && (
-        <div className="flex-1 overflow-y-auto p-4 space-y-5">
+        <div key={[device, screen, selectedSectionId, selectedNodeId].join(':')} className="flex-1 overflow-y-auto p-4 space-y-5">
           {(selectedNode || activeSection) ? (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/90 px-3 py-2">
               <div className="min-w-0 flex items-center gap-1.5 text-xs text-slate-600 truncate">
@@ -1427,7 +1415,7 @@ export default function CmsRightSidebar({
           ) : (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2.5">
               <span className="text-xs font-semibold text-blue-900 flex items-center gap-1.5">
-                <ImageIcon className="h-4 w-4 text-blue-600" /> Cài đặt Nền trang Portal
+                <ImageIcon className="h-4 w-4 text-blue-600" /> Nền trang
               </span>
             </div>
           )}
@@ -1646,25 +1634,6 @@ export default function CmsRightSidebar({
                       />
                     </div>
 
-                    <div>
-                      <label className={labelCls}>Hoặc nhập trực tiếp link URL ảnh (Online / CDN / MinIO)</label>
-                      <input
-                        type="text"
-                        placeholder="https://... hoặc /api/media/..."
-                        value={currentSrc}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          onUpdateDocument((d) => {
-                            const n = propertyNode(d);
-                            if (n) {
-                              setNodeMedia(n, 'src', val);
-                              (n.element as any).src = val;
-                            }
-                          });
-                        }}
-                        className={inputCls}
-                      />
-                    </div>
 
                     <div>
                       <label className={labelCls}>Mô tả ảnh (Alt text - SEO & a11y)</label>
@@ -1685,7 +1654,7 @@ export default function CmsRightSidebar({
                           onChange={(e) => updateNodeElement((el) => (el.objectFit = e.target.value))}
                           className={inputCls}
                         >
-                          <option value="cover">Phủ kín (Cover)</option>
+                          <option value="cover">Phủ kín</option>
                           <option value="contain">Vừa khung (Contain)</option>
                           <option value="fill">Dãn đều (Fill)</option>
                         </select>
@@ -1971,25 +1940,6 @@ export default function CmsRightSidebar({
                       />
                     </div>
 
-                    <div>
-                      <label className={labelCls}>Hoặc nhập trực tiếp link URL Logo</label>
-                      <input
-                        type="text"
-                        placeholder="https://... hoặc /api/media/..."
-                        value={currentSrc}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          onUpdateDocument((d) => {
-                            const n = propertyNode(d);
-                            if (n) {
-                              setNodeMedia(n, 'src', val);
-                              (n.element as any).src = val;
-                            }
-                          });
-                        }}
-                        className={inputCls}
-                      />
-                    </div>
 
                     <div>
                       <SliderInput
@@ -2101,32 +2051,13 @@ export default function CmsRightSidebar({
                           });
                         }}
                         accept="video/*"
-                        label="Tải video lên hoặc chọn từ MinIO"
+                        label="Video"
                       />
                     </div>
 
-                    <div>
-                      <label className={labelCls}>Hoặc nhập trực tiếp URL Video (MP4/WebM)</label>
-                      <input
-                        type="text"
-                        placeholder="https://... hoặc /api/media/..."
-                        value={currentSrc}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          onUpdateDocument((d) => {
-                            const n = propertyNode(d);
-                            if (n) {
-                              setNodeMedia(n, 'src', val);
-                              (n.element as any).src = val;
-                            }
-                          });
-                        }}
-                        className={inputCls}
-                      />
-                    </div>
 
                     <div>
-                      <label className={labelCls}>Ảnh bìa Video (Poster Thumbnail)</label>
+                      <label className={labelCls}>Ảnh bìa video</label>
                       <MediaUploadField
                         value={currentPoster}
                         onChange={(url: string) => {
@@ -2741,33 +2672,13 @@ export default function CmsRightSidebar({
                               });
                             }}
                             accept="video/*"
-                            label="Tải video quảng cáo hoặc chọn từ MinIO"
+                            label="Video quảng cáo"
                           />
                         </div>
 
-                        <div>
-                          <label className={labelCls}>Hoặc nhập trực tiếp URL Video</label>
-                          <input
-                            type="text"
-                            placeholder="https://... hoặc /api/media/..."
-                            value={currentVideoUrl}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              if (!val) setVideoMetaProbe(null);
-                              onUpdateDocument((d) => {
-                                const n = propertyNode(d);
-                                if (n) {
-                                  setNodeMedia(n, 'videoUrl', val);
-                                  (n.element as any).videoUrl = val;
-                                }
-                              });
-                            }}
-                            className={inputCls}
-                          />
-                        </div>
 
                         <div>
-                          <label className={labelCls}>Ảnh bìa Video Gate (Poster Thumbnail)</label>
+                          <label className={labelCls}>Ảnh bìa video</label>
                           <MediaUploadField
                             value={currentPoster}
                             onChange={(url: string) => {
@@ -2784,25 +2695,6 @@ export default function CmsRightSidebar({
                           />
                         </div>
 
-                        <div>
-                          <label className={labelCls}>Hoặc nhập trực tiếp URL ảnh bìa (Poster)</label>
-                          <input
-                            type="text"
-                            placeholder="https://... hoặc /api/media/..."
-                            value={currentPoster}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              onUpdateDocument((d) => {
-                                const n = propertyNode(d);
-                                if (n) {
-                                  setNodeMedia(n, 'poster', val);
-                                  (n.element as any).poster = val;
-                                }
-                              });
-                            }}
-                            className={inputCls}
-                          />
-                        </div>
 
                         <div className="grid grid-cols-2 gap-2">
                           <div>
@@ -3220,16 +3112,6 @@ export default function CmsRightSidebar({
                               label={`Tải ảnh slide ${idx + 1}`}
                             />
 
-                            <div>
-                              <label className={labelCls}>Hoặc nhập link URL ảnh slide</label>
-                              <input
-                                type="text"
-                                placeholder="https://... hoặc /api/media/..."
-                                value={slide.src || ''}
-                                onChange={(e) => handleUpdateSlide(idx, 'src', e.target.value)}
-                                className={inputCls}
-                              />
-                            </div>
 
                             <div className="grid grid-cols-2 gap-2">
                               <div>
@@ -3311,7 +3193,7 @@ export default function CmsRightSidebar({
                             onChange={(e) => updateNodeElement((el) => (el.objectFit = e.target.value))}
                             className={inputCls}
                           >
-                            <option value="cover">Phủ kín (Cover)</option>
+                            <option value="cover">Phủ kín</option>
                             <option value="contain">Vừa khung (Contain)</option>
                             <option value="fill">Dãn đều (Fill)</option>
                           </select>
@@ -3844,8 +3726,7 @@ export default function CmsRightSidebar({
                               label="Hoặc Ảnh nền khối (Chọn từ Thư viện / Dán Link URL)"
                               value={del.backgroundImage || mediaUrl(selectedNode.media.backgroundImage) || ''}
                               defaultFolderId="anh-nen-portal"
-                              alwaysShowUrlInput
-                              accept="image/*"
+                                      accept="image/*"
                               onChange={(url: string) => {
                                 onUpdateDocument((d) => {
                                   const n = propertyNode(d);
@@ -4270,9 +4151,9 @@ export default function CmsRightSidebar({
                 <div className="space-y-4">
                   {/* Base color / Gradient & Display type */}
                   <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <h5 className="text-[11px] font-semibold text-slate-700">Chế độ nền chính</h5>
-                      <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+                    <div className="space-y-2">
+                      <h5 className="text-xs font-semibold text-slate-700">Kiểu nền</h5>
+                      <div className="grid grid-cols-3 rounded-lg border border-slate-200 bg-white p-0.5">
                         <button
                           type="button"
                           onClick={() => updateBackground((b) => (b.bgMode = 'solid'))}
@@ -4381,16 +4262,16 @@ export default function CmsRightSidebar({
                         />
 
                         <div>
-                          <label className={labelCls}>Kiểu hiển thị ảnh/video</label>
+                          <label className={labelCls}>Hiển thị</label>
                           <select
                             value={bg.type || 'cover'}
                             onChange={(e) => updateBackground((b) => (b.type = e.target.value as any))}
                             className={inputCls}
                           >
-                            <option value="cover">Phủ kín (Cover)</option>
-                            <option value="contain">Vừa khít (Contain)</option>
-                            <option value="fill">Kéo dãn (Fill)</option>
-                            <option value="repeat">Lặp lại (Repeat)</option>
+                            <option value="cover">Phủ kín</option>
+                            <option value="contain">Vừa khít</option>
+                            <option value="fill">Kéo giãn</option>
+                            <option value="repeat">Lặp lại</option>
                           </select>
                         </div>
                       </div>
@@ -4402,7 +4283,6 @@ export default function CmsRightSidebar({
                     <MediaUploadField
                       value={bgImage}
                       defaultFolderId="anh-nen-portal"
-                      alwaysShowUrlInput
                       onChange={(url: string) => {
                         onUpdateDocument((d) => {
                           const target = screenSurface(d.variants[device], screen);
@@ -4416,13 +4296,13 @@ export default function CmsRightSidebar({
                         });
                       }}
                       accept="image/*"
-                      label=" Ảnh nền trang"
+                      label="Ảnh nền trang"
                     />
                   </div>
 
                   {/* Background Video picker */}
                   <div>
-                    <label className={labelCls}>Video nền (Background Video - Tùy chọn)</label>
+                    <label className={labelCls}>Video nền (tùy chọn)</label>
                     <MediaUploadField
                       value={bgVideo}
                       onChange={(url: string) => {
@@ -4441,27 +4321,6 @@ export default function CmsRightSidebar({
                     />
                   </div>
 
-                  <div>
-                    <label className={labelCls}>Hoặc nhập link URL video nền</label>
-                    <input
-                      type="text"
-                      placeholder="https://... hoặc /api/media/..."
-                      value={bgVideo}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        onUpdateDocument((d) => {
-                          const target = screenSurface(d.variants[device], screen);
-                          const ref = mediaRef(val);
-                          if (ref) {
-                            target.backgroundMedia.video = ref;
-                          } else {
-                            delete target.backgroundMedia.video;
-                          }
-                        });
-                      }}
-                      className={inputCls}
-                    />
-                  </div>
 
                   {/* OVERLAY COLOR, GRADIENT SCRIM & OPACITY SLIDER */}
                   <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-3">

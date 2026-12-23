@@ -1,4 +1,3 @@
-import {unifiApTraffic,unifiApMetadata} from "./unifi-ap-observation";
 import { clientIdentity } from "./client-identity";
 import {
   sampleTraffic,
@@ -56,12 +55,12 @@ const mac = (v: unknown) => String(v || "").toLowerCase();
 const key = (row: Observation) =>
   String(
     row.mac ||
-      row.macAddress ||
-      row._id ||
-      row.id ||
-      row[".id"] ||
-      row.name ||
-      "",
+    row.macAddress ||
+    row._id ||
+    row.id ||
+    row[".id"] ||
+    row.name ||
+    "",
   );
 function graph(observedAt: string) {
   const nodes = new Map<string, TopologyNode>();
@@ -139,7 +138,7 @@ export function buildUnifiTopology(
   const byMac = new Map<string, string>();
   const byId = new Map<string, string>();
   for (const d of devices) {
-    if (!key(d) || d.adopted === false) continue;
+    if (!key(d)) continue;
     const id = `device:${mac(key(d))}`;
     const type = /ugw|udm|gateway|router/i.test(d.type)
       ? "gateway"
@@ -155,7 +154,7 @@ export function buildUnifiTopology(
       mac: d.mac || d.macAddress,
       ip: d.ipAddress || d.ip,
       status: d.status,
-      traffic: type === "ap" ? unifiApTraffic(d, observedAt) : sampleTraffic(
+      traffic: sampleTraffic(
         unifiCounters(d),
         "UniFi · stat/device",
         observedAt,
@@ -163,11 +162,14 @@ export function buildUnifiTopology(
       meta: {
         model: d.model,
         version: d.version || d.displayableVersion,
+        serial: d.serial,
         uptime: d.uptime,
+        radioTable: d.radioTable || d.radio_table || [],
         portTable: d.portTable || d.port_table || [],
         uplink: d.uplink,
         clients: d.userNumSta ?? d.num_sta,
-        ...unifiApMetadata(d),
+        cpuUsage: d.cpuUsage,
+        memUsage: d.memUsage,
       },
     });
     if (d.mac || d.macAddress) byMac.set(mac(d.mac || d.macAddress), id);
@@ -178,18 +180,20 @@ export function buildUnifiTopology(
   );
   let coreGatewayId: string | undefined;
   if (!hasExplicitGateway) {
-    const reportsGateway = (d: Observation) => d.gateway_mac || d.gatewayMac || d.config_network?.gateway;
-    const gatewayEvidence = devices.find(d => d.status === "online" && reportsGateway(d)) || devices.find(reportsGateway);
+    const gatewayEvidence = devices.find(
+      (d) => d.gateway_mac || d.gatewayMac || d.config_network?.gateway,
+    );
     if (gatewayEvidence) {
       const gwMac = mac(
         gatewayEvidence.gateway_mac ||
-          gatewayEvidence.gatewayMac ||
-          gatewayEvidence.config_network?.gateway ||
-          "core-gateway",
+        gatewayEvidence.gatewayMac ||
+        gatewayEvidence.config_network?.gateway ||
+        "core-gateway",
       );
       const gwIp =
         gatewayEvidence.config_network?.gateway ||
-        gatewayEvidence.gateway_ip || undefined;
+        gatewayEvidence.gateway_ip ||
+        "192.168.1.1";
       coreGatewayId = g.add({
         id: `gateway:${gwMac}`,
         type: "gateway",
@@ -198,6 +202,7 @@ export function buildUnifiTopology(
         ip: gwIp,
         status: "online",
         meta: {
+          model: "Core Gateway / Switch",
           inferredFromGatewayMac: true,
         },
       });
@@ -254,23 +259,31 @@ export function buildUnifiTopology(
       byMac.get(
         mac(
           up.uplink_remote_mac ||
-            up.uplinkMac ||
-            up.uplink_mac ||
-            up.remoteMac || (mac(up.mac) !== mac(d.mac || d.macAddress) ? up.mac : undefined),
+          up.mac ||
+          up.uplinkMac ||
+          up.uplink_mac ||
+          up.remoteMac,
         ),
       ) ||
       byId.get(
         String(up.deviceId || d.uplinkDeviceId || d.uplink_device_id || ""),
       );
-    if (!source && coreGatewayId && g.nodes.get(target)?.type === "ap") {
+    if (coreGatewayId && g.nodes.get(target)?.type === "ap") {
+      const isWirelessMesh =
+        up.type === "wireless" || up.uplink_type === "wireless";
+      if (source && g.nodes.get(source)?.type === "ap" && !isWirelessMesh) {
+        source = coreGatewayId;
+      } else if (!source) {
+        source = coreGatewayId;
+      }
       source = coreGatewayId;
     }
     g.edge(
       source,
       target,
       "uplink",
-      source === coreGatewayId ? "logical" : "physical",
-      source === coreGatewayId ? "device.gateway_mac · gateway L3, cáp uplink chưa xác định" : "device.uplink",
+      "physical",
+      "device.uplink",
       up.uplink_remote_port || up.remotePort,
       up.port_idx || up.portIndex,
     );
@@ -377,7 +390,6 @@ export function buildUnifiTopology(
     } else if (edge.type === "wireless" || edge.type === "wired")
       edge.traffic = child?.traffic;
     // A device aggregate is not a measurement of its uplink; use uplink counters only.
-    else if (child?.traffic?.scope === "ap-uplink") edge.traffic = child.traffic;
     else if (child?.meta?.uplink)
       edge.traffic = sampleTraffic(
         unifiUplinkCounters(
@@ -391,6 +403,69 @@ export function buildUnifiTopology(
       edge.channel = child?.meta?.channel;
       edge.radio = child?.meta?.radio;
       edge.signal = child?.meta?.signal;
+    }
+  }
+  if (coreGatewayId) {
+    const nodeById = new Map(result.nodes.map((n) => [n.id, n]));
+    for (let pass = 0; pass < 3; pass++) {
+      for (const node of result.nodes) {
+        if (node.type !== "ap" && node.id !== coreGatewayId) continue;
+        const offline =
+          node.status === "offline" || node.status === "disconnected";
+        if (offline) continue;
+        const outLinks = result.links.filter((e) => e.source === node.id);
+        let sumDown = 0;
+        let sumUp = 0;
+        let sumDownBytes = 0;
+        let sumUpBytes = 0;
+        for (const out of outLinks) {
+          const t = out.traffic || nodeById.get(out.target)?.traffic;
+          if (!t) continue;
+          if (t.downloadBps != null && t.downloadBps > 0)
+            sumDown += t.downloadBps;
+          if (t.uploadBps != null && t.uploadBps > 0) sumUp += t.uploadBps;
+          if (t.downloadBytes != null && t.downloadBytes > 0)
+            sumDownBytes += t.downloadBytes;
+          if (t.uploadBytes != null && t.uploadBytes > 0)
+            sumUpBytes += t.uploadBytes;
+        }
+        const curDown = node.traffic?.downloadBps ?? 0;
+        const curUp = node.traffic?.uploadBps ?? 0;
+        const nextDown = Math.max(curDown, sumDown);
+        const nextUp = Math.max(curUp, sumUp);
+        node.traffic = {
+          downloadBytes:
+            Math.max(node.traffic?.downloadBytes ?? 0, sumDownBytes) ||
+            node.traffic?.downloadBytes ||
+            0,
+          uploadBytes:
+            Math.max(node.traffic?.uploadBytes ?? 0, sumUpBytes) ||
+            node.traffic?.uploadBytes ||
+            0,
+          downloadBps: nextDown,
+          uploadBps: nextUp,
+          perspective: "user",
+          source: node.traffic?.source || "UniFi · stat/device",
+          sampledAt: observedAt,
+        };
+        for (const inEdge of result.links) {
+          if (inEdge.target === node.id && inEdge.type === "uplink") {
+            const eDown = inEdge.traffic?.downloadBps ?? 0;
+            const eUp = inEdge.traffic?.uploadBps ?? 0;
+            inEdge.traffic = {
+              downloadBytes:
+                inEdge.traffic?.downloadBytes ?? node.traffic.downloadBytes,
+              uploadBytes:
+                inEdge.traffic?.uploadBytes ?? node.traffic.uploadBytes,
+              downloadBps: Math.max(eDown, nextDown),
+              uploadBps: Math.max(eUp, nextUp),
+              perspective: "user",
+              source: inEdge.traffic?.source || "UniFi · device.uplink",
+              sampledAt: observedAt,
+            };
+          }
+        }
+      }
     }
   }
   return result;
@@ -410,9 +485,7 @@ export function buildMikrotikTopology(
   leases: Observation[] = [],
 ): Topology {
   const g = graph(observedAt);
-  const enabledAddresses = addresses.filter(a => a.address && String(a.disabled) !== "true" && String(a.invalid) !== "true");
-  const bridgeNames = new Set(interfaces.filter(i => i.type === "bridge").map(i => i.name));
-  const routerIp = (enabledAddresses.find(a => bridgeNames.has(a.interface)) || enabledAddresses[0])?.address?.split("/")[0];
+  const routerIp = addresses.find((a) => a.address)?.address?.split("/")[0];
   const router = g.add({
     id: "router:local",
     type: "gateway",
@@ -553,7 +626,7 @@ export function buildMikrotikTopology(
       ip: ip,
       status:
         String(a.complete) === "false" ||
-        /failed|incomplete/.test(String(a.status || ""))
+          /failed|incomplete/.test(String(a.status || ""))
           ? "incomplete"
           : "observed",
       meta: {

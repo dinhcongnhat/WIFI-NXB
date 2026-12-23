@@ -1,6 +1,7 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { NextRequest } from 'next/server';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
 import { expectedVersion, normalizeDraft, publishDraft, restoreRevision, saveDraft } from '../src/lib/template-publishing';
 import { GET as getDraft } from '../src/app/api/templates/[id]/route';
@@ -51,7 +52,7 @@ test.skipIf(!isolatedUrl)('isolated database: conflict, snapshot isolation, rest
   assert.notEqual(isolatedUrl, process.env.DATABASE_URL, 'Test database must differ from application database');
   const url = new URL(isolatedUrl!);
   assert.match(url.pathname, /test/i, 'Isolated database name must contain test');
-  const db = new PrismaClient({ datasources: { db: { url: isolatedUrl } } });
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: isolatedUrl }, { schema: url.searchParams.get('schema') || 'public' }) });
   const initial = { type: 'page', children: [] };
   const template = await db.template.create({ data: { name: 'publishing isolated test', layoutJson: initial } });
   try {

@@ -26,14 +26,23 @@ deploy
 
 # Local backups and generated reports are not application source.
 BaoCao_*
+KiemThuWifiMarketing
 Backup WifiMarketing
 /*.sql
 *.backup
 *.rsc
+*.tar
 *.tar.gz
+*.zip
 *.tsbuildinfo
 tests
 test-results
 playwright-report
 coverage
 .codegraph
+a05-final-export-*
+a05-wifimarketing*
+dauthau-nxb-a05*
+nxb-a05-final-*.tar.gz
+wifimarketing-a05-final-*.tar.gz
+dauthaunxb-a05-final-*.tar.gz

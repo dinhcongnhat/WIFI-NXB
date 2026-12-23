@@ -23,3 +23,13 @@ it('also optimizes the announcement image shown before the landing page',()=>{
  const html=renderToStaticMarkup(createElement(FlowGate,{element:{id:'notice',type:'announcement',enabled:true,title:'Welcome',imageUrl:'/nxb-templates/trien-lam-hero-portrait.jpg'} as any,screen:'announcement',mode:'live',params:{},isDesktop:false,outcome:'success',onDone:()=>{},onResult:()=>{}}));
  expect(html).toContain('src="/_next/image?');expect(html).not.toContain('src="/nxb-templates/');
 });
+
+it('loads unpublished editor images directly with the browser session', () => {
+  const src = '/api/media/images/book.jpg';
+  const html = renderToStaticMarkup(createElement(RenderElement, {
+    element: { id: 'draft', type: 'image', enabled: true, src } as any,
+    params: {}, isPreview: true,
+  }));
+  expect(html).toContain('src="' + src + '"');
+  expect(html).not.toContain('/_next/image');
+});

@@ -85,3 +85,53 @@ for (const width of [1024, 1440]) {
     await expect.poll(() => (saved().variants.mobile.sections[0].nodes[0].element as { src?: string }).src).toBe('/api/media/replacement-with-a-long-file-name.svg');
   });
 }
+
+test('an empty proxy rejection keeps the local draft recoverable after reload', async ({page}) => {
+  await openEditor(page, 'portal');
+  await page.route('**/api/templates/cms-controls', route => route.request().method() === 'PUT'
+    ? route.fulfill({status:400, body:''}) : route.fallback());
+  await page.getByRole('button', {name:'Thêm khối nội dung', exact:true}).first().click({timeout:4000});
+  await page.getByRole('button', {name:'Lưu nháp', exact:true}).click();
+  await expect(page.getByRole('alert').filter({hasText:'HTTP 400'})).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', {name:'Khôi phục bản nháp'})).toBeVisible();
+  await page.unroute('**/api/templates/cms-controls');
+  await page.getByRole('button', {name:'Khôi phục bản nháp'}).click();
+  await page.keyboard.press('Control+s');
+  await expect(page.getByText('Đã lưu', {exact:true})).toBeVisible();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('cms-draft:cms-controls'))).toBeNull();
+});
+
+test('choosing an image adds nothing on cancel and saves a single completed upload', async ({ page }) => {
+  const { saved } = await openEditor(page, 'portal');
+  const insert = page.getByRole('button', { name: /Hình ảnh.*Ảnh đơn lẻ/ }).first();
+  const picker = page.getByRole('dialog', { name: 'Chọn media' });
+  await insert.click({ timeout: 5000 });
+  await picker.getByRole('button', { name: 'Đóng thư viện' }).click();
+  await expect(picker).toHaveCount(0);
+  await expect(page.getByText('Đã lưu', { exact: true })).toBeVisible();
+  await page.route('**/api/upload', route => route.request().method() === 'POST'
+    ? route.fulfill({ json: { success: true, data: { type: 'image', url: '/api/media/images/new.png', key: 'images/new.png', name: 'logo.png', size: 32 } } })
+    : route.fallback());
+  await insert.click();
+  await picker.locator('input[type=file]').first().setInputFiles('public/logo.png');
+  await expect(picker).toHaveCount(0);
+  await expect.poll(() => saved().variants.mobile.sections[0].nodes.length).toBe(2);
+  expect(saved().variants.mobile.sections[0].nodes.map(node => node.element)).toContainEqual(expect.objectContaining({ src: '/api/media/images/new.png' }));
+});
+
+test('a stale draft is backed up without retrying over a newer version', async ({ page }) => {
+  await openEditor(page, 'portal');
+  let attempts = 0;
+  await page.route('**/api/templates/cms-controls', route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    attempts++;
+    return route.fulfill({ status: 409, json: { error: 'Conflict' } });
+  });
+  await page.getByRole('button', { name: 'Thêm khối nội dung', exact: true }).first().click();
+  await page.keyboard.press('Control+s');
+  await expect(page.getByRole('alert').filter({hasText: 'cập nhật ở nơi khác'})).toBeVisible();
+  await page.keyboard.press('Control+s');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('cms-draft:cms-controls') || '{}').version)).toBe(1);
+  expect(attempts).toBe(1);
+});

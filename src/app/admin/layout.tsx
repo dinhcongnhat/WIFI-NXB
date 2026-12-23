@@ -9,23 +9,28 @@ import { usePathname, useRouter } from 'next/navigation';
 import { adminPageFor, canOpenAdminPage, firstAdminPage } from '@/components/admin/navigation';
 
 function AdminContent({ children }: { children: React.ReactNode }) {
-  const { token, loading, canOperate, role, permissions } = useAuth();
+  const { token, loading, canOperate, role, permissions, mfaSetupRequired, passwordChangeRequired } = useAuth();
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
   const pathname = usePathname();
   // A transformed ancestor collapses the fixed fullscreen CMS to this wrapper's height.
   const fullscreenCms = /^\/admin\/templates\/[^/]+\/builder\/?$/.test(pathname);
-  const allowed = canOpenAdminPage(adminPageFor(pathname), role, permissions);
+  const mustVisitSecurity = !loading && !!token && (mfaSetupRequired || passwordChangeRequired) && pathname !== '/admin/security';
+  const allowed = pathname === '/admin/security' ? !!role : canOpenAdminPage(adminPageFor(pathname), role, permissions);
   const landing = role ? firstAdminPage(role, permissions) : undefined;
   // Accounts without the overview land on their first granted tab instead of a refusal.
-  const redirectHome = !loading && !!token && pathname === '/admin' && !allowed && !!landing;
-  useEffect(() => { if (redirectHome && landing) router.replace(landing); }, [redirectHome, landing, router]);
+  const redirectHome = !loading && !!token && !mustVisitSecurity && pathname === '/admin' && !allowed && !!landing;
+  useEffect(() => {
+    if (mustVisitSecurity) router.replace('/admin/security');
+    else if (redirectHome && landing) router.replace(landing);
+  }, [mustVisitSecurity, redirectHome, landing, router]);
 
   if (loading) {
     return <div className="admin-login admin-session-loading" role="status">Đang kiểm tra phiên đăng nhập…</div>;
   }
   if (!token) return <LoginForm />;
+  if (mustVisitSecurity) return <div className="admin-login admin-session-loading" role="status">Chuyển tới trang bảo mật để hoàn tất xác thực…</div>;
   if (redirectHome) return <div className="admin-login admin-session-loading" role="status">Đang mở trang được cấp quyền…</div>;
 
   return (

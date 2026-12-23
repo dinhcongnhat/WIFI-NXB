@@ -17,13 +17,13 @@ interface CmsCanvasProps {
   onCommitGesture: (document: TemplateDocumentV2) => void;
   onDeleteNode: (sectionId: string, nodeId: string) => void; onDuplicateNode: (sectionId: string, nodeId: string) => void;
   onUpdateText: (sectionId: string, nodeId: string, text: string) => void;
-  onUndo: () => void; onRedo: () => void;
+  onSave: () => void; onUndo: () => void; onRedo: () => void;
   onMeasuredFitZoom?: (zoom: number) => void;
   attendancePreviewState?: AttendanceFormPreviewState;
 }
 const HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 const positions: Record<ResizeHandle, React.CSSProperties> = { nw: {left:-5,top:-5,cursor:'nwse-resize'}, n:{left:'50%',top:-5,cursor:'ns-resize'}, ne:{right:-5,top:-5,cursor:'nesw-resize'}, e:{right:-5,top:'50%',cursor:'ew-resize'}, se:{right:-5,bottom:-5,cursor:'nwse-resize'}, s:{left:'50%',bottom:-5,cursor:'ns-resize'}, sw:{left:-5,bottom:-5,cursor:'nesw-resize'}, w:{left:-5,top:'50%',cursor:'ew-resize'} };
-const CmsCanvas = forwardRef<CmsCanvasHandle, CmsCanvasProps>(function CmsCanvas({ document: doc, device, screen, previewTarget, viewport, zoom, mode, selectedNodeId, selectedNodeIds = [], selectedSectionId, onSelectNode, onSelectSection, onUpdateNodeLayout, onCommitGesture, onDeleteNode, onDuplicateNode, onUpdateText, onUndo, onRedo, onMeasuredFitZoom, attendancePreviewState = 'normal' }, ref) {
+const CmsCanvas = forwardRef<CmsCanvasHandle, CmsCanvasProps>(function CmsCanvas({ document: doc, device, screen, previewTarget, viewport, zoom, mode, selectedNodeId, selectedNodeIds = [], selectedSectionId, onSelectNode, onSelectSection, onUpdateNodeLayout, onCommitGesture, onDeleteNode, onDuplicateNode, onUpdateText, onSave, onUndo, onRedo, onMeasuredFitZoom, attendancePreviewState = 'normal' }, ref) {
   const frame = useRef<DeviceFrameHandle>(null), container = useRef<HTMLDivElement>(null);
   const [frameWindow, setFrameWindow] = useState<Window | null>(null);
   const [transient, setTransient] = useState<TemplateDocumentV2 | null>(null);
@@ -147,6 +147,12 @@ const CmsCanvas = forwardRef<CmsCanvasHandle, CmsCanvasProps>(function CmsCanvas
   useEffect(() => {
     const keyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        target?.blur?.();
+        requestAnimationFrame(onSave);
+        return;
+      }
       if (target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName)) return;
       if (e.code === 'Space') { e.preventDefault(); setSpace(true); }
       if (e.key === 'Escape') { if (cleanup.current) cleanup.current(); else onSelectNode(null, null); return; }
@@ -195,7 +201,7 @@ const CmsCanvas = forwardRef<CmsCanvasHandle, CmsCanvasProps>(function CmsCanvas
     const keyUp = (e: KeyboardEvent) => { if (e.code === 'Space') { setSpace(false); pan.current = null; } };
     for (const win of [window, frameWindow]) if (win) { win.addEventListener('keydown', keyDown); win.addEventListener('keyup', keyUp); }
     return () => { for (const win of [window, frameWindow]) if (win) { win.removeEventListener('keydown', keyDown); win.removeEventListener('keyup', keyUp); } };
-  }, [doc, device, screen, selectedNodeId, selectedNodeIds, mode, frameWindow, convertedDocument, onSelectNode, onCommitGesture, onDeleteNode, onDuplicateNode, onUndo, onRedo]);
+  }, [doc, device, screen, selectedNodeId, selectedNodeIds, mode, frameWindow, convertedDocument, onSelectNode, onCommitGesture, onDeleteNode, onDuplicateNode, onSave, onUndo, onRedo]);
   const updateRichText=(id:string,field:string,value:FormattedText)=>{
     const next=clone(doc);const v=next.variants[device];let target:DesignNode|undefined;
     for(const section of screenSurface(v,screen).sections){const n=findNode(section.nodes,id);if(n)target=n;}
@@ -209,7 +215,7 @@ const CmsCanvas = forwardRef<CmsCanvasHandle, CmsCanvasProps>(function CmsCanvas
     if (mode !== 'edit') return null;
     const isMultiSelected = selectedNodeIds.includes(node.id);
     const selected = isMultiSelected || node.id === selectedNodeId;
-    return <div data-editor-overlay={node.id} style={{ position:'absolute', inset:0, pointerEvents:selected&&!node.locked&&['title','description','flow_content'].includes(node.element.type)?'none':undefined,outline:selected ? '2px solid #2563eb' : undefined, outlineOffset:0, zIndex:selected ? 30 : 20, cursor:node.locked ? 'not-allowed' : space ? 'grab' : selected ? 'move' : 'pointer', touchAction:'none' }}
+    return <div data-editor-overlay={node.id} style={{ position:'absolute', inset:0, pointerEvents:selected&&!node.locked&&node.element.type==='flow_content'?'none':undefined,outline:selected ? '2px solid #2563eb' : undefined, outlineOffset:0, zIndex:selected ? 30 : 20, cursor:node.locked ? 'not-allowed' : space ? 'grab' : selected ? 'move' : 'pointer', touchAction:'none' }}
       onClick={e => { e.stopPropagation(); onSelectNode(node.id, section.id, e.ctrlKey || e.metaKey || e.shiftKey); }} onPointerDown={e => startGesture(e, node, section)}
       onDoubleClick={e=>{if(node.locked)return;e.stopPropagation();const root=e.currentTarget.parentElement;const fields=Array.from(root?.querySelectorAll<HTMLElement>('[data-rich-field]')||[]);const target=fields.find(el=>{const r=el.getBoundingClientRect();return e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;})||fields[0];target?.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,view:frameWindow||window}));}}>
       {selected && <><span style={{pointerEvents:'auto',cursor:'move'}} onPointerDown={e=>startGesture(e,node,section)} className="absolute -top-6 left-0 whitespace-nowrap rounded bg-blue-600 px-1.5 py-0.5 text-[10px] text-white font-medium shadow-xs">{node.name} · {Math.round(node.layout.width)}×{Math.round(node.layout.height)}</span>{!node.locked && HANDLES.map(handle => <div key={handle} data-resize-handle={handle} aria-label={`Resize ${handle}`} style={{pointerEvents:'auto',position:'absolute',width:10,height:10,background:'#fff',border:'2px solid #2563eb',borderRadius:2,...positions[handle]}} onPointerDown={e => startGesture(e, node, section, handle)} />)}</>}

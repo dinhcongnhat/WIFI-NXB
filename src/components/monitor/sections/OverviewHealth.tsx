@@ -86,7 +86,7 @@ export function GaugeRow({ targets, sla, clients }: { targets: Target[]; sla?: n
   const online = devices.filter((t) => t.status === "online").length;
   const offline = devices.length - online;
   return (
-    <section aria-label="Chỉ số chính" className="ui-grid-auto" style={{ ["--min" as any]: "180px" }}>
+    <section aria-label="Chỉ số chính" className="grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-5">
       <Gauge label="CPU máy chủ" value={num(metrics["cpu.percent"])} />
       <Gauge label="RAM máy chủ" value={num(metrics["memory.percent"])} />
       <Gauge label="Ổ đĩa máy chủ" value={num(metrics["disk.percent"])} warn={85} crit={95} />
@@ -100,7 +100,7 @@ export function GaugeRow({ targets, sla, clients }: { targets: Target[]; sla?: n
         crit={80}
         state={devices.length ? (offline ? `${offline} thiết bị ngoại tuyến` : "Tất cả trực tuyến") : "Chưa có thiết bị"}
       />
-      <div className="flex min-w-0 flex-col gap-4">
+      <div className="col-span-2 grid min-w-0 grid-cols-2 gap-4 md:col-span-4 xl:col-span-1 xl:grid-cols-1">
         <KpiTile label="Khả dụng 30 ngày" value={sla != null ? sla.toLocaleString("vi-VN", { maximumFractionDigits: 2 }) : "—"} unit={sla != null ? "%" : undefined} />
         <KpiTile label="Khách WiFi đang kết nối" value={clients != null ? clients.toLocaleString("vi-VN") : "—"} />
       </div>

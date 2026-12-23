@@ -75,16 +75,19 @@ async function handlePOST(req: NextRequest) {
       );
     }
 
-    const target = process.env.CAMPAIGN_HOTSPOT_ENABLED === 'true' ? await validateCampaignTarget({ ssid, unifiSite, wlanConfId }) : null;
+    const isActive = active ?? true;
+    const isPortalEnabled = portalEnabled ?? false;
+    const shouldValidateTarget = process.env.CAMPAIGN_HOTSPOT_ENABLED === 'true' && (isActive || isPortalEnabled || Boolean(wlanConfId));
+    const target = shouldValidateTarget ? await validateCampaignTarget({ ssid, unifiSite, wlanConfId }) : null;
     const campaign = await prisma.campaign.create({
       data: {
         name,
-        ssid: target?.ssid || ssid,
+        ssid: target?.ssid || String(ssid).trim(),
         templateId,
         startTime: new Date(startTime),
         endTime: new Date(endTime),
-        active: active ?? true,
-        portalEnabled: portalEnabled ?? false,
+        active: isActive,
+        portalEnabled: isPortalEnabled,
         redirectUrl: normalizedRedirectPolicy?.targets[0].url ?? normalizedRedirectUrl,
         ...(normalizedRedirectPolicy ? {redirectPolicy: normalizedRedirectPolicy as unknown as Prisma.InputJsonValue} : {}),
         wlanConfId: target?.wlanConfId || wlanConfId || null,
@@ -93,7 +96,7 @@ async function handlePOST(req: NextRequest) {
       include: { template: { select: { id: true, name: true } } },
     });
 
-    const sync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?await campaignSaveSync():undefined;
+    const sync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'&&(isActive||isPortalEnabled)?await campaignSaveSync():undefined;
     const portalSync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?(sync?.siteReady[campaign.unifiSite||'default']?'ready':'pending'):undefined;
     const destinationSync=process.env.CAMPAIGN_HOTSPOT_ENABLED==='true'?(sync?.destinationReady?.[campaign.unifiSite||'default']?'ready':'pending'):undefined;
     return NextResponse.json({ success: true, data: campaign, portalSync, destinationSync }, { status: 201 });

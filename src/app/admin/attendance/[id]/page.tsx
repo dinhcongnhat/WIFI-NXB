@@ -28,7 +28,7 @@ export default function AttendanceLiveDashboardPage(){
   const [breakMinutes,setBreakMinutes]=useState(15);
   const [endTimeInput,setEndTimeInput]=useState('');
   const [editing,setEditing]=useState(false),[editName,setEditName]=useState(''),[editMac,setEditMac]=useState(''),[reason,setReason]=useState(''),[editError,setEditError]=useState('');
-  const [now,setNow]=useState(Date.now());const sequence=useRef(0);
+  const [now,setNow]=useState(Date.now());const sequence=useRef(0),startTriggered=useRef('');
   useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[]);
   const load=useCallback(async(signal?:AbortSignal)=>{
     const request=++sequence.current;
@@ -80,11 +80,18 @@ export default function AttendanceLiveDashboardPage(){
       setAction(null);await load();toast.success(action==='break' || extraBody?.endBreakNow?(payload.endBreakNow?'Đã kết thúc giờ giải lao.':'Đã thiết lập giờ giải lao.'):'Đã cập nhật trạng thái buổi họp.');
     }catch(cause){toast.error(cause instanceof Error?cause.message:'Thao tác thất bại.');}finally{setBusy(false);}
   }
-  async function scan(){
+  const scan=useCallback(async()=>{
     if(scanning || !canOperate)return;setScanning(true);
     try{const response=await authenticatedFetch('/api/attendance/monitor/tick',{method:'POST'});const body=await response.json();if(!response.ok || !body.success)throw new Error(body.error || 'Không thực hiện được đồng bộ.');await load();}
     catch(cause){toast.error(cause instanceof Error?cause.message:'Không đồng bộ được.');}finally{setScanning(false);}
-  }
+  },[scanning,canOperate,load]);
+  useEffect(()=>{
+    if(!token || session?.status!=='READY')return;
+    const sMs=Date.parse(session.startTime);
+    if(!Number.isFinite(sMs) || now<sMs || startTriggered.current===session.id)return;
+    startTriggered.current=session.id;
+    if(canOperate)void scan();else void load();
+  },[token,session?.id,session?.status,session?.startTime,now,canOperate,scan,load]);
   const registrations=session?.registrations || [],selected=registrations.find(r=>r.id===selectedId);
   async function saveAttendee(){
     if(!selected || !canOperate || busy)return;setBusy(true);setEditError('');
@@ -116,6 +123,14 @@ export default function AttendanceLiveDashboardPage(){
   const statusTone=(status:string):Tone=>status==='PRESENT'?'ok':status==='TEMPORARY_ABSENT'?'warn':status==='ALERT_ABSENT'?'crit':'neutral';
   const sessionTone:Tone=session.status==='ACTIVE'?'ok':session.status==='READY'?'info':session.status==='DRAFT'?'warn':'neutral';
   const live=['READY','ACTIVE'].includes(session.status);
+  const resolveApName=(apMac?:string|null)=>{
+    const norm=apMac?.trim().toLowerCase();
+    if(!norm)return null;
+    return session.targetAps?.find(ap=>ap.mac.trim().toLowerCase()===norm)?.name || apMac;
+  };
+  const singleRoomApName=session.manageRoomWifi && session.targetApMacs.length===1
+    ? resolveApName(session.targetApMacs[0])
+    : null;
   return <div className="attendance-workspace meeting-live">
     <Link className="attendance-muted" href="/admin/attendance" style={{display:'inline-flex',alignItems:'center',gap:6,textDecoration:'none',fontSize:14}}><ArrowLeft />Danh sách buổi họp</Link>
     <header className="attendance-heading">
@@ -148,9 +163,9 @@ export default function AttendanceLiveDashboardPage(){
 
     <section aria-label="Nguồn dữ liệu" className="meeting-source">
       {session.manageRoomWifi && <MeetingWifiPill status={session.wifiStatus} />}
-      {active ? <span className="ui-stamp" data-tone={healthTone}><span className="ui-dot" data-tone={healthTone} aria-hidden="true" />UniFi · {age===null?'chưa đồng bộ':`đồng bộ ${age<60?`${age} giây`:`${Math.floor(age/60)} phút`} trước`} · {connected?'luồng trực tiếp':'đang kết nối lại luồng'}</span> : <span className="ui-stamp">{session.status==='ENDED'?'Số liệu đã chốt':'Chỉ theo dõi khi buổi họp đang diễn ra'}</span>}
+      {active ? <span className="ui-stamp" data-tone={healthTone}><span className="ui-dot" data-tone={healthTone} aria-hidden="true" />UniFi · {age===null?'chưa đồng bộ':`đồng bộ ${age<60?`${age} giây`:`${Math.floor(age/60)} phút`} trước`} · {connected?'luồng trực tiếp':'đang kết nối lại luồng'}</span> : <span className="ui-stamp">{session.status==='ENDED'?'Số liệu đã chốt':'Đang chờ đến giờ họp để tính hiện diện'}</span>}
       {active && stats?.syncMessage && healthTone!=='ok' && <span className="ui-hint">{stats.syncMessage}</span>}
-      {active && canOperate && <button type="button" className="ui-btn ui-btn-sm" disabled={scanning} onClick={()=>void scan()}><RefreshCw />{scanning?'Đang đồng bộ…':'Đồng bộ ngay'}</button>}
+      {live && canOperate && <button type="button" className="ui-btn ui-btn-sm" disabled={scanning} onClick={()=>void scan()}><RefreshCw />{scanning?'Đang đồng bộ…':'Đồng bộ ngay'}</button>}
     </section>
 
     <MeetingKpis stats={stats} filter={filter} onFilter={setFilter} threshold={session.warningThresholdMinutes} />
@@ -163,18 +178,33 @@ export default function AttendanceLiveDashboardPage(){
             const absent=reg.absentStartedAt?effectiveDurationSeconds(reg.absentStartedAt,new Date(now),session.breaks,session.startTime,new Date(now)):0;
             const remaining=Math.max(0,session.warningThresholdMinutes*60-absent);
             const unit=String((departmentFieldId && reg.formAnswers?.[departmentFieldId]) || reg.formAnswers?.department || reg.identityValue);
+            const apTitle=resolveApName(reg.currentApMac)
+              || (preStartRemainingSecs>0 && live ? (singleRoomApName || 'Đã điểm danh sớm')
+                : reg.status==='UNKNOWN' && healthTone!=='ok' ? (singleRoomApName || 'Đang chờ đồng bộ AP')
+                : singleRoomApName || 'Chưa xác nhận AP');
+            const signalLabel=reg.currentRssi!=null
+              ? `${reg.currentRssi} dBm`
+              : reg.currentApMac
+                ? 'Đã xác nhận AP'
+                : preStartRemainingSecs>0 && live
+                  ? 'Đo tín hiệu khi vào giờ họp'
+                  : reg.status==='UNKNOWN' && healthTone!=='ok'
+                    ? 'Đang đối soát tín hiệu AP'
+                    : singleRoomApName
+                      ? (reg.status==='PRESENT'?'Đang đo tín hiệu…':'Mất tín hiệu từ AP')
+                      : '—';
             return <tr key={reg.id}>
               <td data-label="Đại biểu"><strong style={{color:'var(--ink-900)'}}>{reg.displayName}</strong><div className="attendance-muted">{unit} · <span className="font-mono">{reg.primaryMac}</span></div></td>
               <td data-label="Trạng thái"><span className="ui-pill attendance-badge" data-tone={statusTone(reg.status)} data-status={reg.status}>{REGISTRATION_LABELS[reg.status]}</span>{preStartRemainingSecs>0 && reg.status==='PRESENT' && <div className="attendance-muted attendance-numbers">Tính giờ sau {clock(preStartRemainingSecs)}</div>}{reg.status==='TEMPORARY_ABSENT' && <div className="attendance-muted attendance-numbers" style={{color:'var(--warn-text)'}}>{currentBreak?'Tạm dừng (giải lao)':`Cảnh báo sau ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`}</div>}</td>
-              <td data-label="AP · Tín hiệu"><div>{session.targetAps?.find(ap=>ap.mac===reg.currentApMac)?.name || reg.currentApMac || 'Chưa xác nhận AP'}</div><div className="meeting-signal"><SignalBars rssi={reg.currentRssi} />{reg.currentRssi!=null?`${reg.currentRssi} dBm`:'—'}</div></td>
+              <td data-label="AP · Tín hiệu"><div>{apTitle}</div><div className="meeting-signal"><SignalBars rssi={reg.currentRssi} />{signalLabel}</div></td>
               <td data-label="Hiện diện" style={{textAlign:'right'}} className="attendance-numbers"><div className="font-mono" style={{color:'var(--ink-900)',fontWeight:500}} title={durationLabel(reg.totalPresentSeconds)}>{clock(reg.totalPresentSeconds)}</div><div className="attendance-muted font-mono">vắng {clock(reg.totalAbsentSeconds)}{reg.totalUnknownSeconds?` · chưa rõ ${clock(reg.totalUnknownSeconds)}`:''}</div></td>
               <td style={{textAlign:'right'}}><button type="button" className="ui-btn ui-btn-sm" aria-label={`Chi tiết ${reg.displayName}`} onClick={()=>{setSelectedId(reg.id);setEditing(false);}}>Chi tiết</button></td>
             </tr>;
           })}</tbody></table></div>}
         </Panel>
         <div className="ui-grid-auto" style={{['--min' as any]:'280px'}}>
-          <details className="ui-panel meeting-collapsible"><summary>Khách mời <span>· {session.guestClients?.length || 0} thiết bị</span></summary><Hint>Không tính vào số đại biểu điểm danh.</Hint>{session.guestClients?.length?<div className="attendance-table-scroll"><table className="attendance-table ui-table-cards"><thead><tr><th>MAC</th><th>IP</th><th>AP</th><th>Kết nối</th></tr></thead><tbody>{session.guestClients.map(client=><tr key={client.id}><td data-label="MAC" className="font-mono">{client.mac}</td><td data-label="IP" className="font-mono">{client.ip || '—'}</td><td data-label="AP">{session.targetAps?.find(ap=>ap.mac===client.apMac)?.name || client.apMac || '—'}</td><td data-label="Kết nối"><StatusPill tone={client.isConnected?'ok':'neutral'}>{client.isConnected?'Đang kết nối':'Chưa xác nhận'}</StatusPill></td></tr>)}</tbody></table></div>:<p className="ui-hint">Chưa có thiết bị khách mời.</p>}</details>
-          <details className="ui-panel meeting-collapsible"><summary>Chưa hoàn tất điểm danh <span>· {session.unregisteredClients?.length || 0} thiết bị</span></summary><Hint>Đã vào WiFi phòng họp nhưng chưa gửi biểu mẫu.</Hint>{session.unregisteredClients?.length?<div className="attendance-table-scroll"><table className="attendance-table ui-table-cards"><thead><tr><th>MAC</th><th>IP</th><th>AP</th><th>Lần thấy cuối</th></tr></thead><tbody>{session.unregisteredClients.map(c=><tr key={c.id}><td data-label="MAC" className="font-mono">{c.mac}</td><td data-label="IP" className="font-mono">{c.ip || '—'}</td><td data-label="AP">{session.targetAps?.find(ap=>ap.mac===c.apMac)?.name || c.apMac || '—'}</td><td data-label="Lần thấy cuối">{meetingDate(c.lastSeenAt)}</td></tr>)}</tbody></table></div>:<p className="ui-hint">Chưa ghi nhận thiết bị nào.</p>}</details>
+          <details className="ui-panel meeting-collapsible"><summary>Khách mời <span>· {session.guestClients?.length || 0} thiết bị</span></summary><Hint>Không tính vào số đại biểu điểm danh.</Hint>{session.guestClients?.length?<div className="attendance-table-scroll"><table className="attendance-table ui-table-cards"><thead><tr><th>MAC</th><th>IP</th><th>AP</th><th>Kết nối</th></tr></thead><tbody>{session.guestClients.map(client=><tr key={client.id}><td data-label="MAC" className="font-mono">{client.mac}</td><td data-label="IP" className="font-mono">{client.ip || '—'}</td><td data-label="AP">{resolveApName(client.apMac) || '—'}</td><td data-label="Kết nối"><StatusPill tone={client.isConnected?'ok':'neutral'}>{client.isConnected?'Đang kết nối':'Chưa xác nhận'}</StatusPill></td></tr>)}</tbody></table></div>:<p className="ui-hint">Chưa có thiết bị khách mời.</p>}</details>
+          <details className="ui-panel meeting-collapsible"><summary>Chưa hoàn tất điểm danh <span>· {session.unregisteredClients?.length || 0} thiết bị</span></summary><Hint>Đã vào WiFi phòng họp nhưng chưa gửi biểu mẫu.</Hint>{session.unregisteredClients?.length?<div className="attendance-table-scroll"><table className="attendance-table ui-table-cards"><thead><tr><th>MAC</th><th>IP</th><th>AP</th><th>Lần thấy cuối</th></tr></thead><tbody>{session.unregisteredClients.map(c=><tr key={c.id}><td data-label="MAC" className="font-mono">{c.mac}</td><td data-label="IP" className="font-mono">{c.ip || '—'}</td><td data-label="AP">{resolveApName(c.apMac) || '—'}</td><td data-label="Lần thấy cuối">{meetingDate(c.lastSeenAt)}</td></tr>)}</tbody></table></div>:<p className="ui-hint">Chưa ghi nhận thiết bị nào.</p>}</details>
         </div>
       </div>
       <aside className="meeting-rail">
@@ -184,7 +214,7 @@ export default function AttendanceLiveDashboardPage(){
           <dl className="meeting-config">
             <dt>Mẫu điểm danh</dt><dd>{templateId?<><span>{session.templateName || 'Mẫu đang liên kết'}</span><div className="meeting-links"><Link target="_blank" rel="noopener noreferrer" href={`/admin/templates/${templateId}/preview?screen=attendance_gate`}>Xem trước<ExternalLink aria-hidden="true" /></Link>{canOperate && <Link target="_blank" rel="noopener noreferrer" href={`/admin/templates/${templateId}/builder?screen=attendance_gate`}>Thiết kế<ExternalLink aria-hidden="true" /></Link>}</div>{!session.templateReadiness?.attendanceReady && <p className="ui-hint" style={{color:'var(--warn-text)',marginTop:6}}>Cần bật màn điểm danh trong bản xuất bản.</p>}</>:<span className="attendance-muted">Chưa liên kết mẫu.</span>}</dd>
             <dt>SSID · Site</dt><dd>{session.ssid} · {session.unifiSite}</dd>
-            <dt>Phạm vi AP</dt><dd>{session.targetApMacs.length?session.targetApMacs.map(mac=><div key={mac}>{session.targetAps?.find(ap=>ap.mac===mac)?.name || mac}</div>):'Toàn bộ AP trên SSID'}</dd>
+            <dt>Phạm vi AP</dt><dd>{session.targetApMacs.length?session.targetApMacs.map(mac=><div key={mac}>{resolveApName(mac) || mac}</div>):'Toàn bộ AP trên SSID'}</dd>
             <dt>Ngưỡng vắng</dt><dd>{session.warningThresholdMinutes} phút</dd>
             {session.breaks?.length?<><dt>Giải lao ({totalBreakMins} phút)</dt><dd>{session.breaks.map(b=><div key={b.id} className="attendance-muted">{meetingDate(b.startedAt)} – {meetingDate(b.endedAt)}</div>)}</dd></>:null}
           </dl>

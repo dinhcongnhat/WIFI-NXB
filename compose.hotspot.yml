@@ -1,6 +1,6 @@
 services:
   hotspot-entry:
-    image: node:22.23.4-bookworm-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d
+    image: nxb-patched/node:22.24.0-alpine-20261222
     container_name: wifi-marketing-hotspot-entry
     restart: unless-stopped
     network_mode: host

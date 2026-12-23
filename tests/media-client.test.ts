@@ -21,3 +21,26 @@ it('aborted uploads cannot deliver an existing ready output',async()=>{
  const controller=new AbortController();controller.abort();
  await expect(uploadMedia(new File(['a'],'a.png',{type:'image/png'}),{signal:controller.signal,transport:vi.fn() as never})).rejects.toThrow();
 });
+
+it('keeps the HTTP status for an empty gateway rejection and never retries it', async () => {
+  const transport = vi.fn(async () => new Response(null, {status: 413}));
+  await expect(uploadMedia(new File(['a'], 'a.mp4'), { transport, wait: async () => {} }))
+    .rejects.toMatchObject({status: 413, message: expect.stringContaining('413')});
+  expect(transport).toHaveBeenCalledTimes(1);
+});
+
+it('reports acknowledged parts and cleans up the session after cancellation', async () => {
+  const controller = new AbortController();
+  const progress: number[] = [];
+  const transport = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/media/uploads') return Response.json({ id:'clip', partSize:4, parts:[] });
+    if (init?.method === 'DELETE') return Response.json({success:true});
+    if (init?.method === 'POST') return Response.json({status:'failed'});
+    return Response.json({success:true});
+  });
+  const options = {transport: transport as typeof fetch, signal:controller.signal,
+    onProgress: (percent:number) => { progress.push(percent); controller.abort(); }};
+  await expect(uploadMedia(new File(['abcdefghijk'], 'clip.mp4'), options)).rejects.toThrow();
+  expect(progress[0]).toBeGreaterThan(0);
+  expect(transport).toHaveBeenCalledWith('/api/media/uploads/clip',expect.objectContaining({method:'DELETE'}));
+});

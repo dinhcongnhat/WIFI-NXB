@@ -1,6 +1,4 @@
 "use client";
-import {useControllerDevice} from "./topology/useControllerDevice";
-import "./topology/network-monitor-mode.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import NextLink from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -30,6 +28,7 @@ import {
   ChevronRight,
   Layers,
   Plus,
+  Cable,
 } from "lucide-react";
 import { toPng } from "html-to-image";
 import type { Provider } from "@/lib/network/resources";
@@ -38,13 +37,11 @@ import { networkFetch } from "./client";
 import { DeviceIcon } from "./DeviceIcon";
 import { NetworkDeviceNode } from "./topology/NetworkDeviceNode";
 import { NetworkTrafficEdge } from "./topology/NetworkTrafficEdge";
-import { rootViewport, fitRootViewport } from "./topology/root-viewport";
 import { NetworkViewport } from "./topology/NetworkViewport";
 import {
   TrafficParticleProvider,
   TrafficParticleOverlay,
 } from "./topology/TrafficParticles";
-import { mikrotikInfrastructureTopology } from "@/lib/network/mikrotik-infrastructure";
 import { useAnimationEnabled, useTraffic } from "./topology/useTraffic";
 import { useFullscreen } from "./topology/useFullscreen";
 import { DetailDrawer } from "./topology/DetailDrawer";
@@ -80,6 +77,7 @@ export default function NetworkTopologyWorkspace({
     (params.get("scope") === "fleet" || !params.get("connectionId"));
   const { canAdmin } = useAuth();
   const scope = `${provider}:${isFleet ? "fleet" : params.get("connectionId") || ""}:${params.get("siteId") || ""}`;
+  const [showPorts, setShowPorts] = useState(false);
   const [topology, setTopology] = useState<Topology>(empty),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
@@ -90,9 +88,9 @@ export default function NetworkTopologyWorkspace({
     ),
     [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<{
-      kind: "node" | "edge";
-      id: string;
-    } | null>(null),
+    kind: "node" | "edge";
+    id: string;
+  } | null>(null),
     [query, setQuery] = useState(""),
     [searchOpen, setSearchOpen] = useState(false),
     [focusId, setFocusId] = useState(""),
@@ -100,9 +98,7 @@ export default function NetworkTopologyWorkspace({
   const [view, setView] = useState<"diagram" | "list">("diagram"),
     [apId, setApId] = useState("all"),
     [floor, setFloor] = useState("all"),
-    [statusFilter, setStatusFilter] = useState("all"),
-    [columns, setColumns] = useState(6),
-    [showAdditional, setShowAdditional] = useState(false);
+    [statusFilter, setStatusFilter] = useState("all");
   const [paused, setPaused] = useState(false),
     [exporting, setExporting] = useState(false),
     [clock, setClock] = useState(Date.now),
@@ -117,7 +113,7 @@ export default function NetworkTopologyWorkspace({
     snapshot,
     history,
     error: trafficError,
-  } = useTraffic(provider, scope, provider !== "mikrotik");
+  } = useTraffic(provider, scope);
   const animation = useAnimationEnabled(paused);
   useEffect(() => {
     const changed = () => setRevision((value) => value + 1);
@@ -139,7 +135,6 @@ export default function NetworkTopologyWorkspace({
     setApId("all");
     setFloor("all");
     setStatusFilter("all");
-    setShowAdditional(false);
     setFocusId("");
   }, [scope]);
   useEffect(() => {
@@ -159,7 +154,7 @@ export default function NetworkTopologyWorkspace({
         if (!r.ok || !j.success)
           throw Error(j.error || "Không thể tải sơ đồ mạng");
         if (alive) {
-          setTopology(provider === "mikrotik" ? mikrotikInfrastructureTopology(j.data) : j.data);
+          setTopology(j.data);
           setError("");
         }
       } catch (e) {
@@ -207,7 +202,7 @@ export default function NetworkTopologyWorkspace({
   );
   // Strip measurements from the structural dependency key; rates never trigger Dagre.
   const structureKey = JSON.stringify({
-    nodes: graph.nodes.map((n) => [n.id, n.type, n.name, n.ip, n.status, floorOf(n)]),
+    nodes: graph.nodes.map((n) => [n.id, n.type, n.name, n.ip, n.status]),
     links: graph.links.map((e) => [
       e.id,
       e.source,
@@ -218,20 +213,42 @@ export default function NetworkTopologyWorkspace({
       e.speedMbps,
     ]),
   });
-  const stableGraph = useMemo(() => graph, [structureKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const portGraph = useMemo(() => {
+    if (provider !== "mikrotik" || showPorts) return graph;
+    // Retain connected ports and all their ancestors; omit only idle leaf interfaces.
+    const used = new Set(graph.links.map((edge) => edge.source));
+    const hidden = new Set(
+      graph.nodes
+        .filter(
+          (node) =>
+            ["interface", "bridge"].includes(node.type) && !used.has(node.id),
+        )
+        .map((node) => node.id),
+    );
+    return {
+      ...graph,
+      nodes: graph.nodes.filter((node) => !hidden.has(node.id)),
+      links: graph.links.filter(
+        (edge) => !hidden.has(edge.source) && !hidden.has(edge.target),
+      ),
+    };
+  }, [graph, provider, showPorts]);
+  const stableGraph = useMemo(() => portGraph, [structureKey, showPorts]); // eslint-disable-line react-hooks/exhaustive-deps
   const apIdsWithClients = useMemo(() => {
     const ids = new Set<string>();
-    const byId = new Map(stableGraph.nodes.map(node => [node.id, node]));
-    for (const edge of stableGraph.links) {
-      const targetNode = byId.get(edge.target);
+    for (const edge of topology.links) {
+      const targetNode = topology.nodes.find((n) => n.id === edge.target);
       if (targetNode?.type === "client") {
         ids.add(edge.source);
       }
     }
     return ids;
-  }, [stableGraph]);
+  }, [topology.links, topology.nodes]);
   const effectiveExpanded = useMemo(() => {
     const next = new Set(expanded);
+    for (const id of Array.from(apIdsWithClients)) {
+      if (!manuallyCollapsed.has(id)) next.add(id);
+    }
     for (const id of Array.from(manuallyCollapsed)) {
       next.delete(id);
     }
@@ -243,20 +260,16 @@ export default function NetworkTopologyWorkspace({
         expanded: effectiveExpanded,
         collapsed,
         focusApId: apId === "all" ? undefined : apId,
-        columns,
-        groupByFloor: provider === "unifi",
       }),
-    [stableGraph, effectiveExpanded, collapsed, apId, columns, provider],
+    [stableGraph, effectiveExpanded, collapsed, apId],
   );
-  const controllerSelection = selected?.kind === "node" ? topology.nodes.find(n=>n.id===selected.id) : undefined;
-  const controllerDetail = useControllerDevice(scope, controllerSelection, provider === "unifi" && controllerSelection?.type === "ap");
   const devices = useMemo(
     () =>
-      topology.nodes.map((node) => {
-        const fresh = controllerDetail.device?.id === node.id ? controllerDetail.device : undefined;
-        return {...node,...fresh,traffic:latestTraffic(latestTraffic(node.traffic,snapshot?.nodes[node.id]),fresh?.traffic)};
-      }),
-    [topology.nodes, snapshot, controllerDetail.device],
+      topology.nodes.map((node) => ({
+        ...node,
+        traffic: latestTraffic(node.traffic, snapshot?.nodes[node.id]),
+      })),
+    [topology.nodes, snapshot],
   );
   const deviceMap = useMemo(
     () => new Map(devices.map((node) => [node.id, node])),
@@ -269,7 +282,7 @@ export default function NetworkTopologyWorkspace({
   const selectedDevice =
     selected?.kind === "node"
       ? deviceMap.get(selected.id) ||
-        layout.nodes.find((n) => n.id === selected.id)?.data.device
+      layout.nodes.find((n) => n.id === selected.id)?.data.device
       : undefined;
   const selectedEdge =
     selected?.kind === "edge"
@@ -278,9 +291,9 @@ export default function NetworkTopologyWorkspace({
   const selectedPath = useMemo(
     () =>
       selected?.kind === "node"
-        ? revealAncestors({ ...topology, links: layout.edges.filter(edge => !edge.data?.secondary).map(edge => edge.data!.link) }, selected.id)
+        ? revealAncestors(topology, selected.id)
         : new Set<string>(),
-    [topology, layout.edges, selected],
+    [topology, selected],
   );
   const toggle = useCallback(
     (id: string) => {
@@ -333,13 +346,7 @@ export default function NetworkTopologyWorkspace({
   );
   const edges = useMemo(
     () =>
-      layout.edges.filter((edge, index, all) => {
-        if (!edge.data?.secondary || showAdditional || (selected?.kind === "edge" && edge.id === selected.id)) return true;
-        if (selected?.kind !== "node" || (edge.source !== selected.id && edge.target !== selected.id)) return false;
-        // Reciprocal discovery is useful evidence, but drawing both directions as separate cables obscures the same peer.
-        const samePair = (other: typeof edge) => (other.source === edge.source && other.target === edge.target) || (other.source === edge.target && other.target === edge.source);
-        return !all.some(other => !other.data?.secondary && samePair(other)) && all.findIndex(samePair) === index;
-      }).map((edge) => {
+      layout.edges.map((edge) => {
         const link = edge.data?.link as Link;
         const offline =
           isOffline(deviceMap.get(edge.source)?.status) ||
@@ -371,25 +378,27 @@ export default function NetworkTopologyWorkspace({
       selected,
       selectedPath,
       linkMap,
-      showAdditional,
     ],
   );
   const searchResults = useMemo(() => {
     const text = query.trim().toLocaleLowerCase("vi");
     return text
       ? devices
-          .filter((node) =>
-            [node.name, node.ip, node.mac, node.meta?.hostname].some((value) =>
-              String(value || "")
-                .toLocaleLowerCase("vi")
-                .includes(text),
-            ),
-          )
-          .slice(0, 12)
+        .filter((node) =>
+          [node.name, node.ip, node.mac, node.meta?.hostname].some((value) =>
+            String(value || "")
+              .toLocaleLowerCase("vi")
+              .includes(text),
+          ),
+        )
+        .slice(0, 12)
       : [];
   }, [devices, query]);
   const inspect = useCallback(
     (id: string) => {
+      const target = topology.nodes.find((node) => node.id === id);
+      if (target && ["interface", "bridge"].includes(target.type))
+        setShowPorts(true);
       const ancestors = revealAncestors(topology, id);
       if (
         !topology.links.some((edge) => edge.target === id) &&
@@ -420,7 +429,6 @@ export default function NetworkTopologyWorkspace({
       setFocusId(id);
       setFocusVersion((value) => value + 1);
       setSearchOpen(false);
-      setQuery("");
     },
     [topology],
   );
@@ -430,11 +438,11 @@ export default function NetworkTopologyWorkspace({
   const inventory =
     apId === "all"
       ? devices.filter((node) =>
-          graph.nodes.some((visible) => visible.id === node.id),
-        )
+        graph.nodes.some((visible) => visible.id === node.id),
+      )
       : devices.filter((node) =>
-          layout.nodes.some((visible) => visible.id === node.id),
-        );
+        layout.nodes.some((visible) => visible.id === node.id),
+      );
   const filtered = inventory.filter(
     (node) =>
       !query ||
@@ -523,7 +531,7 @@ export default function NetworkTopologyWorkspace({
           </button>
           <button
             className="network-tool-button"
-            onClick={() => { setView("diagram"); void fullscreen.toggle(); }}
+            onClick={() => void fullscreen.toggle()}
             aria-label={
               fullscreen.active ? "Thoát toàn màn hình" : "Toàn màn hình"
             }
@@ -541,8 +549,8 @@ export default function NetworkTopologyWorkspace({
           <strong>
             {topology.observedAt
               ? devices.filter(
-                  (n) => !["client", "interface", "bridge"].includes(n.type),
-                ).length
+                (n) => !["client", "interface", "bridge"].includes(n.type),
+              ).length
               : "—"}
           </strong>
         </div>
@@ -553,12 +561,12 @@ export default function NetworkTopologyWorkspace({
           <strong>
             {topology.observedAt
               ? (provider === "unifi"
-                  ? accessPoints
-                  : devices.filter(
-                      (node) =>
-                        !["client", "interface", "bridge"].includes(node.type),
-                    )
-                ).filter((node) => isOnline(node.status)).length
+                ? accessPoints
+                : devices.filter(
+                  (node) =>
+                    !["client", "interface", "bridge"].includes(node.type),
+                )
+              ).filter((node) => isOnline(node.status)).length
               : "—"}
             <small>
               {" "}
@@ -566,13 +574,12 @@ export default function NetworkTopologyWorkspace({
               {provider === "unifi"
                 ? accessPoints.length
                 : devices.filter(
-                    (node) =>
-                      !["client", "interface", "bridge"].includes(node.type),
-                  ).length}
+                  (node) =>
+                    !["client", "interface", "bridge"].includes(node.type),
+                ).length}
             </small>
           </strong>
         </div>
-        {provider === "unifi" ? <>
         <div>
           <span>Máy khách</span>
           <strong>{topology.observedAt ? clients.length : "—"}</strong>
@@ -587,11 +594,6 @@ export default function NetworkTopologyWorkspace({
           <span>Tổng khách · tải lên</span>
           <strong className="network-send">{rate(totals?.uploadBps)}</strong>
         </div>
-        </> : <>
-          <div><span>Router trực tuyến</span><strong>{devices.filter(n => ["gateway", "router"].includes(n.type)).length}</strong></div>
-          <div><span>Switch trực tuyến</span><strong>{devices.filter(n => n.type === "switch").length}</strong></div>
-          <div><span>Liên kết thiết bị</span><strong>{topology.links.length}</strong></div>
-        </>}
       </div>
       {(error || trafficError) && (
         <div role="alert" className="network-notice is-warning">
@@ -686,7 +688,15 @@ export default function NetworkTopologyWorkspace({
                 ).length}{" "}
               thiết bị MikroTik
             </span>
-            <span>Chỉ MikroTik trực tuyến · Không hiển thị máy khách</span>
+            <label className="network-ports-toggle">
+              <input
+                type="checkbox"
+                checked={showPorts}
+                onChange={(event) => setShowPorts(event.target.checked)}
+              />
+              <Cable size={14} />
+              Hiện tất cả cổng
+            </label>
           </>
         )}
         {provider === "unifi" && (
@@ -734,13 +744,13 @@ export default function NetworkTopologyWorkspace({
               ))}
             </select>
             {hasInferredFloor && (
-              <span title="Một số tầng được suy đoán từ tên AP, chỉ dùng để bố trí / lọc, không suy ra kết nối">
-                Nhóm tầng · số phòng từ phải sang trái
+              <span title="Một số tầng được suy đoán từ tên AP, chỉ dùng để lọc">
+                Theo tên / metadata
               </span>
             )}
           </label>
         )}
-        {provider === "unifi" && (        <select
+        <select
           aria-label="Lọc trạng thái"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
@@ -748,9 +758,7 @@ export default function NetworkTopologyWorkspace({
           <option value="all">Mọi trạng thái</option>
           <option value="online">Trực tuyến</option>
           <option value="offline">Ngoại tuyến</option>
-        </select>)}
-        {provider === "unifi" && apId === "all" && accessPoints.length > 3 && <label><Layers size={14}/><select aria-label="Số AP mỗi hàng" value={columns} onChange={e=>setColumns(Number(e.target.value))}><option value={4}>4 AP / hàng</option><option value={6}>6 AP / hàng</option><option value={8}>8 AP / hàng</option></select></label>}
-        {layout.edges.some(edge=>edge.data?.secondary) && <button className="network-tool-button" aria-pressed={showAdditional} onClick={()=>setShowAdditional(v=>!v)}>{showAdditional ? "Ẩn" : "Hiện"} {layout.edges.filter(edge=>edge.data?.secondary).length} liên kết bổ sung</button>}
+        </select>
         <div className="network-canvas-actions">
           {apIdsWithClients.size > 0 && (
             <button
@@ -781,9 +789,23 @@ export default function NetworkTopologyWorkspace({
           )}
           <button
             className="network-tool-button"
+            onClick={() =>
+              void flow?.fitView({ padding: 0.12, duration: 250, maxZoom: 0.9 })
+            }
             onClick={() => {
-              const surface = canvas.current?.querySelector(".network-map-surface");
-              if (flow && surface) void flow.setViewport(fitRootViewport(flow.getNodes(), flow.getViewport(), surface.clientWidth, surface.clientHeight), {duration:280});
+              const activeNodes = nodes.filter(
+                (n) => !isOffline(n.data.device.status),
+              );
+              void flow?.fitView({
+                nodes:
+                  statusFilter === "all" && activeNodes.length > 0
+                    ? activeNodes
+                    : nodes,
+                padding: 0.08,
+                duration: 280,
+                maxZoom: 0.85,
+                minZoom: 0.22,
+              });
             }}
             disabled={view !== "diagram"}
           >
@@ -796,7 +818,7 @@ export default function NetworkTopologyWorkspace({
             onClick={() => {
               const v = flow?.getViewport();
               if (v)
-                void flow?.setViewport(rootViewport(flow.getNodes(), { ...v, zoom: 1 }, canvas.current?.querySelector(".network-map-surface")?.clientWidth || 0), { duration: 200 });
+                void flow?.setViewport({ ...v, zoom: 1 }, { duration: 200 });
             }}
             disabled={view !== "diagram"}
           >
@@ -831,14 +853,6 @@ export default function NetworkTopologyWorkspace({
           ref={canvas}
           data-lenis-prevent
         >
-          {view === "diagram" && <div className="network-monitor-banner">
-            <img src="/device-icons/Banner%20Monitor.png" alt="Hệ thống giám sát WiFi — Nhà xuất bản Chính trị quốc gia Sự thật" width={2172} height={724} />
-          </div>}
-          {fullscreen.active && (
-            <div className="network-fullscreen-tools">
-              <button className="network-tool-button" aria-label="Thoát toàn màn hình" title="Thoát toàn màn hình (Esc)" onClick={() => void fullscreen.toggle()}><Minimize2 size={16} /></button>
-            </div>
-          )}
           {loading && !topology.nodes.length ? (
             <div role="status" className="network-empty-state">
               <div className="network-loading-skeleton" />
@@ -865,7 +879,6 @@ export default function NetworkTopologyWorkspace({
             </div>
           ) : view === "diagram" ? (
             <TrafficParticleProvider>
-              <div className="network-map-surface">
               <ReactFlow
                 nodes={nodes}
                 edges={edges}
@@ -896,7 +909,6 @@ export default function NetworkTopologyWorkspace({
               >
                 <NetworkViewport
                   scope={scope}
-                  presentation={fullscreen.active}
                   focusId={focusId}
                   focusVersion={focusVersion}
                 />
@@ -916,7 +928,6 @@ export default function NetworkTopologyWorkspace({
                 />
                 <TrafficParticleOverlay />
               </ReactFlow>
-              </div>
             </TrafficParticleProvider>
           ) : (
             <div className="network-inventory-scroll">
@@ -926,8 +937,8 @@ export default function NetworkTopologyWorkspace({
                     <th>Thiết bị</th>
                     <th>Địa chỉ IP</th>
                     <th>Trạng thái</th>
-                    <th>{provider === "mikrotik" ? "RX theo interface" : "Nhận / Tải xuống"}</th>
-                    <th>{provider === "mikrotik" ? "TX theo interface" : "Gửi / Tải lên"}</th>
+                    <th>Nhận / Tải xuống</th>
+                    <th>Gửi / Tải lên</th>
                     <th>Kết nối</th>
                   </tr>
                 </thead>
@@ -971,8 +982,8 @@ export default function NetworkTopologyWorkspace({
                             {isOffline(device.status)
                               ? "Ngoại tuyến"
                               : /online|connected|running|^1$/.test(
-                                    device.status || "",
-                                  )
+                                device.status || "",
+                              )
                                 ? "Trực tuyến"
                                 : device.status === "observed"
                                   ? "Đã ghi nhận"
@@ -1006,10 +1017,10 @@ export default function NetworkTopologyWorkspace({
           )}
           {view === "diagram" && topology.nodes.length > 0 && (
             <div className="network-map-legend">
-              <span className="network-receive">{provider === "mikrotik" ? "● RX theo interface" : "● Nhận / Tải xuống"}</span>
-              <span className="network-send">{provider === "mikrotik" ? "● TX theo interface" : "● Gửi / Tải lên"}</span>
+              <span className="network-receive">● Nhận / Tải xuống</span>
+              <span className="network-send">● Gửi / Tải lên</span>
               <span>┄ Nhóm / liên kết logic</span>
-              <span>{provider === "mikrotik" ? "Bố cục theo quan sát · chọn thiết bị để xem cổng / liên kết bổ sung" : "Kéo để di chuyển · mở nhánh để xem khách"}</span>
+              <span>Kéo để di chuyển · mở nhánh để xem khách</span>
             </div>
           )}
         </div>
@@ -1022,34 +1033,33 @@ export default function NetworkTopologyWorkspace({
                 selectedDevice?.traffic ||
                 (selectedEdge
                   ? latestTraffic(
-                      selectedEdge.traffic,
-                      snapshot?.links[selectedEdge.id],
-                    )
+                    selectedEdge.traffic,
+                    snapshot?.links[selectedEdge.id],
+                  )
                   : undefined)
               }
-              history={controllerDetail.device ? controllerDetail.history : selectedDevice ? history[selectedDevice.id] : undefined}
-              controllerState={provider === "unifi" && selectedDevice?.type === "ap" ? controllerDetail : undefined}
+              history={selectedDevice ? history[selectedDevice.id] : undefined}
               devices={devices}
               members={
                 selectedDevice
                   ? layout.members.get(selectedDevice.id) ||
-                    (selectedDevice.meta?.layoutOnly
-                      ? layout.edges
-                      : topology.links
-                    )
-                      .filter((e) => e.source === selectedDevice.id)
-                      .flatMap((e) =>
-                        deviceMap.get(e.target) ||
+                  (selectedDevice.meta?.layoutOnly
+                    ? layout.edges
+                    : topology.links
+                  )
+                    .filter((e) => e.source === selectedDevice.id)
+                    .flatMap((e) =>
+                      deviceMap.get(e.target) ||
                         layout.nodes.find((node) => node.id === e.target)?.data
                           .device
-                          ? [
-                              deviceMap.get(e.target) ||
-                                layout.nodes.find(
-                                  (node) => node.id === e.target,
-                                )!.data.device,
-                            ]
-                          : [],
-                      )
+                        ? [
+                          deviceMap.get(e.target) ||
+                          layout.nodes.find(
+                            (node) => node.id === e.target,
+                          )!.data.device,
+                        ]
+                        : [],
+                    )
                   : undefined
               }
               onSelect={inspect}
@@ -1060,7 +1070,7 @@ export default function NetworkTopologyWorkspace({
         )}
       </div>
       <footer className="network-workspace-footer">
-        <span>{provider === "mikrotik" ? "Hạ tầng MikroTik trực tuyến · Cập nhật 15 giây" : "Kết nối 15 giây · Lưu lượng 5 giây"}</span>
+        <span>Kết nối 15 giây · Lưu lượng 5 giây</span>
         <span>
           {totals?.sampledAt && clock - Date.parse(totals.sampledAt) > 30000
             ? "Lưu lượng quá hạn · đang giữ mẫu gần nhất"

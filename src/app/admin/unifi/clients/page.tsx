@@ -86,6 +86,8 @@ export default function UnifiClientsPage() {
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [page, setPage] = useState(1);
+  const pageSize = 50;
   const [selectedClient, setSelectedClient] = useState<UnifiClient | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -226,6 +228,17 @@ export default function UnifiClientsPage() {
     return { text: 'Yếu', color: 'text-rose-500', percent };
   };
 
+  const totalPages = Math.max(1, Math.ceil(filteredClients.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedClients = useMemo(
+    () => filteredClients.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredClients, safePage]
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, filterType, filterStatus]);
+
   const totalRx = filteredClients.reduce((sum, c) => sum + (c.rxBytes || 0), 0);
   const totalTx = filteredClients.reduce((sum, c) => sum + (c.txBytes || 0), 0);
   const guestCount = filteredClients.filter((c) => c.isGuest).length;
@@ -360,19 +373,19 @@ export default function UnifiClientsPage() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                <th className="px-5 py-3.5">Thiết bị</th>
-                <th className="px-5 py-3.5">IP / MAC</th>
-                <th className="px-5 py-3.5">Loại</th>
-                <th className="px-5 py-3.5">SSID / AP</th>
-                <th className="px-5 py-3.5">Sóng & Signal</th>
-                <th className="px-5 py-3.5">Tổng lưu lượng</th>
-                <th className="px-5 py-3.5">Thời gian</th>
-                <th className="px-5 py-3.5">Trạng thái</th>
-                <th className="px-5 py-3.5 text-center">Thao tác Controller</th>
+                <th className="px-3 py-3">Thiết bị</th>
+                <th className="px-3 py-3">IP / MAC</th>
+                <th className="px-3 py-3">Loại</th>
+                <th className="px-3 py-3">SSID / AP</th>
+                <th className="px-3 py-3">Sóng</th>
+                <th className="px-3 py-3">Lưu lượng</th>
+                <th className="px-3 py-3">Thời gian</th>
+                <th className="px-3 py-3">Trạng thái</th>
+                <th className="sticky right-0 bg-slate-50/95 px-3 py-3 text-center whitespace-nowrap border-l border-slate-200">Thao tác Controller</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {filteredClients.map((client) => {
+              {pagedClients.map((client) => {
                 const Icon = getDeviceIcon(client.hostname, client.osName, client.oui);
                 const sig = getSignalLabel(client.signal);
                 const isSelected = selectedClient?.mac === client.mac;
@@ -385,36 +398,36 @@ export default function UnifiClientsPage() {
                       isSelected ? 'bg-blue-50/60' : ''
                     }`}
                   >
-                    <td className="px-5 py-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center shrink-0 border border-slate-200 text-slate-600">
-                          <DeviceIcon device={{ type: "client", name: client.name || client.hostname, meta: { hostname: client.hostname, osName: client.osName, osClass: client.osClass, oui: client.oui } }} size={36} fallback={<Icon className="w-6 h-6" />} />
+                    <td className="px-3 py-3 max-w-[200px]">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center shrink-0 border border-slate-200 text-slate-600">
+                          <DeviceIcon device={{ type: "client", name: client.name || client.hostname, meta: { hostname: client.hostname, osName: client.osName, osClass: client.osClass, oui: client.oui } }} size={32} fallback={<Icon className="w-5 h-5" />} />
                         </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <p className="text-base font-semibold text-slate-900 leading-tight">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p className="text-sm font-semibold text-slate-900 leading-tight truncate">
                               {client.name || client.hostname || 'Thiết bị không rõ'}
                             </p>
                             {client.name && (
-                              <span className="text-xs px-1.5 py-0.2 bg-slate-100 text-slate-500 rounded">
+                              <span className="text-xs px-1.5 py-0.2 bg-slate-100 text-slate-500 rounded truncate max-w-[90px]">
                                 {client.hostname}
                               </span>
                             )}
                           </div>
-                          <p className="text-xs text-slate-500 mt-0.5">
+                          <p className="text-xs text-slate-500 mt-0.5 truncate">
                             {client.oui || client.osName || 'Standard Client'}
                           </p>
                         </div>
                       </div>
                     </td>
 
-                    <td className="px-5 py-4">
+                    <td className="px-3 py-3 whitespace-nowrap">
                       <p className="font-mono text-xs font-semibold text-slate-700">{client.ip || '-'}</p>
                       <p className="font-mono text-xs text-slate-500 mt-0.5">{client.mac}</p>
                     </td>
 
-                    <td className="px-5 py-4">
-                      <div className="flex items-center gap-1.5">
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <div className="flex items-center gap-1">
                         {client.isWired ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
                             <WifiOff className="w-3 h-3 text-slate-500" /> Wired
@@ -432,11 +445,11 @@ export default function UnifiClientsPage() {
                       </div>
                     </td>
 
-                    <td className="px-5 py-4">
+                    <td className="px-3 py-3 max-w-[155px]">
                       {client.ssid ? (
-                        <div>
-                          <p className="text-xs font-medium text-slate-800">{client.ssid}</p>
-                          <p className="text-xs text-blue-600 mt-0.5 font-medium">
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-slate-800 truncate">{client.ssid}</p>
+                          <p className="text-xs text-blue-600 mt-0.5 font-medium truncate">
                             {client.apName || client.apMac || '-'}
                           </p>
                         </div>
@@ -445,15 +458,14 @@ export default function UnifiClientsPage() {
                       )}
                     </td>
 
-                    <td className="px-5 py-4">
+                    <td className="px-3 py-3 whitespace-nowrap">
                       {client.signal ? (
                         <div className="space-y-1">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5">
                             <Signal className={`w-3.5 h-3.5 ${sig.color}`} />
                             <span className="text-xs font-semibold text-slate-800">{client.signal} dBm</span>
-                            <span className={`text-xs font-medium ${sig.color}`}>({sig.text})</span>
                           </div>
-                          <div className="w-20 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                          <div className="w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden">
                             <div
                               className={`h-full rounded-full ${
                                 sig.percent > 70 ? 'bg-emerald-500' : sig.percent > 40 ? 'bg-amber-500' : 'bg-rose-500'
@@ -467,7 +479,7 @@ export default function UnifiClientsPage() {
                       )}
                     </td>
 
-                    <td className="px-5 py-4">
+                    <td className="px-3 py-3 whitespace-nowrap">
                       <div className="text-xs space-y-0.5">
                         <div className="flex items-center gap-1 text-emerald-600 font-medium">
                           <span>↑</span>
@@ -480,23 +492,23 @@ export default function UnifiClientsPage() {
                       </div>
                     </td>
 
-                    <td className="px-5 py-4 text-xs text-slate-500">
+                    <td className="px-3 py-3 text-xs text-slate-500 whitespace-nowrap">
                       {client.uptime > 0 ? formatUptime(client.uptime) : '-'}
                     </td>
 
-                    <td className="px-5 py-4">
+                    <td className="px-3 py-3 whitespace-nowrap">
                       {client.isBlocked ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-rose-50 text-rose-700 border border-rose-200">
                           <ShieldAlert className="w-3 h-3 text-rose-500" /> Chặn
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Không bị chặn
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Hoạt động
                         </span>
                       )}
                     </td>
 
-                    <td className="px-5 py-4" onClick={(e) => e.stopPropagation()}>
+                    <td className="sticky right-0 bg-white px-3 py-3 whitespace-nowrap border-l border-slate-100" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-center gap-1">
                         {/* Chi tiết button */}
                         <button
@@ -565,6 +577,23 @@ export default function UnifiClientsPage() {
             <Users className="w-12 h-12 text-slate-300 mx-auto mb-3" />
             <h3 className="text-base font-semibold text-slate-800">Không tìm thấy thiết bị kết nối</h3>
             <p className="text-slate-500 text-xs mt-1">Vui lòng thử tìm kiếm khác hoặc kiểm tra lại bộ lọc</p>
+          </div>
+        )}
+
+        {filteredClients.length > pageSize && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-xs text-slate-600">
+            <span>
+              Hiển thị <strong>{(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredClients.length)}</strong> / <strong>{filteredClients.length}</strong> thiết bị
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button type="button" className="ui-btn ui-btn-sm" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                Trang trước
+              </button>
+              <span className="px-2 font-mono">Trang {safePage} / {totalPages}</span>
+              <button type="button" className="ui-btn ui-btn-sm" disabled={safePage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+                Trang sau
+              </button>
+            </div>
           </div>
         )}
       </div>

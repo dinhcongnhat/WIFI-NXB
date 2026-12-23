@@ -1,7 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import 'dotenv/config';
+import { prisma } from '../src/lib/prisma';
 import bcrypt from 'bcryptjs';
 
-const prisma = new PrismaClient();
 
 async function seedSuperadmin() {
   if (await prisma.admin.count({ where: { role: 'SUPERADMIN' } })) return;

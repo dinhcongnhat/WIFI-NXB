@@ -1,23 +1,17 @@
 {
 	admin off
 	auto_https disable_redirects
-	# Listener used only by the SafeLine WAF running on this host (host network,
-	# so it connects from 192.168.1.253). Its X-Forwarded-For is trusted strictly
-	# right-to-left, so a client cannot spoof its address; LAN clients on :443
-	# never get forwarded headers trusted.
-	servers 192.168.1.253:8446 {
-		trusted_proxies static 192.168.1.253/32
-		trusted_proxies_strict
-		client_ip_headers X-Forwarded-For
-	}
+	# Coraza WAF (OWASP CRS v4) replaces the SafeLine WAF on the Internet listener.
+	order coraza_waf first
 }
 
 (portal_log) {
 	# Bounded diagnostics: keep path/status only, never query strings or headers.
 	log {
 		output file /data/portal-access.json {
-			roll_size 5MiB
-			roll_keep 2
+			roll_size 25MiB
+			roll_keep 40
+			roll_keep_for 744h
 		}
 		format filter {
 			wrap json
@@ -29,6 +23,41 @@
 		}
 	}
 	log_append <portal_path {http.request.uri.path}
+}
+
+(cms_firewall) {
+	coraza_waf {args[0]} {
+		load_owasp_crs
+		directives `
+			Include @coraza.conf-recommended
+			SecArgumentsLimit {args[1]}
+			Include @crs-setup.conf.example
+			# The admin API uses PUT/PATCH/DELETE (CRS default allows only GET HEAD POST OPTIONS).
+			SecAction "id:900200,phase:1,pass,t:none,nolog,setvar:'tx.allowed_methods=|GET| |HEAD| |POST| |OPTIONS| |PUT| |PATCH| |DELETE|'"
+			# Admin content editors (templates/campaigns/announcements/attendance) legitimately submit HTML.
+			# For those authenticated admin endpoints only, skip the XSS rule group on body/query args;
+			# all other CRS groups (SQLi, RCE, LFI, scanners, protocol) still apply. Guest/public APIs keep the full rule set.
+			# Method and path are matched in ONE rule (REQUEST_LINE): Coraza runs ctl actions of a chain's first rule
+			# before the rest of the chain is evaluated.
+			SecRule REQUEST_LINE "@rx ^(?:POST|PUT|PATCH) /api/(?:templates|campaigns|announcements|attendance/templates|attendance/sessions)(?:/[^ ?]*)?(?:\?[^ ]*)? HTTP/" "id:1000,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=attack-xss;ARGS"
+			# Chunked media upload parts (authenticated admin, 8 MiB binary, SHA-256 checked by the backend): do not buffer
+			# or inspect the binary body and allow its octet-stream type (920420); URL, headers, method still go through CRS.
+			SecRule REQUEST_LINE "@rx ^PUT /api/media/uploads/[A-Za-z0-9_-]+/parts/[0-9]+ HTTP/" "id:1001,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off,ctl:ruleRemoveById=920420"
+			# Next.js dynamic-route chunks (/_next/static/chunks/app/admin/attendance/%5Bid%5D/page-*.js) trip 932130
+			# ("Unix shell expression") on the literal [id] folder name. GET/HEAD of built static JS only; all other rules apply.
+			SecRule REQUEST_LINE "@rx ^(?:GET|HEAD) /_next/static/chunks/app/[A-Za-z0-9/%._-]+\.js(?:\?[A-Za-z0-9=&._-]*)? HTTP/" "id:1002,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=932130"
+			Include @owasp_crs/*.conf
+			SecRuleEngine On
+			SecRequestBodyLimit 110100480
+			SecRequestBodyNoFilesLimit 1048576
+			SecRequestBodyLimitAction Reject
+			SecResponseBodyAccess Off
+			SecAuditEngine RelevantOnly
+			SecAuditLogParts ABHZ
+			SecAuditLogType Serial
+			SecAuditLog /data/waf-audit.log
+		`
+	}
 }
 
 (portal_routes) {
@@ -80,6 +109,7 @@
 	handle @api {
 		reverse_proxy 127.0.0.1:3001 {
 			header_up -X-Waf-Proxy-Token
+			header_up X-Waf-Edge {args[0]}
 			header_up X-Portal-Client-IP {client_ip}
 			header_up X-Portal-Proxy-Token {$CAPPORT_PROXY_TOKEN}
 			header_up X-Portal-Proto https
@@ -91,6 +121,7 @@
 		# redirects, and admin login. Never copy incoming forwarded identities.
 		reverse_proxy 127.0.0.1:3000 {
 			header_up -X-Waf-Proxy-Token
+			header_up X-Waf-Edge {args[0]}
 			header_up X-Portal-Client-IP {client_ip}
 			header_up X-Portal-Proxy-Token {$CAPPORT_PROXY_TOKEN}
 			header_up X-Portal-Proto https
@@ -104,27 +135,41 @@ https://wifi.nxbctqg.net {
 	# Static wildcard certificate; renewal is managed by the operator.
 	tls /etc/caddy/certs/wifi.nxbctqg.net.fullchain.crt /etc/caddy/certs/wifi.nxbctqg.net.key
 	import portal_log
-	import portal_routes
+	import portal_routes lan
 }
 
-# Internet clients: router dst-nat WAN:443 -> SafeLine WAF (192.168.1.253:8445,
-# TLS terminated there) -> this listener. {client_ip} is the real client.
-http://wifi.nxbctqg.net:8446 {
+# Internet clients: router dst-nat WAN:443 -> 192.168.1.253:8445 (formerly SafeLine).
+# TLS terminates here and every request passes the Coraza WAF (OWASP CRS v4, blocking mode)
+# before any portal handler. {client_ip} is the real client (direct connection, no proxy headers trusted).
+https://wifi.nxbctqg.net:8445 {
 	bind 192.168.1.253
+	tls /etc/caddy/certs/wifi.nxbctqg.net.fullchain.crt /etc/caddy/certs/wifi.nxbctqg.net.key
 	import portal_log
-	# Only SafeLine on this host may use this plain-HTTP entry. Once SafeLine
-	# sends "X-Waf-Proxy-Token: <WAF_PROXY_TOKEN>" upstream, set the same value in
-	# this container's WAF_PROXY_TOKEN env so other host-local processes cannot
-	# use this listener to seal forged client IPs.
-	@notWaf not {
-		remote_ip 192.168.1.253/32
-		expression `"{$WAF_PROXY_TOKEN}" == "" || {http.request.header.X-Waf-Proxy-Token} == "{$WAF_PROXY_TOKEN}"`
+	# A normal three-device layout already contains >1,600 JSON values.
+	# Keep both argument overflow rules and the 1 MiB JSON limit enabled.
+	@cmsWrite {
+		method POST PUT
+		path_regexp ^/api/templates(/[A-Za-z0-9_-]+)?$
+		header Content-Type application/json*
 	}
-	# route keeps written order: the gate runs before any portal handler.
+	@otherRequests {
+		not {
+			method POST PUT
+			path_regexp ^/api/templates(/[A-Za-z0-9_-]+)?$
+			header Content-Type application/json*
+		}
+	}
+	import cms_firewall @cmsWrite 20000
+	import cms_firewall @otherRequests 1000
 	route {
-		abort @notWaf
-		# CAPPORT (RFC 8908) is LAN-only; never seal it for Internet clients.
-		respond /api/captive 404
-		import portal_routes
+		# CAPPORT (RFC 8908) is LAN-only; return non-captive RFC 8908 JSON for Internet clients without sealing.
+		handle /api/captive {
+			header Content-Type "application/captive+json"
+			header Cache-Control "private, no-store, no-cache, max-age=0, must-revalidate"
+			header Referrer-Policy "no-referrer"
+			respond `{"captive":false,"user-portal-url":"https://wifi.nxbctqg.net/portal"}` 200
+		}
+		request_header -X-Waf-Edge
+		import portal_routes internet
 	}
 }

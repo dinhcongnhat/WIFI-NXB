@@ -52,6 +52,7 @@ export default function NewCampaignPage() {
   const [endTime, setEndTime] = useState('');
   const [redirectUrl, setRedirectUrl] = useState('');
   const [redirectPolicy, setRedirectPolicy] = useState<RedirectPolicyDraft|null>(null);
+  const [active, setActive] = useState(false);
   const [portalEnabled, setPortalEnabled] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -123,6 +124,7 @@ export default function NewCampaignPage() {
           endTime: localDateTimeToIso(endTime),
           redirectUrl: redirectPolicy?.targets[0]?.url || redirectUrl,
           redirectPolicy,
+          active,
           portalEnabled,
         },
         token!
@@ -315,6 +317,9 @@ export default function NewCampaignPage() {
                   placeholder="VD: HOP_TANG_11"
                   required
                 />
+                <p className="mt-1.5 text-xs text-slate-500">
+                  Khi tắt &ldquo;Kích hoạt chiến dịch ngay&rdquo;, có thể lưu nháp với tên SSID thủ công mà không ảnh hưởng UniFi. Khi kích hoạt ngay, tên SSID cần khớp với một SSID trên Controller.
+                </p>
               </div>
             )}
           </div>
@@ -352,17 +357,31 @@ export default function NewCampaignPage() {
 
         <CampaignRedirectEditor value={redirectPolicy} onChange={setRedirectPolicy} fallbackUrl={redirectUrl} onFallbackChange={setRedirectUrl}/>
 
-            <div className="flex items-center gap-3 pt-2">
-              <input
-                type="checkbox"
-                id="portalEnabled"
-                checked={portalEnabled}
-                onChange={(e) => setPortalEnabled(e.target.checked)}
-                className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300"
-              />
-              <label htmlFor="portalEnabled" className="text-sm font-medium text-slate-700 cursor-pointer">
-                Đặt làm Chiến dịch Portal mặc định toàn hệ thống
-              </label>
+            <div className="space-y-3 pt-2">
+              <div className="flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  id="campaignActive"
+                  checked={active}
+                  onChange={(e) => setActive(e.target.checked)}
+                  className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300"
+                />
+                <label htmlFor="campaignActive" className="text-sm font-medium text-slate-700 cursor-pointer">
+                  Kích hoạt chiến dịch ngay (bỏ chọn để lưu ở trạng thái Tạm dừng — an toàn cho Production)
+                </label>
+              </div>
+              <div className="flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  id="portalEnabled"
+                  checked={portalEnabled}
+                  onChange={(e) => setPortalEnabled(e.target.checked)}
+                  className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300"
+                />
+                <label htmlFor="portalEnabled" className="text-sm font-medium text-slate-700 cursor-pointer">
+                  Đặt làm Chiến dịch Portal mặc định toàn hệ thống
+                </label>
+              </div>
             </div>
           </div>
         </div>

@@ -94,8 +94,13 @@ http://wifi.nxbctqg.net:8446 {
 	# route keeps written order: the gate runs before any portal handler.
 	route {
 		abort @notWaf
-		# CAPPORT (RFC 8908) is LAN-only; never seal it for Internet clients.
-		respond /api/captive 404
+		# CAPPORT (RFC 8908) is LAN-only; return non-captive RFC 8908 JSON for Internet clients without sealing.
+		handle /api/captive {
+			header Content-Type "application/captive+json"
+			header Cache-Control "private, no-store, no-cache, max-age=0, must-revalidate"
+			header Referrer-Policy "no-referrer"
+			respond `{"captive":false,"user-portal-url":"https://wifi.nxbctqg.net/portal"}` 200
+		}
 		import portal_routes
 	}
 }

@@ -18,6 +18,8 @@ import { drainLogs, enqueueLog, redactLog } from "./logs";
 import { runRetention } from "./retention";
 import { tailSyslog } from "./syslog";
 import { collectPortalAccess } from "./portal-access";
+import { tailWafAudit } from "./waf-audit";
+import { checkS3Health } from "@/lib/minio";
 import { zabbix } from "./zabbix";
 export interface Observation {
   key: string;
@@ -576,11 +578,6 @@ export async function collectOnce() {
             `${process.env.PORTAL_PUBLIC_URL.replace(/\/$/, "")}/api/monitor/health`,
           ]]
         : []),
-      [
-        "minio",
-        "MinIO",
-        `${process.env.MINIO_ENDPOINT || "http://127.0.0.1:9000"}/minio/health/live`,
-      ],
     ]) {
       try {
         await probe(`service.${key}`, name, url, assertLease);
@@ -591,6 +588,7 @@ export async function collectOnce() {
     for (const [key, name, check] of [
       ["postgres", "PostgreSQL", () => prisma.$queryRaw`SELECT 1`],
       ["redis", "Redis", () => redis.ping()],
+      ["minio", "Lưu trữ S3 (VersityGW)", () => checkS3Health()],
     ] as const) {
       const at = performance.now();
       let available = 1;
@@ -637,6 +635,11 @@ export async function collectOnce() {
       if (!access.available) errors.push("Portal access log not mounted");
     } catch {
       errors.push("Portal access collection failed");
+    }
+    try {
+      await tailWafAudit();
+    } catch {
+      errors.push("WAF audit ingest failed");
     }
     try {
       await retireStaleTargets(assertLease);

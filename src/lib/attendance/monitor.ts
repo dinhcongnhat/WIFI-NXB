@@ -53,9 +53,9 @@ async function monitorCycle():Promise<TickResult> {
     const now=source.sampledAt;
     const devices=source.devices, online=new Set(devices.filter(onlineAccessPoint).map(d=>normalizedMac(d.mac)));
     const targets=(Array.isArray(candidate.targetApMacs)?candidate.targetApMacs as string[]:[]).map(normalizedMac);
-    let clients=observedClients(source.clients,devices),roomPresenceHealthy:boolean|undefined;
+    let clients=observedClients(source.clients,devices),roomPresenceHealthy:boolean|undefined,fallbackClientMacs:Set<string>|undefined;
     if(candidate.ssid==='WIFI PHÒNG HỌP'&&targets.length>0&&targets.length<=2&&source.healthy){
-      try{const direct=await readRoomAttendancePresence({site:candidate.unifiSite||'default',ssid:candidate.ssid,targets,devices,clients:source.clients});clients=direct.clients;roomPresenceHealthy=direct.healthy;}
+      try{const direct=await readRoomAttendancePresence({site:candidate.unifiSite||'default',ssid:candidate.ssid,targets,devices,clients:source.clients});clients=direct.clients;roomPresenceHealthy=direct.healthy;fallbackClientMacs=direct.fallbackClientMacs;}
       catch{roomPresenceHealthy=false;}
     }
     const byMac=new Map(clients.map(c=>[c.mac,c]));
@@ -81,7 +81,10 @@ async function monitorCycle():Promise<TickResult> {
       for(const reg of session.registrations) {
         // Never overwrite a registration/device swap submitted after this source snapshot.
         if(reg.updatedAt>now)continue;
-        const observed=byMac.get(normalizedMac(reg.primaryMac));
+        const rawObserved=byMac.get(normalizedMac(reg.primaryMac));
+        const observed=rawObserved && fallbackClientMacs?.has(rawObserved.mac) && ['TEMPORARY_ABSENT','ALERT_ABSENT'].includes(reg.status)
+          ? undefined
+          : rawObserved;
         const knownAp=normalizedMac(observed?.apMac || reg.currentApMac);
         const apHealthy=(roomPresenceHealthy!==false||!!observed) && (!observed || (!!observed.apMac && !!observed.ssid)) && source.healthy && online.size>0 && (targets.length===0 || (knownAp && targets.includes(knownAp)?online.has(knownAp):healthy));
         const clampedFirstSeen=reg.firstSeenAt
@@ -241,7 +244,15 @@ async function monitorCycle():Promise<TickResult> {
         }
       }catch(error){console.warn('[attendance-monitor] Meeting access enforcement skipped because live evidence was incomplete',candidate.id,error instanceof Error?error.message:'Controller unavailable');}
     }
-    await writeAttendanceSync(candidate.id,{sampledAt:now.toISOString(),healthy,targetAps,message:healthy?'Đã nhận dữ liệu từ UniFi Controller.':source.healthy?'Một hoặc nhiều AP chưa xác nhận trực tuyến.':'Không kết nối được UniFi Controller; không tính thời gian này là vắng.'});
+    const allTargetsOnline=online.size>0 && (!targets.length || targets.every(mac=>online.has(mac)));
+    const syncMessage=healthy
+      ?'Đã nhận dữ liệu từ UniFi Controller.'
+      :!source.healthy
+        ?'Không kết nối được UniFi Controller; không tính thời gian này là vắng.'
+        :!allTargetsOnline
+          ?'Một hoặc nhiều AP chưa xác nhận trực tuyến.'
+          :'AP trực tuyến trên Controller; đang dùng dữ liệu dự phòng do chưa đọc trực tiếp SSH trên AP.';
+    await writeAttendanceSync(candidate.id,{sampledAt:now.toISOString(),healthy,targetAps,message:syncMessage});
     await broadcastSessionUpdate(candidate.id,{type:'TICK_UPDATE',sessionId:candidate.id,timestamp:now.toISOString()});
   }
   return result;

@@ -1,7 +1,8 @@
 'use client';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { FolderOpen, Upload, Link2, Trash2 } from 'lucide-react';
-import { useAuth } from '@/components/auth/AuthProvider';
+import { uploadEditorFile } from '@/lib/media-upload-client';
+import { useUploadActivity } from './UploadActivity';
 import { MediaPreview } from './MediaPreview';
 import { MediaPicker } from './MediaPicker';
 
@@ -22,7 +23,6 @@ export function MediaUploadField({
   defaultFolderId,
   alwaysShowUrlInput = false,
 }: MediaUploadFieldProps) {
-  const { token } = useAuth();
   const customUrlId = useId();
   const [local, setLocal] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -31,76 +31,54 @@ export function MediaUploadField({
   const [picker, setPicker] = useState(false);
   const [showUrlInput, setShowUrlInput] = useState(alwaysShowUrlInput);
   const [customUrl, setCustomUrl] = useState(value || '');
-  const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const uploadRef = useRef<AbortController | null>(null);
+  useUploadActivity(progress !== null);
   const sequence = useRef(0);
 
   useEffect(() => {
     setCustomUrl(value || '');
   }, [value]);
 
-  useEffect(() => () => { sequence.current++; xhrRef.current?.abort(); }, []);
+  useEffect(() => () => { sequence.current++; uploadRef.current?.abort(); }, []);
   useEffect(() => () => { if (local) URL.revokeObjectURL(local); }, [local]);
 
   async function upload(selected: File) {
     const current = ++sequence.current;
-    xhrRef.current?.abort();
+    uploadRef.current?.abort();
     setFile(selected);
     setError('');
-    const isVideo = selected.type.startsWith('video/') || /\.(mp4|webm|ogg)$/i.test(selected.name);
-    const maxSize = isVideo ? 1024 * 1024 * 1024 : 50 * 1024 * 1024;
-    if (selected.size > maxSize) {
-      setError(isVideo ? 'Dung lượng video tối đa cho phép là 1GB.' : 'Dung lượng tối đa cho phép là 50MB.');
-      return;
-    }
+    const controller = new AbortController();
+    uploadRef.current = controller;
     setLocal(URL.createObjectURL(selected));
     setProgress(0);
     try {
-      const data = await new Promise<{ url: string; type: 'image' | 'video' }>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhrRef.current = xhr;
-        xhr.open('POST', '/api/upload');
-        xhr.withCredentials = true;
-        if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-        xhr.upload.onprogress = (event) => {
-          if (current === sequence.current && event.lengthComputable)
-            setProgress(Math.round((event.loaded / event.total) * 100));
-        };
-        xhr.onerror = () => reject(new Error('Tải file thất bại. Vui lòng kiểm tra kết nối mạng và thử lại.'));
-        xhr.onabort = () => reject(new Error('Đã hủy tải file. Lựa chọn trước đó được giữ nguyên.'));
-        xhr.onload = () => {
-          try {
-            const result = JSON.parse(xhr.responseText);
-            if (xhr.status < 200 || xhr.status >= 300) throw new Error(result.error || 'Upload failed');
-            resolve(result.data);
-          } catch (e) {
-            reject(e);
-          }
-        };
-        const form = new FormData();
-        form.append('file', selected);
-        if (defaultFolderId) {
-          form.append('folderId', defaultFolderId);
-        }
-        xhr.send(form);
+      const data = await uploadEditorFile(selected, {
+        signal: controller.signal,
+        folderId: defaultFolderId,
+        onProgress: percent => { if (current === sequence.current) setProgress(percent); },
       });
+      if (current !== sequence.current) return;
       if (!accept.includes(data.type) && accept !== '*/*')
         throw new Error(`Trường này chỉ nhận định dạng ${accept}.`);
       await new Promise<void>((resolve, reject) => {
         const media = data.type === 'image' ? new Image() : document.createElement('video');
-        const timeout = setTimeout(() => {
-          media.src = '';
-          reject(new Error('Không thể xác thực file vừa tải lên. Vui lòng thử lại hoặc chọn từ thư viện.'));
-        }, 60000);
-        const done = () => {
+        const finish = (error?: Error) => {
           clearTimeout(timeout);
-          resolve();
+          controller.signal.removeEventListener('abort', cancel);
+          media.onerror = media.onload = null;
+          if (media instanceof HTMLVideoElement) media.onloadedmetadata = null;
+          media.removeAttribute('src');
+          if (error) reject(error);
+          else resolve();
         };
-        media.onerror = () => {
-          clearTimeout(timeout);
-          reject(new Error('Không thể nạp file media vừa tải lên.'));
-        };
-        if (media instanceof HTMLVideoElement) media.onloadedmetadata = done;
-        else media.onload = done;
+        const cancel = () => finish(new Error('Đã hủy tải lên.'));
+        const timeout = setTimeout(() => finish(new Error('Tệp đã tải lên nhưng chưa xem được. Hãy kiểm tra trong thư viện.')), 60000);
+        controller.signal.addEventListener('abort', cancel, {once: true});
+        media.onerror = () => finish(new Error('Tệp đã tải lên nhưng trình duyệt không đọc được. Hãy kiểm tra định dạng.'));
+        if (media instanceof HTMLVideoElement) {
+          media.preload = 'metadata';
+          media.onloadedmetadata = () => finish();
+        } else media.onload = () => finish();
         media.src = data.url;
       });
       if (current !== sequence.current) return;
@@ -108,7 +86,10 @@ export function MediaUploadField({
       setLocal('');
       setFile(null);
     } catch (e) {
-      if (current === sequence.current) setError((e as Error).message);
+      if (current === sequence.current) {
+        setLocal('');
+        setError(e instanceof TypeError ? 'Mất kết nối khi tải lên. Vui lòng thử lại.' : (e as Error).message);
+      }
     } finally {
       if (current === sequence.current) setProgress(null);
     }
@@ -133,7 +114,7 @@ export function MediaUploadField({
           <FolderOpen className="mr-1.5 inline h-3.5 w-3.5" />Chọn từ thư viện
         </button>
         <label className="inline-flex cursor-pointer rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors">
-          <Upload className="mr-1.5 inline h-3.5 w-3.5" />Tải file lên
+          <Upload className="mr-1.5 inline h-3.5 w-3.5" />Tải tệp lên
           <input
             aria-label={`Tải lên ${label}`}
             className="sr-only"
@@ -155,28 +136,30 @@ export function MediaUploadField({
                 ? 'bg-blue-50 border-blue-300 text-blue-700'
                 : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'
             }`}
+            disabled={progress !== null}
             onClick={() => setShowUrlInput(!showUrlInput)}
             title="Nhập trực tiếp URL hình ảnh/video từ internet"
           >
             <Link2 className="mr-1.5 inline h-3.5 w-3.5" />Dán liên kết
           </button>
         )}
-        {(value || local) && (
+        {value && progress === null && (
           <button
             type="button"
             className="rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 px-2.5 py-1.5 text-xs text-rose-600 font-medium transition-colors ml-auto"
             onClick={() => {
               sequence.current++;
-              xhrRef.current?.abort();
+              uploadRef.current?.abort();
               onChange('');
               setLocal('');
               setFile(null);
+              setError('');
               setCustomUrl('');
               setProgress(null);
             }}
             title="Xóa ảnh/video hiện tại"
           >
-            <Trash2 className="mr-1.5 inline h-3.5 w-3.5" />Xóa media
+            <Trash2 className="mr-1.5 inline h-3.5 w-3.5" />Gỡ khỏi mẫu
           </button>
         )}
       </div>
@@ -191,6 +174,7 @@ export function MediaUploadField({
               id={customUrlId}
               type="text"
               placeholder="https://... hoặc /nxb-templates/... hoặc /api/media/..."
+              disabled={progress !== null}
               value={customUrl}
               onChange={(e) => setCustomUrl(e.target.value)}
               onKeyDown={(e) => {
@@ -205,6 +189,7 @@ export function MediaUploadField({
             />
             <button
               type="button"
+              disabled={progress !== null}
               className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-xs transition-colors shrink-0"
               onClick={() => {
                 if (customUrl.trim()) {
@@ -222,17 +207,18 @@ export function MediaUploadField({
       )}
       {progress !== null && (
         <div role="status" className="space-y-1 pt-1">
-          <progress max={100} value={progress} className="w-full h-1.5 accent-blue-600 rounded" />
+          <progress max={100} value={progress || undefined} className="w-full h-1.5 accent-blue-600 rounded" />
           <div className="flex justify-between text-xs text-slate-500">
-            <span>{progress === 100 ? 'Đang xác thực file…' : `Đang tải lên ${progress}%`}</span>
+            <span>{progress === 100 ? 'Đang xử lý tệp…' : !progress ? 'Đang tải lên…' : `Đang tải lên ${progress}%`}</span>
             <button
               type="button"
               className="text-rose-600 hover:underline"
               onClick={() => {
                 sequence.current++;
-                xhrRef.current?.abort();
+                uploadRef.current?.abort();
                 setProgress(null);
-                setError('Đã hủy tải lên.');
+                setLocal('');
+                setError('Đã hủy tải lên. Lựa chọn cũ được giữ nguyên.');
               }}
             >
               Hủy
@@ -255,6 +241,8 @@ export function MediaUploadField({
           accept={accept}
           initialFolder={defaultFolderId}
           onSelect={(url) => {
+            setError('');
+            setFile(null);
             onChange(url);
             setPicker(false);
           }}

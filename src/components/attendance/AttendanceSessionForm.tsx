@@ -6,19 +6,19 @@ import toast from 'react-hot-toast';
 import { useAuth } from '@/components/auth/AuthProvider';
 import './attendance.css';
 import { api, authenticatedFetch } from '@/lib/api';
-import { isoToLocalDateTime, localDateTimeToIso } from '@/lib/attendance/constants';
+import { DEFAULT_FORM_FIELDS, isoToLocalDateTime, localDateTimeToIso } from '@/lib/attendance/constants';
 import {MEETING_ROOM_APS,MEETING_ROOM_SSID} from '@/lib/attendance/meeting-settings';
 import {MeetingWifiStatus} from './MeetingWifiStatus';
 import {meetingWifiStatusForSession,type MeetingWifiSnapshot} from '@/lib/attendance/meeting-wifi-status';
-import { AttendanceSessionStatus } from '@/types/attendance';
-import { ArrowLeft, Calendar, Layers, Radio, RefreshCw, ExternalLink } from 'lucide-react';
+import { AttendanceSessionStatus, type FormFieldDefinition } from '@/types/attendance';
+import { ArrowLeft, Calendar, Layers, Radio, RefreshCw, ExternalLink, Plus, Trash2 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/operations';
 interface TemplateOption { id: string; name: string; thumbnail?: string | null; publishedRevisionId?: string | null; attendanceReady?: boolean }
 interface CampaignOption { id: string; name: string; templateId: string; ssid: string; wlanConfId?: string | null; unifiSite?: string | null }
 interface NetworkOption { _id: string; name: string }
 interface DeviceOption { mac: string; name?: string; model?: string }
-interface Fields { attendanceEnabled:boolean;manageRoomWifi:boolean; name: string; location: string; templateId: string; campaignId: string; ssid: string; unifiSite: string; wlanConfId: string; targetApMacs: string[]; startTime: string; endTime: string; warningThresholdMinutes: number; status: AttendanceSessionStatus }
-const empty: Fields = { attendanceEnabled:true,manageRoomWifi:true, name: '', location: '', templateId: '', campaignId: '', ssid: MEETING_ROOM_SSID, unifiSite: 'default', wlanConfId: '', targetApMacs: MEETING_ROOM_APS.map(ap=>ap.mac), startTime: '', endTime: '', warningThresholdMinutes: 15, status: 'DRAFT' };
+interface Fields { attendanceEnabled:boolean;manageRoomWifi:boolean; name: string; location: string; dialogDescription: string; formSchema: FormFieldDefinition[]; templateId: string; campaignId: string; ssid: string; unifiSite: string; wlanConfId: string; targetApMacs: string[]; startTime: string; endTime: string; warningThresholdMinutes: number; status: AttendanceSessionStatus }
+const empty: Fields = { attendanceEnabled:true,manageRoomWifi:true, name: '', location: '', dialogDescription: '', formSchema: DEFAULT_FORM_FIELDS.map(f => ({ ...f })), templateId: '', campaignId: '', ssid: MEETING_ROOM_SSID, unifiSite: 'default', wlanConfId: '', targetApMacs: MEETING_ROOM_APS.map(ap=>ap.mac), startTime: '', endTime: '', warningThresholdMinutes: 15, status: 'DRAFT' };
 export function AttendanceSessionForm({ sessionId }: { sessionId?: string }) {
   const router = useRouter();
   const { token, canOperate } = useAuth();
@@ -66,7 +66,8 @@ export function AttendanceSessionForm({ sessionId }: { sessionId?: string }) {
       if (results[2].status === 'fulfilled' && results[2].value) {
         const data = results[2].value.data;
         originalDates.current={startTime:data.startTime,endTime:data.endTime};
-        setFields({ ...empty, ...data, targetApMacs:data.status==='ENDED'?data.targetApMacs:MEETING_ROOM_APS.map(ap=>ap.mac), location: data.location || '', templateId: data.templateId || '', campaignId: data.campaignId || '', wlanConfId: data.wlanConfId || '', startTime: isoToLocalDateTime(data.startTime), endTime: data.endTime ? isoToLocalDateTime(data.endTime) : '' });
+        const isOpenEnded = Boolean(data.endTime && String(data.endTime).startsWith('2099-'));
+        setFields({ ...empty, ...data, dialogDescription: data.dialogDescription || '', formSchema: Array.isArray(data.formSchema) && data.formSchema.length ? data.formSchema : DEFAULT_FORM_FIELDS.map(f => ({ ...f })), targetApMacs:data.status==='ENDED'?data.targetApMacs:MEETING_ROOM_APS.map(ap=>ap.mac), location: data.location || '', templateId: data.templateId || '', campaignId: data.campaignId || '', wlanConfId: data.wlanConfId || '', startTime: isoToLocalDateTime(data.startTime), endTime: data.endTime && !isOpenEnded ? isoToLocalDateTime(data.endTime) : '' });
       } else if (sessionId) setError('Không thể tải buổi điểm danh. Vui lòng thử lại.');
       else setFields({ ...empty, startTime: isoToLocalDateTime(new Date(Date.now() + 10 * 60000).toISOString()), endTime: '' });
       if (results.slice(0, 2).some(result => result.status === 'rejected')) toast.error('Không thể tải toàn bộ danh sách mẫu và chiến dịch.');
@@ -99,6 +100,8 @@ export function AttendanceSessionForm({ sessionId }: { sessionId?: string }) {
         attendanceEnabled: fields.attendanceEnabled,
         name: fields.name,
         location: fields.location,
+        dialogDescription: fields.dialogDescription.trim() || null,
+        ...(!sealed ? { formSchema: fields.formSchema.filter(f => f.id.trim() && f.label.trim()) } : {}),
         templateId: fields.templateId || null,
         campaignId: fields.campaignId || null,
         ssid: fields.ssid,
@@ -107,8 +110,12 @@ export function AttendanceSessionForm({ sessionId }: { sessionId?: string }) {
         targetApMacs: fields.targetApMacs,
         warningThresholdMinutes: fields.warningThresholdMinutes,
         startTime: fields.status === 'ENDED' && originalDates.current ? originalDates.current.startTime : localDateTimeToIso(fields.startTime),
-        // Ended meetings: the end time may be moved earlier; the server re-trims the report.
-        ...(fields.status === 'ENDED' && originalDates.current ? { endTime: isoToLocalDateTime(originalDates.current.endTime) === fields.endTime ? originalDates.current.endTime : localDateTimeToIso(fields.endTime) } : {}),
+        // Ended meetings: end time may move earlier; non-ended: optional explicit end time (blank = open-ended).
+        ...(fields.status === 'ENDED' && originalDates.current
+          ? { endTime: isoToLocalDateTime(originalDates.current.endTime) === fields.endTime ? originalDates.current.endTime : localDateTimeToIso(fields.endTime) }
+          : fields.endTime
+            ? { endTime: localDateTimeToIso(fields.endTime) }
+            : {}),
         status,
       };
       // Omit legacy form and dialog fields on edit, preserving stored answers/schema.
@@ -160,10 +167,86 @@ export function AttendanceSessionForm({ sessionId }: { sessionId?: string }) {
           <label className="block text-sm">Tên buổi họp<input disabled={!canOperate} aria-label="Tên buổi họp" required className={`${inputClass} mt-2`} value={fields.name} onChange={event => set('name', event.target.value)} /></label>
           <label className="block text-sm">Địa điểm<input disabled={!canOperate} className={`${inputClass} mt-2`} value={fields.location} onChange={event => set('location', event.target.value)} /></label>
           <label className="block text-sm">Thời gian bắt đầu<input disabled={!canOperate || sealed} aria-label="Thời gian bắt đầu" type="datetime-local" required className={`${inputClass} mt-2`} value={fields.startTime} onChange={event => set('startTime', event.target.value)} /></label>
-          {sealed && <label className="block text-sm">Thời gian kết thúc<input disabled={!canOperate} aria-label="Thời gian kết thúc" type="datetime-local" required className={`${inputClass} mt-2`} value={fields.endTime} max={originalDates.current?isoToLocalDateTime(originalDates.current.endTime):undefined} onChange={event => set('endTime', event.target.value)} /></label>}
+          <label className="block text-sm">Thời gian kết thúc {sealed ? '' : '(không bắt buộc)'}<input disabled={!canOperate} aria-label="Thời gian kết thúc" type="datetime-local" required={sealed} className={`${inputClass} mt-2`} value={fields.endTime} max={sealed && originalDates.current ? isoToLocalDateTime(originalDates.current.endTime) : undefined} onChange={event => set('endTime', event.target.value)} /></label>
           <label className="block text-sm">Ngưỡng cảnh báo (phút)<input disabled={!canOperate || sealed} type="number" min={1} max={120} required className={`${inputClass} mt-2`} value={fields.warningThresholdMinutes} onChange={event => set('warningThresholdMinutes', Number(event.target.value))} /></label>
+          <label className="block text-sm sm:col-span-2">Mô tả / Hướng dẫn điểm danh<textarea disabled={!canOperate || sealed} aria-label="Mô tả buổi họp" rows={2} placeholder="VD: Vui lòng nhập đầy đủ họ tên và đơn vị để xác nhận điểm danh cuộc họp." className={`${inputClass} mt-2`} value={fields.dialogDescription} onChange={event => set('dialogDescription', event.target.value)} /></label>
         </div>
-        <p className="text-xs text-slate-500">Ngay sau khi tạo và kích hoạt (hoặc lưu sẵn sàng), người tham dự kết nối WiFi có thể điểm danh ngay trên portal; hệ thống sẽ chính thức bắt đầu tính giờ từ <strong>Thời gian bắt đầu</strong> và kết thúc khi quản trị viên ấn <strong>Kết thúc</strong>.</p>
+        {!sealed && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold text-slate-800">Biểu mẫu điểm danh (Form Schema)</p>
+                <p className="text-xs text-slate-500">Các trường thông tin đại biểu sẽ điền khi kết nối WiFi phòng họp.</p>
+              </div>
+              <button
+                type="button"
+                disabled={!canOperate}
+                onClick={() =>
+                  set('formSchema', [
+                    ...fields.formSchema,
+                    { id: `field_${Date.now().toString(36)}`, type: 'text', label: 'Trường mới', placeholder: '', required: false },
+                  ])
+                }
+                className="ui-btn ui-btn-sm"
+              >
+                <Plus size={14} /> Thêm trường
+              </button>
+            </div>
+            <div className="space-y-2">
+              {fields.formSchema.map((field, index) => (
+                <div key={field.id} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto_auto] gap-2 items-center rounded-lg border border-slate-200 bg-white p-2.5">
+                  <input
+                    type="text"
+                    disabled={!canOperate}
+                    aria-label={`Nhãn trường ${index + 1}`}
+                    value={field.label}
+                    onChange={(e) => {
+                      const next = fields.formSchema.map((item, i) => (i === index ? { ...item, label: e.target.value } : item));
+                      set('formSchema', next);
+                    }}
+                    placeholder="Tên trường (VD: Đơn vị)"
+                    className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-800"
+                  />
+                  <input
+                    type="text"
+                    disabled={!canOperate}
+                    aria-label={`Gợi ý trường ${index + 1}`}
+                    value={field.placeholder || ''}
+                    onChange={(e) => {
+                      const next = fields.formSchema.map((item, i) => (i === index ? { ...item, placeholder: e.target.value } : item));
+                      set('formSchema', next);
+                    }}
+                    placeholder="Gợi ý nhập liệu..."
+                    className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600"
+                  />
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 px-1 whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      disabled={!canOperate || field.id === 'fullname'}
+                      checked={Boolean(field.required)}
+                      onChange={(e) => {
+                        const next = fields.formSchema.map((item, i) => (i === index ? { ...item, required: e.target.checked } : item));
+                        set('formSchema', next);
+                      }}
+                    />
+                    Bắt buộc
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!canOperate || field.id === 'fullname'}
+                    aria-label={`Xóa trường ${field.label}`}
+                    onClick={() => set('formSchema', fields.formSchema.filter((_, i) => i !== index))}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
+                    title={field.id === 'fullname' ? 'Trường định danh chính không thể xóa' : 'Xóa trường'}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        <p className="text-xs text-slate-500">Khi <strong>Lưu sẵn sàng</strong>, hệ thống chỉ tự động chuyển AP phòng họp sang WiFi điểm danh trong vòng <strong>30 phút trước Thời gian bắt đầu</strong> (không làm gián đoạn WiFi hiện tại nếu lịch họp ở xa). Khi bấm <strong>Lưu và kích hoạt</strong>, WiFi phòng họp được kích hoạt ngay lập tức.</p>
       </section>
       <section className={cardClass}>
         <div className="flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold"><Radio size={18} /> Mạng WiFi và Access Point</h2><button type="button" onClick={() => void refreshNetwork()} disabled={refreshing} className="inline-flex items-center gap-2 text-sm text-blue-600"><RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} /> Làm mới UniFi</button></div>
@@ -174,7 +257,7 @@ export function AttendanceSessionForm({ sessionId }: { sessionId?: string }) {
         <div className="space-y-2"><p className="text-sm font-medium">AP phòng họp được cấu hình sẵn</p>{MEETING_ROOM_APS.map(ap=><p key={ap.mac} className="text-sm">{ap.name} <span className="text-xs text-slate-500">{ap.mac}</span></p>)}</div>
         <p className="text-xs text-slate-500">Điểm danh chỉ hiện trên đúng SSID và AP của buổi họp. Khi lưu sẵn sàng hoặc kích hoạt, hệ thống áp dụng WiFi phòng họp trên AP PHÒNG HỌP T11 - 2 và mở đăng ký sớm; thời gian điểm danh chỉ tính từ giờ bắt đầu. Kết thúc buổi họp để khôi phục WiFi thường ngày.</p>
       </section>
-      {fields.manageRoomWifi && !sealed && <p role="note" className="text-sm text-amber-700">Lưu sẵn sàng hoặc kích hoạt sẽ chuyển WiFi T11 sang mạng phòng họp. Thiết bị đang dùng NXBST-2026 tại T11 sẽ ngắt kết nối và cần kết nối lại. Chỉ một buổi họp được giữ WiFi phòng họp; các buổi tiếp theo có thể lưu nháp.</p>}
+      {fields.manageRoomWifi && !sealed && <p role="note" className="text-sm text-amber-700">Khi đến gần giờ bắt đầu (trước 30 phút) hoặc khi bấm <strong>Lưu và kích hoạt</strong>, hệ thống sẽ chuyển WiFi T11 sang mạng phòng họp. Các lịch họp ở tương lai xa sẽ không làm gián đoạn WiFi thường ngày cho đến trước giờ họp.</p>}
       <div className="flex flex-wrap justify-end gap-3"><Link href="/admin/attendance" className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm">Hủy</Link>{fields.status !== 'ACTIVE' && fields.status !== 'ENDED' && <><button disabled={!canOperate || saving} type="button" onClick={() => void handleSave('DRAFT')} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm">Lưu nháp</button><button disabled={!canOperate || saving} type="button" onClick={() => void handleSave('READY')} className="rounded-xl border border-blue-200 px-4 py-2.5 text-sm text-blue-700">Lưu sẵn sàng</button><button disabled={!canOperate || saving} type="button" onClick={() => void handleSave('ACTIVE')} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white">Lưu và kích hoạt</button></>}{(sessionId || fields.status === 'ACTIVE' || fields.status === 'ENDED') && <button disabled={!canOperate || saving} type="submit" className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white">{saving ? 'Đang lưu...' : 'Lưu thay đổi'}</button>}</div>
     </form>
   </div>;

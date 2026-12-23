@@ -92,7 +92,7 @@ export default function MikrotikOverviewPage() {
       const res = await networkFetch('/api/mikrotik/system', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'reboot', confirmed: true }),
+        body: JSON.stringify({ action: 'reboot' }),
       });
       const json = await res.json();
       if (json.success) {
@@ -156,11 +156,10 @@ export default function MikrotikOverviewPage() {
             initial={{ opacity: 0, y: -20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -20, scale: 0.95 }}
-            className={`fixed top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 left-4 sm:left-auto sm:right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border text-sm font-medium ${
-              toastMsg.type === 'success'
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : 'bg-rose-50 text-rose-800 border-rose-200'
-            }`}
+            className={`fixed top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 left-4 sm:left-auto sm:right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border text-sm font-medium ${toastMsg.type === 'success'
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : 'bg-rose-50 text-rose-800 border-rose-200'
+              }`}
           >
             {toastMsg.type === 'success' ? (
               <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
@@ -270,11 +269,10 @@ export default function MikrotikOverviewPage() {
             return (
               <div
                 key={iface.id || iface.name}
-                className={`p-2.5 rounded-xl border text-center transition-all ${
-                  isUp
-                    ? 'bg-emerald-50/60 border-emerald-300 text-emerald-950 shadow-xs'
-                    : 'bg-slate-50/70 border-slate-200 text-slate-500'
-                }`}
+                className={`p-2.5 rounded-xl border text-center transition-all ${isUp
+                  ? 'bg-emerald-50/60 border-emerald-300 text-emerald-950 shadow-xs'
+                  : 'bg-slate-50/70 border-slate-200 text-slate-500'
+                  }`}
               >
                 <div className="flex items-center justify-between mb-1 text-xs">
                   <span className={`w-2 h-2 rounded-full ${isUp ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />

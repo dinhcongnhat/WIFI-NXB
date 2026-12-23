@@ -68,7 +68,7 @@ const API_FEATURE_RULES: ApiFeatureRule[] = [
   rule('/api/network/client-context', ['unifi', 'mikrotik']),
 ];
 /** Signed-in self-service endpoints that every active account may use. */
-const SELF_SERVICE_PATHS = ['/api/auth/me', '/api/auth/mfa'];
+const SELF_SERVICE_PATHS = ['/api/auth/me', '/api/auth/mfa', '/api/auth/password'];
 const matches = (pathname: string, prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
 export function apiFeatureRule(pathname: string): { view: FeatureKey[]; edit: FeatureKey[] } | 'self' | null {
   if (SELF_SERVICE_PATHS.some(prefix => matches(pathname, prefix))) return 'self';

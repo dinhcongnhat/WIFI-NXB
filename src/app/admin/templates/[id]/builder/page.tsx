@@ -88,6 +88,7 @@ export default function BuilderPage() {
 
   return (
     <CmsBuilder
+      key={template.id}
       templateId={template.id}
       templateName={template.name}
       status={template.status}

@@ -230,7 +230,6 @@ export default function CmsLeftSidebar({
                 : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
               }`}
           >
-            <Component className="w-3.5 h-3.5" />
             <span>Thành phần</span>
           </button>
           <button
@@ -240,7 +239,6 @@ export default function CmsLeftSidebar({
                 : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
               }`}
           >
-            <Layers className="w-3.5 h-3.5" />
             <span>Lớp ({activeVariant.sections.flatMap((s) => flattenNodes(s.nodes)).length})</span>
           </button>
           <button
@@ -249,9 +247,10 @@ export default function CmsLeftSidebar({
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
               }`}
+            aria-label="Thư viện media"
             title="Thư viện media"
           >
-            <ImageIcon className="w-3.5 h-3.5" />
+            <span>Thư viện</span>
           </button>
         </div>
         <button
@@ -297,7 +296,7 @@ export default function CmsLeftSidebar({
               title="Thêm khối nội dung responsive tự động căn chỉnh"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>+ Thêm khối nội dung</span>
+              <span>Thêm khối nội dung</span>
             </button>
           </div>
 

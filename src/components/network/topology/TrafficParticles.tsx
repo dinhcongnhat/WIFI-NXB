@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { useStore, useViewport } from "@xyflow/react";
+import { useViewportStore, useViewport } from "@xyflow/react";
 import { particleCount, particleDuration } from "./model";
 import { sampleTrafficPath } from "./traffic-path-sampling";
 type Point = { x: number; y: number };
@@ -123,8 +123,8 @@ export function TrafficParticleOverlay() {
   const registry = useContext(Context)!;
   useSyncExternalStore(registry.subscribe, registry.snapshot, () => 0);
   const viewport = useViewport();
-  const width = useStore((state) => state.width);
-  const height = useStore((state) => state.height);
+  const width = useViewportStore((state) => state.width);
+  const height = useViewportStore((state) => state.height);
   const canvas = useRef<HTMLCanvasElement>(null);
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;

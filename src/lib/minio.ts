@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, DeleteObjectsCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, HeadBucketCommand, ListObjectsV2Command, DeleteObjectsCommand } from '@aws-sdk/client-s3';
 import { isSafeMediaKey, mediaUrl, normalizeMediaUrl } from './media';
 export { isSafeMediaKey, mediaUrl } from './media';
 function formatEndpoint(raw?: string): string {
@@ -49,4 +49,7 @@ export async function deleteFiles(keys: string[]) {
   const result = await s3Client.send(new DeleteObjectsCommand({ Bucket: BUCKET, Delete: { Objects: keys.map(Key => ({ Key })) } }));
   if (result.Errors?.length) throw new Error('Some media could not be deleted');
 }
-export { GetObjectCommand, HeadObjectCommand };
+export async function checkS3Health(): Promise<void> {
+  await s3Client.send(new HeadBucketCommand({ Bucket: BUCKET }));
+}
+export { GetObjectCommand, HeadObjectCommand, HeadBucketCommand };

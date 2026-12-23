@@ -193,7 +193,7 @@ export default function DocumentRenderer({ document, variant, viewport, mode = '
       {!customStudio&&node.children?.map(child=>nodeView(child,section,true,true))}
     </div>;
   }
-  const bg=surface.background;const storedImage=mediaUrl(surface.backgroundMedia.image);const bundledBackground=presetBackground(storedImage,device);const image=portalImageSource(bundledBackground||storedImage||'',device==='desktop');const video=mediaUrl(surface.backgroundMedia.video);
+  const bg=surface.background;const storedImage=mediaUrl(surface.backgroundMedia.image);const bundledBackground=presetBackground(storedImage,device);const image=portalImageSource(bundledBackground||storedImage||'',device==='desktop',mode!=='live');const video=mediaUrl(surface.backgroundMedia.video);
   const surfaceGradient = bg.bgMode === 'gradient'
     ? (bg.gradient || (bg.gradientFrom || bg.gradientTo
         ? `linear-gradient(${bg.gradientAngle ?? 135}deg, ${bg.gradientFrom || bg.color || '#0f172a'} 0%, ${bg.gradientVia ? `${bg.gradientVia} 50%, ` : ''}${bg.gradientTo || '#2563eb'} 100%)`

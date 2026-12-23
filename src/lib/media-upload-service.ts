@@ -17,7 +17,10 @@ export function uploadStatus(session:MediaUploadSession & {parts?:{number:number
     data:session.status==='ready'&&session.outputKey?{key:session.outputKey,url:mediaUrl(session.outputKey),name:session.name,type:session.type,size:Number((session.metadata as Record<string,unknown>)?.size)||session.size,folderId:session.folderId,lastModified:session.updatedAt.toISOString(),thumbnail:session.thumbnailKey?mediaUrl(session.thumbnailKey):null,metadata:session.metadata}:undefined};
 }
 export async function initUpload(ownerId:string,input:Parameters<typeof validateUploadInput>[0]) {
-  const clean=validateUploadInput(input);const id=randomUUID();const incomingKey=`incoming/${ownerId}/${id}`;
+  let clean: ReturnType<typeof validateUploadInput>;
+  try { clean = validateUploadInput(input); }
+  catch { throw new AccessError(400, 'Tệp không hợp lệ. Ảnh tối đa 50 MB, video tối đa 1 GB.'); }
+  const id=randomUUID();const incomingKey=`incoming/${ownerId}/${id}`;
   const count=await prisma.mediaUploadSession.count({where:{ownerId,status:{in:['uploading','completing','queued','processing']},expiresAt:{gt:new Date()}}});
   if(count>=10)throw new AccessError(429,'Too many active uploads');
   const created=await s3Client.send(new CreateMultipartUploadCommand({Bucket:BUCKET,Key:incomingKey,ContentType:'application/octet-stream'}));
@@ -29,7 +32,13 @@ export async function saveUploadPart(ownerId:string,id:string,number:number,byte
   const session=await ownedUpload(id,ownerId);
   if(session.expiresAt.getTime()<Date.now())throw new AccessError(410,'Upload expired');
   if(bytes.length!==expectedPartSize(session.size,number)||!verifyChecksum(bytes,checksum))throw new AccessError(400,'Part length or checksum mismatch');
-  if(number===1){const detected=sniffMedia(bytes);if(detected.type!==session.type||detected.type==='image'&&session.size>IMAGE_LIMIT)throw new AccessError(415,'File content does not match media type');}
+  if (number === 1) {
+    let detected: ReturnType<typeof sniffMedia>;
+    try { detected = sniffMedia(bytes); }
+    catch { throw new AccessError(415, 'Không nhận diện được định dạng ảnh hoặc video.'); }
+    if (detected.type !== session.type || (detected.type === 'image' && session.size > IMAGE_LIMIT))
+      throw new AccessError(415, 'Nội dung tệp không khớp với định dạng đã chọn.');
+  }
   return prisma.$transaction(async tx=>{
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))`;
     const current=await tx.mediaUploadSession.findUniqueOrThrow({where:{id}});

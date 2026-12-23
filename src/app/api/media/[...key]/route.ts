@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { NextRequest } from 'next/server';
 import { BUCKET, s3Client, GetObjectCommand, HeadObjectCommand, isSafeMediaKey } from '@/lib/minio';
 import { withSourceRateLimit } from '@/lib/request-rate-limit';
@@ -91,6 +92,29 @@ async function canServeMedia(req: NextRequest, key: string): Promise<boolean> {
   }
 }
 
+// Node's flowing-mode Web adapter can enqueue a late S3 checksum chunk after
+// cancellation. Pull one chunk at a time and stop the socket on video seeks.
+function playbackStream(source: Readable) {
+  const chunks = source[Symbol.asyncIterator]();
+  let cancelled = false;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const result = await chunks.next();
+        if (cancelled) return;
+        if (result.done) controller.close();
+        else controller.enqueue(result.value);
+      } catch (error) {
+        if (!cancelled) controller.error(error);
+      }
+    },
+    cancel() {
+      cancelled = true;
+      source.destroy();
+    },
+  });
+}
+
 async function serve(req: NextRequest, context: { params: Promise<{ key: string[] }> }, head: boolean) {
   const key = (await context.params).key.join('/');
   if (!isSafeMediaKey(key)) return new Response(null, { status: 400 });
@@ -111,7 +135,9 @@ async function serve(req: NextRequest, context: { params: Promise<{ key: string[
     const result = await s3Client.send(new GetObjectCommand({ Bucket: BUCKET, Key: key, Range: range && (!ifRange || ifRange === metadata.ETag || ifRange === metadata.LastModified?.toUTCString()) ? range : undefined }));
     headers.set('Content-Length', String(result.ContentLength || 0));
     if (result.ContentRange) headers.set('Content-Range', result.ContentRange);
-    return new Response(result.Body?.transformToWebStream() as ReadableStream, { status: result.ContentRange ? 206 : 200, headers });
+    if (!result.Body) return new Response(null, { status: 502 });
+    const body = result.Body instanceof Readable ? playbackStream(result.Body) : result.Body.transformToWebStream();
+    return new Response(body, { status: result.ContentRange ? 206 : 200, headers });
   } catch (error) {
     const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
     return new Response(null, { status: status === 404 ? 404 : status === 416 ? 416 : 502 });

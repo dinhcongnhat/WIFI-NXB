@@ -14,7 +14,7 @@ import type { MediaProcessingJob } from '@prisma/client';
 const LEASE_MS=60_000,MAX_ATTEMPTS=3;
 export async function claimMediaJob(workerId:string) {
   return prisma.$transaction(async tx=>{
-    const jobs=await tx.$queryRaw<MediaProcessingJob[]>`SELECT * FROM media_processing_jobs WHERE status = 'queued' OR (status = 'processing' AND lease_until < NOW()) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`;
+    const jobs=await tx.$queryRaw<MediaProcessingJob[]>`SELECT id, session_id AS "sessionId", status, attempts FROM media_processing_jobs WHERE status = 'queued' OR (status = 'processing' AND lease_until < NOW()) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`;
     if(!jobs.length)return null;
     // A job whose lease expired MAX_ATTEMPTS times keeps crashing the worker: fail it instead of re-claiming forever (F-154ca97439).
     if(jobs[0].status==='processing'&&jobs[0].attempts>=MAX_ATTEMPTS){
@@ -39,7 +39,7 @@ export async function processMediaJob(job:MediaProcessingJob,workerId:string) {
     const hash=createHash('sha256');let bytes=0;
     const counter=new Transform({transform(chunk:Buffer,_encoding,callback){bytes+=chunk.length;if(bytes>session.size)return callback(new Error('Incoming media exceeded declared bytes'));hash.update(chunk);callback(null,chunk);}});
     const source=join(directory,'source');
-    await pipeline(Readable.fromWeb(incoming.Body.transformToWebStream() as never),counter,createWriteStream(source),{signal:controller.signal});
+    await pipeline(incoming.Body instanceof Readable ? incoming.Body : Readable.fromWeb(incoming.Body.transformToWebStream() as never),counter,createWriteStream(source),{signal:controller.signal});
     if(bytes!==session.size)throw new Error('Incoming media is truncated');
     const checksum=hash.digest('hex');
     if(session.checksum&&session.checksum!==checksum)throw new Error('Source checksum mismatch');

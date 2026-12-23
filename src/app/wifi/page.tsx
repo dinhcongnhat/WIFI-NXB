@@ -5,7 +5,13 @@ import {observePortalWake} from '@/lib/portal-wake';
 export default function WifiDiscoveryPage(){
  const [retry,setRetry]=useState(0),[error,setError]=useState(false);
  useEffect(()=>observePortalWake(()=>setRetry(n=>n+1),window,window.document),[]);
- useEffect(()=>{const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;setError(false);
+ useEffect(()=>{
+  const query=new URLSearchParams(window.location.search);
+  if(['templateId','template_id','template','id','preset','presetId'].some(key=>query.get(key)?.trim())){
+   window.location.replace(`/portal${window.location.search}`);
+   return;
+  }
+  const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;setError(false);
   const pause=()=>new Promise<void>(resolve=>{timer=setTimeout(resolve,1000);});
   void(async()=>{
    for(let attempt=0;attempt<4&&!controller.signal.aborted;attempt++){

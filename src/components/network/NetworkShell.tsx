@@ -181,7 +181,7 @@ export default function NetworkShell({
     return `/admin/${provider}${suffix}?${q}`;
   };
   return (
-    <div className="network-shell space-y-4 text-sm text-slate-800">
+    <div className="network-shell min-w-0 max-w-full space-y-4 text-sm text-slate-800">
       <div className="network-scopebar flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-3">
         <div className="network-scopebar-controls flex flex-wrap items-center gap-3">
           {!inventory && (
@@ -191,7 +191,7 @@ export default function NetworkShell({
                 aria-label={provider === "unifi" ? "Controller" : "Router"}
                 value={fleet ? "fleet" : connectionId}
                 onChange={(e) => choose("connectionId", e.target.value)}
-                className="mt-1 block min-w-44 rounded-md border border-slate-300 bg-white p-2 text-sm text-slate-900"
+                className="mt-1 block h-9 min-w-44 rounded-md border border-slate-300 bg-white pl-3 pr-8 text-sm text-slate-900"
               >
                 {topology && (
                   <option value="fleet">
@@ -214,7 +214,7 @@ export default function NetworkShell({
                 aria-label="Site"
                 value={siteId}
                 onChange={(e) => choose("siteId", e.target.value)}
-                className="mt-1 block min-w-36 rounded-md border border-slate-300 bg-white p-2 text-sm text-slate-900"
+                className="mt-1 block h-9 min-w-36 rounded-md border border-slate-300 bg-white pl-3 pr-8 text-sm text-slate-900"
               >
                 <option value="">Chọn site</option>
                 {sites.map((s) => (

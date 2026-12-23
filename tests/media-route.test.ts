@@ -33,3 +33,18 @@ describe('same-origin streaming',()=>{
   expect(authed.status).toBe(200);
  });
 });
+
+it('closes the S3 source when the browser abandons playback during a pending read', async () => {
+  const { PassThrough } = await import('node:stream');
+  const source = new PassThrough();
+  send.mockResolvedValueOnce(metadata).mockResolvedValueOnce({ContentLength:100,Body:source});
+  const response = await GET(new NextRequest('http://localhost/api/media/videos/sample.mp4'),context);
+  expect(response.status).toBe(200);
+  const reader = response.body!.getReader();
+  source.write(Buffer.from([1,2]));
+  expect((await reader.read()).value).toEqual(Buffer.from([1,2]));
+  const pending = reader.read();
+  await reader.cancel();
+  expect((await pending).done).toBe(true);
+  expect(source.destroyed).toBe(true);
+});

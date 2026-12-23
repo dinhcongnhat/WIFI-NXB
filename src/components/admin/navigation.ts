@@ -62,6 +62,7 @@ export const adminNavigation: AdminNavGroup[] = [
     { href: '/admin/settings', label: 'Cài đặt hệ thống', icon: Settings, exact: true },
     { href: '/admin/settings/connections', label: 'Kết nối mạng', icon: Cable },
     { href: '/admin/settings/accounts', label: 'Tài khoản quản trị', icon: Users },
+    { href: '/admin/settings/audit', label: 'Nhật ký kiểm toán', icon: Shield },
   ] },
 ];
 

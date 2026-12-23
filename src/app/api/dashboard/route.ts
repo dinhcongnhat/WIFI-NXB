@@ -10,17 +10,32 @@ function maskMac(mac: string | null | undefined): string {
   return parts.length === 6 ? `${parts[0]}:${parts[1]}:**:**:${parts[4]}:${parts[5]}` : '***';
 }
 
+const VIETNAM_OFFSET_MS = 7 * 3600000;
+
+function vietnamDateKey(date: Date): string {
+  return new Date(date.getTime() + VIETNAM_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+function vietnamDayStartUtc(dateKey: string): Date {
+  return new Date(`${dateKey}T00:00:00+07:00`);
+}
+
 async function handleGET(req: NextRequest) {
   const actor = await getIdentity(req);
   const isSuperadmin = actor.role === 'SUPERADMIN';
 
   try {
     const { searchParams } = new URL(req.url);
-    const days = Math.min(parseInt(searchParams.get('days') || '7'), 90);
+    const days = Math.max(1, Math.min(parseInt(searchParams.get('days') || '7', 10) || 7, 90));
 
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - days);
-    startDate.setHours(0, 0, 0, 0);
+    const now = new Date();
+    const todayVnKey = vietnamDateKey(now);
+    const todayStart = vietnamDayStartUtc(todayVnKey);
+    const dateKeys: string[] = [];
+    for (let i = days - 1; i >= 0; i--) {
+      dateKeys.push(vietnamDateKey(new Date(todayStart.getTime() - i * 86400000)));
+    }
+    const startDate = vietnamDayStartUtc(dateKeys[0]);
 
     const [
       templateCount,
@@ -62,13 +77,14 @@ async function handleGET(req: NextRequest) {
       },
     });
 
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
     const todayLogins = await prisma.log.count({
       where: { loginTime: { gte: todayStart } },
     });
 
     const dateMap = new Map<string, { logins: number; uniqueUsers: Set<string>; newUsers: Set<string> }>();
+    for (const key of dateKeys) {
+      dateMap.set(key, { logins: 0, uniqueUsers: new Set(), newUsers: new Set() });
+    }
     const campaignVisits = new Map<string, { name: string; ssid: string; active: boolean; visits: number }>();
     const ssidVisits = new Map<string, number>();
     const hourlyMap = new Map<number, number>();
@@ -81,15 +97,14 @@ async function handleGET(req: NextRequest) {
     );
 
     for (const log of logsInRange) {
-      const dateKey = log.loginTime.toISOString().slice(0, 10);
-      if (!dateMap.has(dateKey)) {
-        dateMap.set(dateKey, { logins: 0, uniqueUsers: new Set(), newUsers: new Set() });
-      }
-      const day = dateMap.get(dateKey)!;
-      day.logins++;
-      day.uniqueUsers.add(log.mac || '');
-      if (newUserMacs.has(log.mac || '')) {
-        day.newUsers.add(log.mac || '');
+      const dateKey = vietnamDateKey(log.loginTime);
+      const day = dateMap.get(dateKey);
+      if (day) {
+        day.logins++;
+        day.uniqueUsers.add(log.mac || '');
+        if (newUserMacs.has(log.mac || '')) {
+          day.newUsers.add(log.mac || '');
+        }
       }
 
       const hour = vietnamHour(log.loginTime);
@@ -113,15 +128,17 @@ async function handleGET(req: NextRequest) {
       }
     }
 
-    const dailyGrowth = Array.from(dateMap.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, d]) => ({
+    const dailyGrowth = dateKeys.map((date) => {
+      const d = dateMap.get(date)!;
+      const [, month, day] = date.split('-');
+      return {
         date,
-        label: new Date(date).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' }),
+        label: `${day}/${month}`,
         logins: d.logins,
         uniqueUsers: d.uniqueUsers.size,
         newUsers: d.newUsers.size,
-      }));
+      };
+    });
 
     const topCampaigns = Array.from(campaignVisits.entries())
       .sort((a, b) => b[1].visits - a[1].visits)

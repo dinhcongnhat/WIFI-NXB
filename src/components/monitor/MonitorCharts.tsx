@@ -115,7 +115,7 @@ export function TimeChart({
     animation: false,
     color: theme.series,
     textStyle: { fontFamily: "Inter, sans-serif", fontSize: 12, color: theme.text },
-    grid: compact ? { left: 42, right: 12, top: 76, bottom: 45 } : { left: 12, right: 20, top: 48, bottom: 65, containLabel: true },
+    grid: compact ? { left: 42, right: 12, top: 76, bottom: 45 } : { left: 12, right: 20, top: 48, bottom: 74, containLabel: true },
     tooltip: {
       renderMode: "richText",
       trigger: "axis",
@@ -158,20 +158,22 @@ export function TimeChart({
       type: "time",
       min: recordedTimes.length ? recordedTimes[0] - (singleTime ? 30000 : 0) : undefined,
       max: recordedTimes.length ? recordedTimes[recordedTimes.length - 1] + (singleTime ? 30000 : 0) : undefined,
-      splitNumber: compact ? 3 : 5,
+      splitNumber: compact ? 3 : 4,
       axisLabel: {
         color: theme.muted,
         hideOverlap: true,
+        margin: 10,
         fontSize: 12,
-        formatter: (value: number) => compact
-          ? new Date(value).toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", second: "2-digit" })
-          : new Date(value).toLocaleString("vi-VN", {
-            timeZone: "Asia/Bangkok",
-            day: "2-digit",
-            month: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
+        lineHeight: 15,
+        formatter: (value: number) => {
+          const d = new Date(value);
+          if (compact) {
+            return d.toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+          }
+          const hhmm = d.toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hour12: false });
+          const ddmm = d.toLocaleDateString("vi-VN", { timeZone: "Asia/Bangkok", day: "2-digit", month: "2-digit" });
+          return `${hhmm}\n${ddmm}`;
+        },
       },
       axisLine: { lineStyle: { color: theme.axis } },
     },

@@ -1,6 +1,6 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {backendDestination} from '@/lib/backend-proxy';
-export function middleware(req:NextRequest){
+export function proxy(req:NextRequest){
  try{
   const forwarded=req.headers.get('x-forwarded-host')?.split(',')[0].trim();
   const host=(forwarded||req.headers.get('host')||req.nextUrl.host).toLowerCase().replace(/:\d+$/,'');

@@ -41,6 +41,14 @@ async function handleGET(req: NextRequest) {
       getMediaFoldersConfig(),
     ]);
 
+    // Normalization writes a playable asset and a separate preview. Only the asset belongs in the picker.
+    const assets = files.filter(file => !/^(images|videos)\/normalized\/.*\/thumbnail\./.test(file.key));
+    const keys = assets.filter(file => /^(images|videos)\/normalized\//.test(file.key)).map(file => file.key);
+    const sessions = keys.length ? await prisma.mediaUploadSession.findMany({
+      where: { outputKey: { in: keys }, status: 'ready' },
+      select: { outputKey: true, name: true },
+    }) : [];
+    const originalNames = new Map(sessions.map(session => [session.outputKey, session.name]));
     const folderMap = new Map(foldersConfig.folders.map((f) => [f.id, f]));
     const folderCounts = new Map<string, number>();
     for (const f of foldersConfig.folders) {
@@ -54,11 +62,11 @@ async function handleGET(req: NextRequest) {
     const folderFilter = req.nextUrl.searchParams.get('folder') || 'all';
 
     // First filter by type & search so folder counts reflect active type/search filter
-    const typeAndSearchFiltered = files
+    const typeAndSearchFiltered = assets
       .map((file) => {
         const folderId = resolveFileFolderId(file.key, foldersConfig);
         const folderName = folderId ? folderMap.get(folderId)?.name || null : null;
-        return { ...file, folderId, folderName };
+        return { ...file, name: originalNames.get(file.key) || file.name, folderId, folderName };
       })
       .filter(
         (file) =>

@@ -37,6 +37,8 @@ export async function register() {
       startUnifiExemptWorker(3000);
       const {startGatewaySessionWorker}=await import('@/lib/network/hotspot-gateway-sessions');
       startGatewaySessionWorker(5000);
+      const {startAdminLifecycleWorker}=await import('@/lib/admin-lifecycle');
+      startAdminLifecycleWorker();
     }
   }
 }

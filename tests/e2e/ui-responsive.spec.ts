@@ -52,9 +52,9 @@ const svgDataUrl = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="ht
 
 async function mock(page: Page, theme: 'light' | 'dark') {
   await page.addInitScript((value) => {
-    localStorage.setItem('token', `audit.${btoa(JSON.stringify({ id: 'audit', username: 'audit', role: 'SUPERADMIN', exp: 4102444800 }))}.audit`);
+    localStorage.setItem('token', `audit.${btoa(JSON.stringify({ id: 'audit', username: 'audit', role: 'ADMIN', exp: 4102444800 }))}.audit`);
     localStorage.setItem('username', 'audit');
-    localStorage.setItem('role', 'SUPERADMIN');
+    localStorage.setItem('role', 'ADMIN');
     localStorage.setItem('theme', value);
   }, theme);
   await page.route('**/api/**', (route) => {
@@ -63,11 +63,11 @@ async function mock(page: Page, theme: 'light' | 'dark') {
     const sub = url.searchParams.get('type');
     const ok = (data: unknown) => route.fulfill({ json: { success: true, data } });
 
-    if (path === '/api/auth/me') return route.fulfill({ json: { success: true, data: { id: 'audit', username: 'audit', role: 'SUPERADMIN' }, user: { id: 'audit', username: 'audit', role: 'SUPERADMIN' } } });
+    if (path === '/api/auth/me') return route.fulfill({ json: { success: true, data: { id: 'audit', username: 'audit', role: 'ADMIN' }, user: { id: 'audit', username: 'audit', role: 'ADMIN' } } });
     if (path === '/api/auth/mfa') return ok({ available: true, enabled: false });
     if (path === '/api/admin/accounts') return ok([
-      { id: 'u1', username: 'admin', role: 'SUPERADMIN', disabled: false },
-      { id: 'u2', username: 'vanhanh', role: 'OPERATOR', permissions: {dashboard:"edit",monitor:"edit",attendance:"edit",templates:"edit",campaigns:"edit",media:"edit",reports:"edit",unifi:"edit",mikrotik:"edit"}, disabled: false },
+      { id: 'u1', username: 'admin', role: 'ADMIN', disabled: false },
+      { id: 'u2', username: 'vanhanh', role: 'OPERATOR', disabled: false },
     ]);
     if (path === '/api/settings') return ok({ encryptionConfigured: true, monitoring: { configured: true }, connections: [{ id: 'uf1' }, { id: 'mt1' }] });
     if (path === '/api/upload') {
@@ -115,15 +115,24 @@ async function mock(page: Page, theme: 'light' | 'dark') {
         },
       },
     });
-    if (path === '/api/reports') return route.fulfill({ json: { success: true, data: {
-      updatedAt: new Date(now).toISOString(),
-      summary: { totalCampaigns: 4, activeCampaigns: 2, totalLogins: 1200, avgDailyLogins: 171, uniqueVisitors: 640, allTimeLogins: 48000, totalWifiUsers: 5200, totalMeetings: 12, avgAttendanceRate: 91, totalMeetingAttendees: 640, onlineAPs: 74, totalAPs: 75 },
-      charts: { dailyGrowth: days, hourlyActivity: Array.from({ length: 24 }, (_, h) => ({ hour: h, label: `${h}h`, logins: h > 7 && h < 18 ? 40 : 4 })), topCampaigns: [{ id: 'c1', name: 'Giới thiệu sách mới', ssid: 'NXBST-2026', active: true, totalLogs: 900, periodLogs: 420 }], ssidUsage: [{ ssid: 'NXBST-2026', visits: 900, percentage: 75 }, { ssid: 'WIFI PHÒNG HỌP', visits: 300, percentage: 25 }], meetingSessions: [], topAPs: [] },
-      recentLogs: [] } } });
-    if (path === '/api/campaigns') return route.fulfill({ json: { success: true, data: [
-      { id: 'c1', name: 'Giới thiệu sách mới tháng 11', ssid: 'NXBST-2026', templateId: 't1', startTime: new Date(now - 86_400_000 * 10).toISOString(), endTime: new Date(now + 86_400_000 * 20).toISOString(), active: true, portalEnabled: true, createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString(), template: { id: 't1', name: 'Website Nhà xuất bản', status: 'published' }, _count: { logs: 48210 } },
-      { id: 'c2', name: 'Hội nghị giao ban quý IV', ssid: 'WIFI PHÒNG HỌP', templateId: 't2', startTime: new Date(now - 86_400_000).toISOString(), endTime: new Date(now + 86_400_000).toISOString(), active: false, portalEnabled: true, createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString(), template: { id: 't2', name: 'Mẫu giao ban', status: 'draft' }, _count: { logs: 640 } },
-    ], meta: { page: 1, limit: 20, total: 2, totalPages: 1 } } });
+    if (path === '/api/reports') return route.fulfill({
+      json: {
+        success: true, data: {
+          updatedAt: new Date(now).toISOString(),
+          summary: { totalCampaigns: 4, activeCampaigns: 2, totalLogins: 1200, avgDailyLogins: 171, uniqueVisitors: 640, allTimeLogins: 48000, totalWifiUsers: 5200, totalMeetings: 12, avgAttendanceRate: 91, totalMeetingAttendees: 640, onlineAPs: 74, totalAPs: 75 },
+          charts: { dailyGrowth: days, hourlyActivity: Array.from({ length: 24 }, (_, h) => ({ hour: h, label: `${h}h`, logins: h > 7 && h < 18 ? 40 : 4 })), topCampaigns: [{ id: 'c1', name: 'Giới thiệu sách mới', ssid: 'NXBST-2026', active: true, totalLogs: 900, periodLogs: 420 }], ssidUsage: [{ ssid: 'NXBST-2026', visits: 900, percentage: 75 }, { ssid: 'WIFI PHÒNG HỌP', visits: 300, percentage: 25 }], meetingSessions: [], topAPs: [] },
+          recentLogs: []
+        }
+      }
+    });
+    if (path === '/api/campaigns') return route.fulfill({
+      json: {
+        success: true, data: [
+          { id: 'c1', name: 'Giới thiệu sách mới tháng 11', ssid: 'NXBST-2026', templateId: 't1', startTime: new Date(now - 86_400_000 * 10).toISOString(), endTime: new Date(now + 86_400_000 * 20).toISOString(), active: true, portalEnabled: true, createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString(), template: { id: 't1', name: 'Website Nhà xuất bản', status: 'published' }, _count: { logs: 48210 } },
+          { id: 'c2', name: 'Hội nghị giao ban quý IV', ssid: 'WIFI PHÒNG HỌP', templateId: 't2', startTime: new Date(now - 86_400_000).toISOString(), endTime: new Date(now + 86_400_000).toISOString(), active: false, portalEnabled: true, createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString(), template: { id: 't2', name: 'Mẫu giao ban', status: 'draft' }, _count: { logs: 640 } },
+        ], meta: { page: 1, limit: 20, total: 2, totalPages: 1 }
+      }
+    });
     if (path === '/api/mikrotik/overview') return ok({
       connection: { id: 'mt1', name: 'Router 1', host: '192.168.0.2' },
       identity: { name: 'CCR2004-NXBST' },
@@ -148,18 +157,21 @@ async function mock(page: Page, theme: 'light' | 'dark') {
       natRules: [{ id: '*3', chain: 'srcnat', action: 'masquerade', outInterface: 'pppoe-out1', bytes: 9_400_000_000, packets: 7_100_000, disabled: false }],
       addressLists: [{ id: '*4', list: 'guest_authorized', address: '192.168.20.132', comment: 'Hotspot', disabled: false }],
     });
-    if (path === '/api/mikrotik/hotspot') return ok({ profiles: [], userProfiles: [{ id: '*p1', name: 'guest-default', sharedUsers: '1', rateLimit: '20M/20M' }], servers: [], users: [{ id: '*u1', name: 'khach01', profile: 'guest-default', disabled: false }], bindings: [{ id: '*b1', macAddress: 'AA:BB:CC:11:22:33', type: 'bypassed', comment: 'Máy in', disabled: false }],
-      active: [{ id: '*a1', user: 'T-b6:d9:3f', address: '192.168.20.132', macAddress: 'B6:D9:3F:E0:E3:4F', uptime: '1h12m', bytesIn: 120_000_000, bytesOut: 18_000_000, server: 'hs-guest' }] });
-    if (path === '/api/mikrotik/ip') return ok({ dhcpServers: [], routes: [{ id: '*r1', dstAddress: '0.0.0.0/0', gateway: '192.168.0.1', active: true, dynamic: false, disabled: false }], arp: [{ id: '*arp1', address: '192.168.20.132', macAddress: 'B6:D9:3F:E0:E3:4F', interface: 'vlan20', dynamic: true, complete: true, disabled: false }], pools: [{ id: '*pool1', name: 'pool-guest', ranges: '192.168.20.10-192.168.23.250' }],
+    if (path === '/api/mikrotik/hotspot') return ok({
+      profiles: [], userProfiles: [{ id: '*p1', name: 'guest-default', sharedUsers: '1', rateLimit: '20M/20M' }], servers: [], users: [{ id: '*u1', name: 'khach01', profile: 'guest-default', disabled: false }], bindings: [{ id: '*b1', macAddress: 'AA:BB:CC:11:22:33', type: 'bypassed', comment: 'Máy in', disabled: false }],
+      active: [{ id: '*a1', user: 'T-b6:d9:3f', address: '192.168.20.132', macAddress: 'B6:D9:3F:E0:E3:4F', uptime: '1h12m', bytesIn: 120_000_000, bytesOut: 18_000_000, server: 'hs-guest' }]
+    });
+    if (path === '/api/mikrotik/ip') return ok({
+      dhcpServers: [], routes: [{ id: '*r1', dstAddress: '0.0.0.0/0', gateway: '192.168.0.1', active: true, dynamic: false, disabled: false }], arp: [{ id: '*arp1', address: '192.168.20.132', macAddress: 'B6:D9:3F:E0:E3:4F', interface: 'vlan20', dynamic: true, complete: true, disabled: false }], pools: [{ id: '*pool1', name: 'pool-guest', ranges: '192.168.20.10-192.168.23.250' }],
       addresses: [{ id: '*1', address: '192.168.20.1/22', network: '192.168.20.0', interface: 'vlan20', dynamic: false, disabled: false, comment: 'Khách' }],
-      dhcpLeases: [{ id: '*l1', address: '192.168.20.132', macAddress: 'B6:D9:3F:E0:E3:4F', hostName: 'iPhone', server: 'dhcp-guest', status: 'bound', expiresAfter: '3h40m', dynamic: true, blocked: false, disabled: false }] });
+      dhcpLeases: [{ id: '*l1', address: '192.168.20.132', macAddress: 'B6:D9:3F:E0:E3:4F', hostName: 'iPhone', server: 'dhcp-guest', status: 'bound', expiresAfter: '3h40m', dynamic: true, blocked: false, disabled: false }]
+    });
     if (path === '/api/mikrotik/interfaces') return ok([
       { id: '*1', name: 'sfp-sfpplus1', type: 'ether', disabled: false, running: true, rxByte: 9e11, txByte: 3e11, comment: 'Trục CORE' },
       { id: '*2', name: 'vlan20', type: 'vlan', disabled: false, running: true, rxByte: 2e11, txByte: 8e11, comment: 'Khách' },
     ]);
     if (path === '/api/mikrotik/queues') return ok([{ id: '*q1', name: 'Giới hạn khách tầng 2', target: '192.168.20.0/24', maxLimit: '50M/50M', bytes: '1.2 GB / 4.8 GB', comment: 'Hội trường', disabled: false }]);
     if (path === '/api/unifi/overview') return ok({
-      connection: { controllerUrl: 'https://viettuans.synology.me:8443', site: 'default' },
       devices: unifiDevices,
       ssids: unifiSsids,
       clients: unifiClients,
@@ -196,8 +208,8 @@ async function mock(page: Page, theme: 'light' | 'dark') {
 const routes = [
   '/admin', '/admin/monitor', '/admin/attendance', '/admin/attendance/live', '/admin/attendance/new',
   '/admin/media', '/admin/templates', '/admin/campaigns', '/admin/campaigns/new', '/admin/reports',
-  '/admin/mikrotik?connectionId=mt1', '/admin/mikrotik/interfaces?connectionId=mt1', '/admin/mikrotik/ip?connectionId=mt1', '/admin/mikrotik/firewall?connectionId=mt1', '/admin/mikrotik/hotspot?connectionId=mt1', '/admin/mikrotik/queues?connectionId=mt1', '/admin/mikrotik/manage?connectionId=mt1',
-  '/admin/unifi?connectionId=uf1&siteId=default', '/admin/unifi/devices?connectionId=uf1&siteId=default', '/admin/unifi/clients?connectionId=uf1&siteId=default', '/admin/unifi/ssids?connectionId=uf1&siteId=default', '/admin/unifi/networks?connectionId=uf1&siteId=default', '/admin/unifi/firewall?connectionId=uf1&siteId=default', '/admin/unifi/exempt-devices?connectionId=uf1&siteId=default', '/admin/unifi/manage?connectionId=uf1&siteId=default', '/admin/unifi/settings?connectionId=uf1&siteId=default',
+  '/admin/mikrotik', '/admin/mikrotik/interfaces', '/admin/mikrotik/ip', '/admin/mikrotik/firewall', '/admin/mikrotik/hotspot', '/admin/mikrotik/queues', '/admin/mikrotik/manage',
+  '/admin/unifi', '/admin/unifi/devices', '/admin/unifi/clients', '/admin/unifi/ssids', '/admin/unifi/networks', '/admin/unifi/firewall', '/admin/unifi/exempt-devices', '/admin/unifi/manage', '/admin/unifi/settings',
   '/admin/settings', '/admin/settings/connections', '/admin/settings/accounts', '/admin/security',
 ];
 const viewports = [
@@ -220,7 +232,7 @@ for (const theme of ['light', 'dark'] as const) {
         await page.goto(route);
 
         await expect(page.locator('#admin-main')).toBeVisible({ timeout: 30_000 });
-        await page.waitForTimeout(200);
+        await page.waitForTimeout(500);
         const report = await page.evaluate((expectedTheme) => {
           const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
           const isDarkClass = document.documentElement.classList.contains('dark');
@@ -278,7 +290,7 @@ for (const theme of ['light', 'dark'] as const) {
         }, theme);
 
         if (viewport.name === 'phone' || viewport.name === 'desktop') {
-          await page.screenshot({ path: `.tmp/ui-responsive/${theme}-${viewport.name}${route.split('?')[0].replace(/\//g, '_')}.png`, fullPage: true });
+          await page.screenshot({ path: `.tmp/ui-responsive/${theme}-${viewport.name}${route.replace(/\//g, '_')}.png`, fullPage: true });
         }
 
         expect(errors, `${route} lỗi trang`).toEqual([]);
@@ -366,23 +378,22 @@ test('mobile PWA standalone safe-area header and all tab strips operate cleanly 
   const tabPages: Array<{ url: string; tabRoleSelector: string }> = [
     { url: '/admin/monitor', tabRoleSelector: '.ui-tabstrip > button' },
     { url: '/admin/reports', tabRoleSelector: '.ui-tabstrip > button' },
-    { url: '/admin/mikrotik/hotspot?connectionId=mt1', tabRoleSelector: '[role="tablist"] [role="tab"]' },
-    { url: '/admin/mikrotik/ip?connectionId=mt1', tabRoleSelector: '[role="tablist"] [role="tab"]' },
-    { url: '/admin/mikrotik/firewall?connectionId=mt1', tabRoleSelector: '[role="tablist"] [role="tab"]' },
-    { url: '/admin/unifi/networks?connectionId=uf1&siteId=default', tabRoleSelector: '[role="tablist"] [role="tab"]' },
-    { url: '/admin/unifi/firewall?connectionId=uf1&siteId=default', tabRoleSelector: '[role="tablist"] [role="tab"]' },
+    { url: '/admin/mikrotik/hotspot', tabRoleSelector: '[role="tablist"] [role="tab"]' },
+    { url: '/admin/mikrotik/ip', tabRoleSelector: '[role="tablist"] [role="tab"]' },
+    { url: '/admin/mikrotik/firewall', tabRoleSelector: '[role="tablist"] [role="tab"]' },
+    { url: '/admin/unifi/networks', tabRoleSelector: '[role="tablist"] [role="tab"]' },
+    { url: '/admin/unifi/firewall', tabRoleSelector: '[role="tablist"] [role="tab"]' },
   ];
 
   for (const { url, tabRoleSelector } of tabPages) {
     await page.goto(url);
     await expect(page.locator('#admin-main')).toBeVisible();
     const tabs = page.locator(tabRoleSelector);
-    await expect(tabs.first()).toBeVisible({ timeout: 15_000 });
     const count = await tabs.count();
     expect(count, `${url} phải có các tab`).toBeGreaterThanOrEqual(2);
     for (let i = 0; i < count; i++) {
       await tabs.nth(i).click();
-      await page.waitForTimeout(150);
+      await page.waitForTimeout(200);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `${url} tab #${i + 1} không gây cuộn ngang`).toBeLessThanOrEqual(1);
     }

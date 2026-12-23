@@ -530,39 +530,112 @@ export const logs = withPermission("read", async (req: NextRequest) => {
       { status: 400 },
     );
   const { seconds, end } = window;
+  const source = q.get("source") || "";
+  const severity = q.get("severity") || "";
+  const search = (q.get("search") || "").trim().slice(0, 200);
+  const connectionId = q.get("connectionId") || "";
+  const deviceId = q.get("deviceId") || "";
+  const fromDate = new Date((end ?? Date.now()) - seconds * 1000);
+  const toDate = end === undefined ? undefined : new Date(end);
   const where: Prisma.OperationalLogWhereInput = {
     occurredAt: {
-      gte: new Date((end ?? Date.now()) - seconds * 1000),
-      ...(end === undefined ? {} : { lte: new Date(end) }),
+      gte: fromDate,
+      ...(toDate ? { lte: toDate } : {}),
     },
-    ...(q.get("source") ? { source: q.get("source")! } : {}),
-    ...(q.get("severity") ? { severity: q.get("severity")! } : {}),
-    ...(q.get("search")
+    ...(source ? { source } : {}),
+    ...(severity ? { severity } : {}),
+    ...(search
       ? {
           message: {
-            contains: q.get("search")!.slice(0, 200),
+            contains: search,
             mode: "insensitive",
           },
         }
       : {}),
-    ...(q.get("connectionId") ? { connectionId: q.get("connectionId")! } : {}),
-    ...(q.get("deviceId") ? { deviceId: q.get("deviceId")! } : {}),
+    ...(connectionId ? { connectionId } : {}),
+    ...(deviceId ? { deviceId } : {}),
   };
-  if (cursor && !/^[a-zA-Z0-9-]{1,100}$/.test(cursor))
+  if (cursor && !/^(?:audit:)?[a-zA-Z0-9-]{1,100}$/.test(cursor))
     return NextResponse.json(
       { success: false, error: "Con trỏ phân trang không hợp lệ" },
       { status: 400 },
     );
   const csv = q.get("format") === "csv",
     take = csv ? 5000 : 100;
-  const rows = await prisma.operationalLog.findMany({
-    where,
-    orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
-    take: take + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-  });
-  const data = rows.slice(0, take),
-    nextCursor = rows.length > take ? data.at(-1)!.id : null;
+  const includeAudit = (!source || source === "application") && typeof prisma.auditLog?.findMany === "function";
+  const auditWhere: Prisma.AuditLogWhereInput | null = includeAudit
+    ? {
+        createdAt: { gte: fromDate, ...(toDate ? { lte: toDate } : {}) },
+        ...(connectionId ? { connectionId } : {}),
+        ...(deviceId ? { deviceId } : {}),
+        ...(severity === "error"
+          ? { status: "failed" }
+          : severity === "info"
+            ? { status: { not: "failed" } }
+            : severity
+              ? { id: "__none__" }
+              : {}),
+        ...(search
+          ? {
+              OR: [
+                { action: { contains: search, mode: "insensitive" } },
+                { actorName: { contains: search, mode: "insensitive" } },
+                { status: { contains: search, mode: "insensitive" } },
+                { deviceId: { contains: search, mode: "insensitive" } },
+                { error: { contains: search, mode: "insensitive" } },
+              ],
+            }
+          : {}),
+      }
+    : null;
+
+  const isAuditCursor = Boolean(cursor?.startsWith("audit:"));
+  const [opRows, auditRows] = await Promise.all([
+    isAuditCursor
+      ? Promise.resolve([])
+      : prisma.operationalLog.findMany({
+          where,
+          orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+          take: take + 1,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        }),
+    auditWhere && (!cursor || isAuditCursor)
+      ? prisma.auditLog.findMany({
+          where: auditWhere,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: take + 1,
+          ...(isAuditCursor ? { cursor: { id: cursor!.slice(6) }, skip: 1 } : {}),
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const mappedAudit = auditRows.map((a) => ({
+    id: `audit:${a.id}`,
+    occurredAt: a.createdAt,
+    source: "application",
+    severity: a.status === "failed" ? "error" : "info",
+    message: `[Audit] ${a.action} · ${a.actorName} (${a.status})${a.error ? ` — ${a.error}` : ""}`,
+    connectionId: a.connectionId,
+    deviceId: a.deviceId,
+    metadata: {
+      auditId: a.id,
+      actorId: a.actorId,
+      actorName: a.actorName,
+      action: a.action,
+      status: a.status,
+      before: a.before,
+      after: a.after,
+      error: a.error,
+    },
+  }));
+
+  const combined = [...opRows, ...mappedAudit].sort(
+    (a, b) =>
+      b.occurredAt.getTime() - a.occurredAt.getTime() ||
+      b.id.localeCompare(a.id),
+  );
+  const data = combined.slice(0, take),
+    nextCursor = combined.length > take ? data.at(-1)!.id : null;
   if (csv) {
     const content = [
       ["time", "source", "severity", "message", "device"]

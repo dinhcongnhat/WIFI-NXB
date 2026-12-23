@@ -749,7 +749,7 @@ export default function FlowGate({
                     ref={videoRef}
                     src={portalVideoAsset(element.videoUrl).src}
                     poster={
-                      element.poster ? portalImageSource(element.poster, isDesktop) : portalVideoAsset(element.videoUrl).poster || undefined
+                      element.poster ? portalImageSource(element.poster, isDesktop, mode !== 'live') : portalVideoAsset(element.videoUrl).poster || undefined
                     }
                     autoPlay={mode !== 'edit'}
                     muted={muted}
@@ -844,7 +844,7 @@ export default function FlowGate({
             <>
               {element.imageUrl && (
                 <img
-                  {...portalImageProps(element.imageUrl, isDesktop)}
+                  {...portalImageProps(element.imageUrl, isDesktop, false, mode !== 'live')}
                   alt={element.title}
                   style={{
                     width: '100%',

@@ -26,7 +26,7 @@ export default function NewTemplatePage() {
       const res = await api.post<{ data: { id: string } }>(
         '/api/templates',
         {
-          name,
+          name: name.trim(),
           layoutJson: createDocument(),
           status: 'draft',
         },
@@ -35,7 +35,7 @@ export default function NewTemplatePage() {
       toast.success('Đã tạo mẫu');
       router.push(`/admin/templates/${res.data.id}/builder`);
     } catch (err) {
-      toast.error('Tạo mẫu thất bại');
+      toast.error(err instanceof Error ? err.message : 'Tạo mẫu thất bại');
     } finally {
       setLoading(false);
     }

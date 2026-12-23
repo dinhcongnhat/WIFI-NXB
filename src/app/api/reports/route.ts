@@ -25,6 +25,9 @@ export const GET = withPermission('read', async (req: NextRequest) => {
     const campaignFilter = searchParams.get('campaignId') || undefined;
     const fromParam = searchParams.get('from');
     const toParam = searchParams.get('to');
+    const logsPage = Math.max(1, parseInt(searchParams.get('logsPage') || '1', 10) || 1);
+    const logsPageSize = Math.min(200, Math.max(10, parseInt(searchParams.get('logsPageSize') || '50', 10) || 50));
+    const logsSearch = (searchParams.get('logsSearch') || '').trim().toLowerCase();
 
     const now = new Date();
     let startDate: Date;
@@ -54,6 +57,7 @@ export const GET = withPermission('read', async (req: NextRequest) => {
     if (endDate.getTime() - startDate.getTime() > MAX_REPORT_DAYS * 86400000) startDate = new Date(endDate.getTime() - MAX_REPORT_DAYS * 86400000);
 
     const [
+      allCampaigns,
       campaigns,
       meetings,
       logsInRange,
@@ -61,6 +65,10 @@ export const GET = withPermission('read', async (req: NextRequest) => {
       wifiUsersCount,
       targets,
     ] = await Promise.all([
+      prisma.campaign.findMany({
+        select: { id: true, name: true, ssid: true, active: true },
+        orderBy: { updatedAt: 'desc' },
+      }),
       prisma.campaign.findMany({
         where: campaignFilter ? { id: campaignFilter } : undefined,
         include: {
@@ -241,9 +249,31 @@ export const GET = withPermission('read', async (req: NextRequest) => {
     const uniqueUsersInRange = new Set(logsInRange.map((l) => l.mac)).size;
     const avgDailyLogins = dailyGrowth.length > 0 ? Math.round(totalLoginsInRange / dailyGrowth.length) : 0;
 
+    const descendingLogs = logsInRange.slice().reverse().map((l) => ({
+      id: l.id,
+      mac: isSuperadmin ? l.mac : maskMac(l.mac),
+      phone: isSuperadmin ? (l.phone || null) : null,
+      loginTime: l.loginTime.toISOString(),
+      campaign: l.campaign ? { id: l.campaign.id, name: l.campaign.name, ssid: l.campaign.ssid } : null,
+    }));
+    const filteredLogs = logsSearch
+      ? descendingLogs.filter(
+          (l) =>
+            l.mac.toLowerCase().includes(logsSearch) ||
+            (l.phone && l.phone.toLowerCase().includes(logsSearch)) ||
+            (l.campaign && (l.campaign.name.toLowerCase().includes(logsSearch) || l.campaign.ssid.toLowerCase().includes(logsSearch)))
+        )
+      : descendingLogs;
+    const logsTotal = filteredLogs.length;
+    const logsTotalPages = Math.max(1, Math.ceil(logsTotal / logsPageSize));
+    const safeLogsPage = Math.min(logsPage, logsTotalPages);
+    const logsStart = (safeLogsPage - 1) * logsPageSize;
+    const paginatedLogs = filteredLogs.slice(logsStart, logsStart + logsPageSize);
+
     return NextResponse.json({
       success: true,
       data: {
+        allCampaigns,
         summary: {
           totalCampaigns: campaigns.length,
           activeCampaigns: campaigns.filter((c) => c.active).length,
@@ -266,13 +296,13 @@ export const GET = withPermission('read', async (req: NextRequest) => {
           meetingSessions,
           topAPs: topAPs.slice(0, 15),
         },
-        recentLogs: logsInRange.slice(-50).reverse().map((l) => ({
-          id: l.id,
-          mac: isSuperadmin ? l.mac : maskMac(l.mac),
-          phone: isSuperadmin ? (l.phone || null) : null,
-          loginTime: l.loginTime.toISOString(),
-          campaign: l.campaign ? { id: l.campaign.id, name: l.campaign.name, ssid: l.campaign.ssid } : null,
-        })),
+        recentLogs: paginatedLogs,
+        logsPagination: {
+          page: safeLogsPage,
+          pageSize: logsPageSize,
+          total: logsTotal,
+          totalPages: logsTotalPages,
+        },
         updatedAt: new Date().toISOString(),
       },
     });

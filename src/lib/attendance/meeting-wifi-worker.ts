@@ -33,8 +33,11 @@ export async function runMeetingWifiTick(){
  const status={lastRunAt:new Date().toISOString(),status:'idle',activeMeetings:0,sites:[] as {site:string;status:string;message?:string;owners?:string[];updatedAt?:string}[]};
  try{
   const now=new Date();
+  const preapplyMinutes=Math.max(1,Number(process.env.MEETING_WIFI_PREAPPLY_MINUTES||30));
+  const preapplyCutoff=new Date(now.getTime()+preapplyMinutes*60000);
   const [sessions,records,cleanupRecords]=await Promise.all([prisma.attendanceSession.findMany({where:{status:{in:['READY','ACTIVE']},endTime:{gt:now}}}),prisma.systemSetting.findMany({where:{key:{startsWith:PREFIX}}}),prisma.systemSetting.findMany({where:{key:{startsWith:CLEANUP_PREFIX}}})]);
-  const enabled=(await Promise.all(sessions.map(async session=>({session,settings:await readMeetingSettings(prisma,session.id)})))).filter(({session,settings})=>settings.attendanceEnabled&&settings.manageRoomWifi&&session.ssid.trim()===MEETING_ROOM_SSID);
+  const dueSessions=sessions.filter(session=>session.status==='ACTIVE'||new Date(session.startTime).getTime()<=preapplyCutoff.getTime());
+  const enabled=(await Promise.all(dueSessions.map(async session=>({session,settings:await readMeetingSettings(prisma,session.id)})))).filter(({session,settings})=>settings.attendanceEnabled&&settings.manageRoomWifi&&session.ssid.trim()===MEETING_ROOM_SSID);
 
   status.activeMeetings=enabled.length;
   if(!enabled.length&&!records.length&&!cleanupRecords.length)return;

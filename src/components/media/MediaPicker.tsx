@@ -1,5 +1,8 @@
 'use client';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { uploadEditorFile } from '@/lib/media-upload-client';
+import { useUploadActivity } from './UploadActivity';
 import { authenticatedFetch } from '@/lib/api';
 import { useAuth } from '@/components/auth/AuthProvider';
 import {
@@ -57,12 +60,14 @@ export function MediaLibrary({
   refresh = 0,
   allowDelete = false,
   initialFolder = 'all',
+  selectUploaded = false,
   onFolderChange,
 }: {
   onSelect?: (url: string, item?: MediaItem) => void;
   onSelectMany?: (items: MediaItem[]) => void;
   accept?: string;
   refresh?: number;
+  selectUploaded?: boolean;
   allowDelete?: boolean;
   initialFolder?: string;
   onFolderChange?: (folderId: string, folders: MediaFolderItem[]) => void;
@@ -126,6 +131,10 @@ export function MediaLibrary({
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
   const [renameFolderValue, setRenameFolderValue] = useState('');
   const [uploadingInFolder, setUploadingInFolder] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState('');
+  const folderUpload = useRef<AbortController | null>(null);
+  useUploadActivity(uploadingInFolder);
+  useEffect(() => () => folderUpload.current?.abort(), []);
   const folderUploadInputRef = useRef<HTMLInputElement>(null);
 
   // The shared transport reads the latest session on every request, including retries.
@@ -259,33 +268,32 @@ export function MediaLibrary({
 
   async function handleUploadToCurrentFolder(fileList: FileList | null) {
     if (!fileList || !fileList.length || uploadingInFolder) return;
+    const controller = new AbortController();
+    folderUpload.current = controller;
     setUploadingInFolder(true);
     setError('');
     try {
-      for (const file of Array.from(fileList)) {
-        const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|ogg)$/i.test(file.name);
-        const maxSize = isVideo ? 1024 * 1024 * 1024 : 50 * 1024 * 1024;
-        if (file.size > maxSize) {
-          throw new Error(`Tệp "${file.name}" vượt quá dung lượng cho phép (${isVideo ? 'Tối đa 1GB cho video' : 'Tối đa 50MB cho ảnh'}).`);
-        }
-        const form = new FormData();
-        form.append('file', file);
-        if (activeFolder !== 'all' && activeFolder !== 'uncategorized') {
-          form.append('folderId', activeFolder);
-        }
-        const response = await authenticatedFetch('/api/upload', {
-          method: 'POST',
-          headers: headers(),
-          body: form,
+      const files = Array.from(fileList);
+      for (const [index, file] of files.entries()) {
+        const label = 'Tệp ' + (index + 1) + '/' + files.length;
+        setUploadProgress(label + ' · Đang tải…');
+        const uploaded = await uploadEditorFile(file, {
+          folderId: ['all', 'uncategorized'].includes(activeFolder) ? undefined : activeFolder,
+          signal: controller.signal,
+          onProgress: n => setUploadProgress(label + (n === 100 ? ' · Đang xử lý…' : ' · ' + n + '%')),
         });
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.error || 'Tải file thất bại');
-        setVersion((v) => v + 1);
+        if (selectUploaded && files.length === 1 && onSelect && !controller.signal.aborted) {
+          if (accept !== '*/*' && !accept.includes(uploaded.type)) throw new Error('Tệp không đúng loại đã chọn.');
+          onSelect(uploaded.url, {...uploaded, lastModified: null});
+          return;
+        }
+        setPage(1);
+        setVersion(v => v + 1);
       }
-
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Tải file thất bại');
+      setError(controller.signal.aborted ? 'Đã hủy tải lên.' : e instanceof Error ? e.message : 'Tải tệp thất bại.');
     } finally {
+      folderUpload.current = null;
       setUploadingInFolder(false);
       if (folderUploadInputRef.current) folderUploadInputRef.current.value = '';
     }
@@ -346,11 +354,12 @@ export function MediaLibrary({
             >
               <Upload className="h-3.5 w-3.5" />
               {uploadingInFolder
-                ? 'Đang tải...'
+                ? uploadProgress
                 : currentFolderObj
                 ? `Tải vào "${currentFolderObj.name}"`
-                : 'Tải file lên'}
+                : 'Tải tệp lên'}
             </button>
+            {uploadingInFolder && <button type="button" className="text-xs text-rose-700" onClick={() => folderUpload.current?.abort()}>Hủy tải</button>}
             <button
               type="button"
               onClick={() => {
@@ -593,9 +602,14 @@ export function MediaLibrary({
       )}
 
       {loading ? (
-        <div role="status" aria-label="Đang tải media" className="grid grid-cols-2 gap-2">
-          {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="aspect-square rounded-lg bg-slate-100 animate-pulse" />
+        <div
+          role="status"
+          aria-label="Đang tải media"
+          className="grid gap-2.5"
+          style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))' }}
+        >
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+            <div key={n} className="aspect-square rounded-xl bg-slate-100 animate-pulse" />
           ))}
         </div>
       ) : !error && !items.length ? (
@@ -654,10 +668,17 @@ export function MediaLibrary({
                 >
                   {item.type === 'image' ? (
                     <img
-                      loading="lazy"
                       src={item.url}
                       alt={item.name}
+                      decoding="async"
                       className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (img.dataset.fallbackApplied) return;
+                        img.dataset.fallbackApplied = '1';
+                        img.className = 'h-full w-full object-contain p-4 opacity-40';
+                        img.src = '/logo.png';
+                      }}
                     />
                   ) : (
                     <>
@@ -1028,20 +1049,23 @@ export function MediaPicker({
     onClose();
   };
 
-  return (
+  const modal = (
     <div
       ref={dialog}
-      className="fixed inset-0 z-50 overflow-auto bg-slate-950/50 p-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:p-6 backdrop-blur-xs"
+      className="fixed inset-0 z-[9999] flex items-start sm:items-center justify-center overflow-auto bg-slate-950/60 p-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:p-6 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="Chọn media"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="mx-auto max-w-5xl space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Thư viện Tài nguyên & Media</h2>
+      <div className="my-auto flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6">
+          <div className="min-w-0 pr-4">
+            <h2 className="text-lg font-bold text-slate-900">Thư viện ảnh và video</h2>
             <p className="text-xs text-slate-500">
-              Chọn tài nguyên theo Thư mục (Folder), tải file mới lên thư mục hoặc dán trực tiếp Link URL ảnh
+              {onSelectMany ? 'Chọn các tệp cần dùng trong thư viện.' : 'Chọn tệp có sẵn hoặc tải một tệp để dùng ngay trong mẫu.'}
             </p>
           </div>
           <button
@@ -1049,53 +1073,62 @@ export function MediaPicker({
             type="button"
             aria-label="Đóng thư viện"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
+            <span>Đóng</span>
           </button>
         </div>
 
-        {/* Ô dán nhanh Link URL trực tiếp ngay trong hộp thoại Thư viện */}
-        {!onSelectMany && (
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-800 shrink-0">
-              <Link2 className="h-4 w-4 text-blue-600" />
-              <span>Dán Link URL ảnh trực tiếp:</span>
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+          {/* Ô dán nhanh Link URL trực tiếp ngay trong hộp thoại Thư viện */}
+          {!onSelectMany && (
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-800 shrink-0">
+                <Link2 className="h-4 w-4 text-blue-600" />
+                <span>Dán liên kết</span>
+              </div>
+              <input
+                type="url"
+                value={directUrl}
+                onChange={(e) => setDirectUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    applyDirectUrl();
+                  }
+                }}
+                placeholder="https://... hoặc /nxb-templates/..."
+                className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={!directUrl.trim()}
+                onClick={applyDirectUrl}
+                className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-40"
+              >
+                Sử dụng Link URL này
+              </button>
             </div>
-            <input
-              type="url"
-              value={directUrl}
-              onChange={(e) => setDirectUrl(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  applyDirectUrl();
-                }
-              }}
-              placeholder="https://... hoặc /nxb-templates/..."
-              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={!directUrl.trim()}
-              onClick={applyDirectUrl}
-              className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-40"
-            >
-              Sử dụng Link URL này
-            </button>
-          </div>
-        )}
+          )}
 
-        <MediaLibrary
-          onSelect={(url) => {
-            onSelect(url);
-            onClose();
-          }}
-          onSelectMany={onSelectMany}
-          accept={accept}
-          initialFolder={initialFolder}
-        />
+          <MediaLibrary
+            selectUploaded={!onSelectMany}
+            onSelect={(url) => {
+              onSelect(url);
+              onClose();
+            }}
+            onSelectMany={onSelectMany}
+            accept={accept}
+            initialFolder={initialFolder}
+          />
+        </div>
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(modal, document.body);
+  }
+  return modal;
 }

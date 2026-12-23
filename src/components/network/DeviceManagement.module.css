@@ -585,7 +585,8 @@
 }
 .logRow {
   display: grid;
-  grid-template-columns: 90px 135px minmax(0, 1fr);
+  grid-template-columns: minmax(150px, auto) minmax(120px, 165px) minmax(0, 1fr);
+  align-items: baseline;
   gap: 15px;
   padding: 12px 18px;
   border-bottom: 1px solid var(--line);
@@ -597,6 +598,11 @@
 }
 .logRow time {
   color: var(--ink-500);
+  flex-shrink: 0;
+}
+.logRow > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .logRow p {
   white-space: normal;

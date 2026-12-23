@@ -1,6 +1,6 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {NextRequest} from 'next/server';
-import {middleware,config} from '@/middleware';
+import {proxy as middleware,config} from '@/proxy';
 afterEach(()=>vi.unstubAllEnvs());
 it('keeps a double-slash path on the trusted domain instead of allowing a protocol-relative redirect',()=>{
  const r=middleware(new NextRequest('https://solutionai.com.vn//attacker.test/path'));
