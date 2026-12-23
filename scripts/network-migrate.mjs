@@ -12,6 +12,6 @@ try{
   if(name==='migration_lock.toml'||(/^\d{14}_/.test(name)&&name>='20260909000000_existing_schema_baseline'))cpSync(resolve('prisma/migrations',name),join(dir,name),{recursive:true});
  }
  // Prisma reads the root .env; process environment overrides it for isolated rehearsals.
- const result=spawnSync(resolve('node_modules/.bin/prisma'),['migrate','deploy','--schema',join(stage,'schema.prisma')],{cwd:root,env:process.env,stdio:'inherit'});
+ const result=spawnSync(resolve('node_modules/.bin/prisma'),['migrate','deploy','--schema',join(stage,'schema.prisma')],{cwd:root,env:{...process.env,WIFI_STAGED_MIGRATIONS:dir},stdio:'inherit'});
  if(result.error)throw result.error;process.exitCode=result.status??1;
 }finally{rmSync(stage,{recursive:true,force:true});}

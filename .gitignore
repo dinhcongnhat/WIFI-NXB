@@ -37,7 +37,9 @@ prisma/migrations/*
 !prisma/migrations/20261109155000_admin_mfa/
 !prisma/migrations/20261110000000_portal_grant_attempts/
 !prisma/migrations/20261110100000_campaign_redirect_policy/
+!prisma/migrations/20261112080000_media_pipeline/
 !prisma/migrations/20261116103000_attendance_identity_disambiguation/
+!prisma/migrations/20261209120000_admin_feature_rbac/
 !prisma/migrations/20261211090000_admin_token_version/
 
 

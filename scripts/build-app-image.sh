@@ -11,6 +11,6 @@ tar --exclude='**/.env' --exclude='**/.env.*' --exclude='*.key' \
   --exclude='*.pem' --exclude='*.backup' --exclude='*.tsbuildinfo' \
   -cf - Dockerfile .dockerignore package.json package-lock.json \
   next.config.js next-env.d.ts tsconfig.json tailwind.config.ts postcss.config.js \
-  vitest.config.ts playwright.config.ts deploy/hotspot-entry.mjs src public prisma scripts tests \
+  prisma.config.ts vitest.config.mts playwright.config.ts deploy/hotspot-entry.mjs src public prisma scripts tests \
   | tar -xf - -C "$staging_dir"
 docker build -t "${1:-wifimarketing:local}" "$staging_dir"
