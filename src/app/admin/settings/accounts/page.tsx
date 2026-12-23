@@ -268,7 +268,7 @@ export default function AccountsPage() {
                 <td data-label="Tính năng được cấp">{permissionSummary(row)}</td>
                 <td data-label="Trạng thái">
                   <StatusPill tone={row.disabled ? 'neutral' : 'ok'}>{row.disabled ? 'Đã vô hiệu hóa' : 'Đang hoạt động'}</StatusPill>
-                  {row.mfaEnabled && <small className="text-slate-500"> · MFA</small>}
+                  <small className="text-slate-500"> · {row.mfaEnabled ? 'Đã bật 2FA' : 'Chưa bật 2FA'}</small>
                   {row.mustChangePassword && <small className="text-amber-700"> · Đổi MK lần đầu</small>}
                   {row.passwordExpired && <small className="text-rose-700"> · Quá hạn MK</small>}
                   <br />

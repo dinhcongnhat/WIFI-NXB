@@ -14,12 +14,13 @@ async function signIn(page: Page, identity: { role: string; permissions: Record<
   });
 }
 
-test('a monitoring-only account sees exactly the monitoring tab and is refused elsewhere', async ({ page }) => {
+test('a monitoring-only account sees monitoring and personal security and is refused elsewhere', async ({ page }) => {
   await signIn(page, { role: 'OPERATOR', permissions: { monitor: 'view' } });
   await page.goto('/admin');
   await expect(page).toHaveURL(/\/admin\/monitor$/);
   const links = page.locator('#admin-sidebar nav a');
-  await expect(links).toHaveCount(1);
+  await expect(links).toHaveCount(2);
+  await expect(links.last()).toHaveAttribute('href', '/admin/security');
   await expect(links.first()).toHaveText('Giám sát hệ thống');
   await expect(page.locator('#admin-sidebar').getByText('UniFi')).toHaveCount(0);
   await expect(page.getByText('Chế độ chỉ xem.')).toBeVisible();
@@ -29,6 +30,25 @@ test('a monitoring-only account sees exactly the monitoring tab and is refused e
   await page.goto('/admin/settings/accounts');
   await expect(page.locator('#admin-main [role="alert"]')).toContainText('chưa được cấp quyền');
 });
+
+for (const role of ['SUPERADMIN', 'OPERATOR', 'EDITOR']) {
+  test(`${role} can open personal 2FA from the sidebar and start enrollment`, async ({ page }) => {
+    await signIn(page, { role, permissions: { dashboard: 'view' } }, (path, method) => {
+      if (path !== '/api/auth/mfa') return;
+      return { success: true, data: method === 'GET'
+        ? { available: true, enabled: false }
+        : { secret: 'TEST-ONLY', uri: 'otpauth://totp/test' } };
+    });
+    await page.goto('/admin/security');
+    const security = page.locator('#admin-sidebar nav a[href="/admin/security"]');
+    await expect(security).toContainText('2FA', { timeout: 4000 });
+    if (role !== 'SUPERADMIN') await expect(page.locator('#admin-sidebar a[href^="/admin/settings"]')).toHaveCount(0);
+    await security.click();
+    await page.locator('#security-password').fill('test-only');
+    await page.getByRole('button', { name: 'Tạo mã QR thiết lập 2FA' }).click();
+    await expect(page.locator('#security-code')).toBeVisible();
+  });
+}
 
 test('the Superadmin creates an editor with ticked features and can delete accounts', async ({ page }) => {
   const posts: any[] = [], deletes: string[] = [];
@@ -47,6 +67,8 @@ test('the Superadmin creates an editor with ticked features and can delete accou
   await page.goto('/admin/settings/accounts');
   await expect(page.getByRole('cell', { name: 'Giám sát hệ thống, UniFi (xem)' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'Toàn quyền' })).toBeVisible();
+  await expect(page.getByRole('row', { name: /admin \(bạn\)/ })).toContainText('Đã bật 2FA');
+  await expect(page.getByRole('row', { name: /itnxb/ })).toContainText('Chưa bật 2FA');
   // The signed-in Superadmin cannot delete itself.
   await expect(page.getByRole('row', { name: /admin \(bạn\)/ }).getByRole('button', { name: 'Xóa' })).toHaveCount(0);
 

@@ -74,8 +74,9 @@ describe('progressive lockout after repeated wrong passwords',()=>{
   expect(store.fails.size).toBe(0);
   m.mfa.mockResolvedValue(null);expect((await POST(request({username:'admin',password:'correct',code:'000000'}))).status).toBe(401);
  });
- it('treats unknown and disabled accounts like wrong passwords',async()=>{
-  m.lookup.mockResolvedValue(null);
+ // Five real cost-12 bcrypt checks can exceed the default timeout on a busy runner.
+ it.each(['unknown', 'disabled'])('treats %s accounts like wrong passwords', {timeout: 15000}, async kind=>{
+  m.lookup.mockResolvedValue(kind === 'disabled' ? {id:'disabled',username:'ghost',disabled:true} : null);
   for(let i=0;i<4;i++)expect((await POST(request({username:'ghost',password:'x'}))).status).toBe(401);
   expect((await POST(request({username:'ghost',password:'x'}))).status).toBe(429);
  });

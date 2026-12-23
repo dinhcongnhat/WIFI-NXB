@@ -67,14 +67,13 @@ export default function AdminSidebar({ open, onClose }: Props) {
       </div>
       <nav className="admin-navigation" aria-label="Điều hướng chính">
         {adminNavigation.map(group => {
-          // Only granted features; personal security sits in the header for non-Superadmins.
-          const items = group.items.filter(item => item.self ? canAdmin : canOpenAdminPage(item, role, permissions));
+          const items = group.items.filter(item => canOpenAdminPage(item, role, permissions));
           if (!items.length) return null;
           const Icon = group.icon;
           return <div key={group.id} className="admin-nav-group">
             {Icon ? <button className="admin-nav-group-toggle" aria-expanded={!!expanded[group.id]} aria-controls={`admin-nav-${group.id}`} onClick={() => setExpanded(previous => ({ ...previous, [group.id]: !previous[group.id] }))}>
               <Icon /><span>{group.label}</span><ChevronDown className={expanded[group.id] ? 'is-expanded' : ''} />
-            </button> : <p className="admin-nav-heading">{group.label}</p>}
+            </button> : <p className="admin-nav-heading">{group.id === 'settings' && !canAdmin ? 'Tài khoản của tôi' : group.label}</p>}
             <div id={`admin-nav-${group.id}`} hidden={!!Icon && !expanded[group.id]} className={Icon ? 'admin-nav-children' : ''}>
               {items.map(item => {
                 const active = item.exact ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`);

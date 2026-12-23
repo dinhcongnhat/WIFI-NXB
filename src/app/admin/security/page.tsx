@@ -33,13 +33,16 @@ export default function SecurityPage() {
   const [pwNotice, setPwNotice] = useState('');
 
   useEffect(() => {
-    if (token && role) {
+    if (token && role && !passwordChangeRequired) {
+      let active = true;
+      setError('');
       api
         .get<{ data: { available: boolean; enabled: boolean; remainingRecoveryCodes?: number; totalRecoveryCodes?: number } }>('/api/auth/mfa', token)
-        .then(result => setStatus(result.data))
-        .catch(() => setError('Không đọc được trạng thái MFA.'));
+        .then(result => { if (active) setStatus(result.data); })
+        .catch(() => { if (active) setError('Không đọc được trạng thái 2FA. Vui lòng tải lại trang.'); });
+      return () => { active = false; };
     }
-  }, [token, role]);
+  }, [token, role, passwordChangeRequired]);
 
   async function runAction(action: 'begin' | 'enable' | 'disable' | 'regenerate') {
     if (busy) return;
@@ -181,9 +184,11 @@ export default function SecurityPage() {
       </div>
 
       <div className="admin-panel p-5 space-y-4">
-        <h2 className="text-base font-semibold text-slate-900">2. Xác thực hai bước (MFA TOTP)</h2>
+        <h2 className="text-base font-semibold text-slate-900">2. Xác thực hai bước (2FA)</h2>
         {error && <p role="alert" className="admin-error">{error}</p>}
-        {codes.length > 0 ? (
+        {passwordChangeRequired ? (
+          <p className="text-sm text-slate-600">Đổi mật khẩu ở trên để tiếp tục thiết lập 2FA.</p>
+        ) : codes.length > 0 ? (
           <div className="space-y-3">
             <h3 className="text-sm font-semibold text-slate-900">Lưu mã khôi phục</h3>
             <p className="text-sm text-slate-600">Các mã này chỉ xuất hiện một lần. Lưu ở nơi an toàn; mỗi mã chỉ sử dụng được một lần.</p>
@@ -198,7 +203,7 @@ export default function SecurityPage() {
           <>
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <span className="text-sm font-medium text-slate-700">Trạng thái bảo mật</span>
-              <span className="ui-pill" data-tone={status.enabled ? 'ok' : 'warn'}>{status.enabled ? 'MFA đang bật.' : 'MFA chưa bật.'}</span>
+              <span className="ui-pill" data-tone={status.enabled ? 'ok' : 'warn'}>{status.enabled ? 'Đã bật 2FA' : 'Chưa bật 2FA'}</span>
             </div>
             {status.enabled && typeof status.remainingRecoveryCodes === 'number' && (
               <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-3">
@@ -244,12 +249,12 @@ export default function SecurityPage() {
                     <label htmlFor="security-code" className="text-sm font-medium text-slate-700">
                       {setup ? 'Bước 2: Nhập mã 6 số từ Google Authenticator' : 'Mã xác thực hoặc mã khôi phục'}
                     </label>
-                    <input id="security-code" value={code} onChange={event => setCode(event.target.value)} autoComplete="one-time-code" inputMode="numeric" placeholder={setup ? '000000' : ''} maxLength={32} required disabled={busy} className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    <input id="security-code" value={code} onChange={event => setCode(event.target.value)} autoComplete="one-time-code" inputMode={setup ? "numeric" : "text"} placeholder={setup ? '000000' : ''} maxLength={32} required disabled={busy} className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500" />
                   </div>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="submit" className="admin-button admin-button-primary" disabled={busy}>
-                    {busy ? 'Đang xử lý…' : status.enabled ? 'Tắt xác thực hai bước' : setup ? 'Xác nhận bật MFA' : 'Tạo mã QR thiết lập 2FA'}
+                    {busy ? 'Đang xử lý…' : status.enabled ? 'Tắt xác thực hai bước' : setup ? 'Xác nhận bật 2FA' : 'Tạo mã QR thiết lập 2FA'}
                   </button>
                   {status.enabled && (
                     <button
@@ -271,7 +276,7 @@ export default function SecurityPage() {
               </form>
             )}
           </>
-        ) : (
+        ) : !error && (
           <p className="text-sm text-slate-500">Đang tải…</p>
         )}
       </div>

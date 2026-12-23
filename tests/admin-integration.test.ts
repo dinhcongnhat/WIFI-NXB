@@ -8,6 +8,8 @@ import { POST as saveConnection,GET as listConnections } from '@/app/api/network
 import { DELETE as deleteConnection } from '@/app/api/network/connections/[id]/route';
 import { POST as login } from '@/app/api/auth/login/route';
 import bcrypt from 'bcryptjs';
+import { GET as mfaStatus, POST as updateMfa } from '@/app/api/auth/mfa/route';
+import { totpCode } from '@/lib/admin-mfa';
 import { POST as saveAccount } from '@/app/api/admin/accounts/route';
 const enabled=Boolean(process.env.NETWORK_TEST_DATABASE_URL);
 const suite=enabled?describe:describe.skip;
@@ -79,5 +81,38 @@ suite('administrative API and migration integration with isolated PostgreSQL',()
   const listed=await listConnections(req('/api/network/connections','verify-viewer'));expect(listed.status).toBe(200);expect(JSON.stringify(await listed.json())).not.toContain('encryptedCredentials');
   const denied=await saveAccount(req('/api/admin/accounts','verify-admin',{id:'verify-admin',username:'verify-admin',role:'OPERATOR',permissions:{unifi:'view'},disabled:false}));expect(denied.status).toBe(409);
   expect((await prisma.admin.findUniqueOrThrow({where:{id:'verify-admin'}})).role).toBe('SUPERADMIN');
+ });
+ it.each(['SUPERADMIN', 'OPERATOR', 'EDITOR'])('lets %s enroll their own 2FA and requires it on the next login', async role => {
+   const username = 'verify-mfa-' + role.toLowerCase();
+   const password = 'Integration-only-2FA-123!';
+   const account = await prisma.admin.create({
+     data: { username, role, permissions: {}, password: await bcrypt.hash(password, 10) },
+   });
+   const endpoint = '/api/auth/mfa';
+   const signIn = (code?: string) => login(new NextRequest('http://localhost/api/auth/login', {
+     method: 'POST', headers: { 'content-type': 'application/json' },
+     body: JSON.stringify({ username, password, code }),
+   }));
+   try {
+     const initial = await mfaStatus(req(endpoint, account.id));
+     expect(await initial.json()).toMatchObject({ data: { available: true, enabled: false } });
+     const setup = await updateMfa(req(endpoint, account.id, { action: 'begin', password }));
+     expect(setup.status).toBe(200);
+     const { data } = await setup.json();
+     expect(data.qrDataUrl).toMatch(/^data:image\/png;base64,/);
+     const enabled = await updateMfa(req(endpoint, account.id, {
+       action: 'enable', password, code: totpCode(data.secret),
+     }));
+     expect(enabled.status).toBe(200);
+     const { data: enrolled } = await enabled.json();
+     expect(enrolled.recoveryCodes).toHaveLength(8);
+     expect((await mfaStatus(req(endpoint, account.id))).status).toBe(401);
+     expect(await (await signIn()).json()).toEqual({ success: true, data: { mfaRequired: true } });
+     const authenticated = await signIn(enrolled.recoveryCodes[0]);
+     expect(await authenticated.json()).toMatchObject({ data: { username, role, mfaEnabled: true, mfaSetupRequired: false } });
+   } finally {
+     await prisma.systemSetting.deleteMany({ where: { key: 'admin:mfa:' + account.id } });
+     await prisma.admin.delete({ where: { id: account.id } });
+   }
  });
 });

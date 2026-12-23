@@ -58,7 +58,7 @@ export const adminNavigation: AdminNavGroup[] = [
     { href: '/admin/mikrotik/raw', label: 'API nâng cao', icon: Code2 },
   ] },
   { id: 'settings', label: 'Quản trị', items: [
-    { href: '/admin/security', label: 'Xác thực hai bước', icon: Shield, self: true },
+    { href: '/admin/security', label: 'Xác thực hai bước (2FA)', icon: Shield, exact: true, self: true },
     { href: '/admin/settings', label: 'Cài đặt hệ thống', icon: Settings, exact: true },
     { href: '/admin/settings/connections', label: 'Kết nối mạng', icon: Cable },
     { href: '/admin/settings/accounts', label: 'Tài khoản quản trị', icon: Users },

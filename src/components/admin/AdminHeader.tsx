@@ -105,7 +105,7 @@ export default function AdminHeader({ onMenuClick, sidebarOpen }: Props) {
           <Link
             href="/admin/security"
             className="admin-icon-button"
-            aria-label="Xác thực hai bước"
+            aria-label="Bảo mật tài khoản"
             title="Xác thực hai bước"
           >
             <ShieldCheck />
