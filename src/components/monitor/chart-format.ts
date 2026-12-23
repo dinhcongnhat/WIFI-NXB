@@ -30,7 +30,12 @@ export function trafficSeries(series: any): any {
     data: {
       ...data,
       displayUnits: "bps",
-      points: (data.points || []).map((p: any) => ({ ...p, value: convert(p.value) })),
+      ...(data.stats ? { stats: { ...data.stats, average: convert(data.stats.average), max: convert(data.stats.max) } } : {}),
+      ...(data.p95 != null ? { p95: convert(data.p95) } : {}),
+      points: (data.points || []).map((p: any) => ({
+        ...p, value: convert(p.value),
+        ...(p.maximum != null ? { maximum: convert(p.maximum) } : {}),
+      })),
       thresholds: (data.thresholds || []).map((t: any) => ({ ...t, value: convert(t.value) })),
     },
   };

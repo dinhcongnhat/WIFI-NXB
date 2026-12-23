@@ -114,3 +114,18 @@ export function percentile(points: Point[], fraction = 0.95) {
     ? values[Math.max(0, Math.ceil(values.length * fraction) - 1)]
     : null;
 }
+
+/** Keep even a brief outage in a heatmap cell. SLA still uses all original samples. */
+export function availabilityBuckets(points: Point[], seconds: number) {
+  const bucketMs = seconds <= 3600 ? 30_000 : seconds <= 21600 ? 60_000 :
+    seconds <= 86400 ? 300_000 : seconds <= 604800 ? 3_600_000 : 7_200_000;
+  const buckets = new Map<number, number | null>();
+  for (const point of points) {
+    const at = Math.floor(point.at / bucketMs) * bucketMs;
+    const previous = buckets.get(at);
+    if (point.value !== null)
+      buckets.set(at, Math.min(previous ?? point.value, point.value));
+    else if (previous === undefined) buckets.set(at, null);
+  }
+  return { bucketMs, points: Array.from(buckets, ([at, value]) => ({ at, value })) };
+}

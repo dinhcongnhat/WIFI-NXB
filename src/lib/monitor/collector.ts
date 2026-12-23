@@ -68,9 +68,38 @@ async function rate(key: string, value: unknown, at: number, boot?: string) {
   );
   return result ?? undefined;
 }
+type PushBatch = { keys: string[]; samples: Parameters<typeof zabbix.push>[0] };
+
+async function recordPushError(error: unknown, keys: string[]) {
+  for (const key of keys) zabbix.forget?.(key);
+  await redis.set(
+    "monitor:zabbix:error",
+    JSON.stringify({
+      at: Date.now(),
+      message: error instanceof Error ? error.message : "Unavailable",
+    }),
+    "EX",
+    300,
+  );
+}
+
+async function flushSamples(batch: PushBatch, assertLease: () => void) {
+  if (!batch.samples.length) return;
+  assertLease();
+  const samples = batch.samples.splice(0);
+  const keys = batch.keys.splice(0);
+  try {
+    await zabbix.push(samples);
+  } catch (error) {
+    // A batch can have partial successes. Never replay accepted observations.
+    await recordPushError(error, keys);
+  }
+}
+
 export async function saveObservation(
   observation: Observation,
   assertLease = () => {},
+  batch?: PushBatch,
 ) {
   assertLease();
   const { metrics, metadata: rawMetadata = {}, ...identity } = observation;
@@ -102,20 +131,18 @@ export async function saveObservation(
     },
   });
   try {
+    const pipeline = redis.pipeline();
+    const ids = new Set([identity.key, target.id]);
     for (const [metricKey, metricVal] of Object.entries(metrics)) {
       const n = finite(metricVal);
-      if (n !== undefined) {
-        const point = JSON.stringify({ at: now.getTime(), value: n });
-        await redis.lpush(`monitor:ts:${identity.key}:${metricKey}`, point);
-        await redis.ltrim(`monitor:ts:${identity.key}:${metricKey}`, 0, 300);
-        await redis.expire(`monitor:ts:${identity.key}:${metricKey}`, 172800);
-        if (target.id) {
-          await redis.lpush(`monitor:ts:${target.id}:${metricKey}`, point);
-          await redis.ltrim(`monitor:ts:${target.id}:${metricKey}`, 0, 300);
-          await redis.expire(`monitor:ts:${target.id}:${metricKey}`, 172800);
-        }
+      if (n === undefined) continue;
+      const point = JSON.stringify({ at: now.getTime(), value: n });
+      for (const id of ids) {
+        const key = `monitor:ts:${id}:${metricKey}`;
+        pipeline.lpush(key, point).ltrim(key, 0, 300).expire(key, 172800);
       }
     }
+    await pipeline.exec();
   } catch {}
 
   try {
@@ -133,32 +160,23 @@ export async function saveObservation(
         identity.name,
         metrics,
       );
-      await prisma.monitoringTarget.update({
-        where: { id: target.id },
-        data: { zabbixHostId: hostid },
-      });
-      assertLease();
-      await zabbix.push(
-        items
-          .filter((i) => finite(metrics[i.key_]) !== undefined)
-          .map((i) => ({
-            itemid: i.itemid,
-            value: metrics[i.key_]!,
-            clock: Math.floor(now.getTime() / 1000),
-          })),
-      );
+      if (target.zabbixHostId !== hostid) {
+        await prisma.monitoringTarget.update({
+          where: { id: target.id },
+          data: { zabbixHostId: hostid },
+        });
+      }
+      const pending: PushBatch = batch ?? { keys: [], samples: [] };
+      pending.keys.push(identity.key);
+      for (const item of items) {
+        const value = finite(metrics[item.key_]);
+        if (value !== undefined)
+          pending.samples.push({ itemid: item.itemid, value, clock: Math.floor(now.getTime() / 1000) });
+      }
+      if (!batch || pending.keys.length >= 16) await flushSamples(pending, assertLease);
     }
   } catch (error) {
-    zabbix.forget?.(identity.key);
-    await redis.set(
-      "monitor:zabbix:error",
-      JSON.stringify({
-        at: Date.now(),
-        message: error instanceof Error ? error.message : "Unavailable",
-      }),
-      "EX",
-      300,
-    );
+    await recordPushError(error, [identity.key]);
   }
 }
 async function markSourceFailure(connectionId: string, error: unknown) {
@@ -336,6 +354,7 @@ async function collectConnection(
       });
       await client.login();
       const devices = await client.getDevices();
+      const sampledAt = Date.now();
       // Devices are still valid if client telemetry is unsupported; expose that capability separately.
       let clients: any[] | null = null;
       try {
@@ -361,80 +380,93 @@ async function collectConnection(
         },
         assertLease,
       );
-      for (const device of devices as any[]) {
-        const deviceId = String(device._id || device.mac);
-        if (!deviceId) continue;
-        const available =
-          ["online", "connected"].includes(device.status) || device.state === 1
-            ? 1
-            : ["offline", "disconnected"].includes(device.status) ||
-                device.state === 0
-              ? 0
-              : undefined;
-        const metrics: Record<string, number | undefined> = {
-          ...apOperations(device),
-          available: available,
-          "cpu.percent": finite(device.cpuUsage ?? device.system_stats?.cpu),
-          "memory.percent": finite(device.memUsage ?? device.system_stats?.mem),
-          "uptime.seconds": finite(device.uptime),
-          "rx.bytes_sec": await rate(
-            `${id}:${deviceId}:rx`,
-            device.rxBytes ?? device.rx_bytes,
-            at,
-          ),
-          "tx.bytes_sec": await rate(
-            `${id}:${deviceId}:tx`,
-            device.txBytes ?? device.tx_bytes,
-            at,
-          ),
-        };
-        const ports = device.portTable || device.port_table || [],
-          radios = device.radioTable || device.radio_table || [];
-        const associated = clients?.filter(
-          (c) => c.apMac === device.mac || c.ap_mac === device.mac,
-        );
-        if (device.type === "uap" && associated)
-          metrics["clients.count"] = associated.length;
-        await saveObservation(
-          {
-            key: `unifi.${id}.${siteId}.${deviceId}`,
-            name: device.name || device.mac,
-            kind:
-              device.type === "usw"
-                ? "switch"
-                : device.type === "uap"
-                  ? "ap"
-                  : "gateway",
-            connectionId: id,
-            siteId,
-            deviceId,
-            status:
-              available === undefined
-                ? "unknown"
-                : available
-                  ? "online"
-                  : "offline",
-            metrics,
-            metadata: {
-              provider,
-              model: device.model,
-              version: device.version,
-              ip: device.ipAddress || device.ip,
-              ports,
-              radios,
-              clients: associated?.map((c) => ({
-                mac: c.mac,
-                hostname: c.hostname,
-                signal: c.signal ?? c.rssi,
-                channel: c.channel,
-                radio: c.radio,
-                ssid: c.ssid,
-              })),
-              snmp: "unconfigured",
+      const byAp = new Map<string, any[]>();
+      for (const client of clients ?? []) {
+        const mac = (client.apMac || client.ap_mac)?.toLowerCase();
+        if (!mac) continue;
+        if (!byAp.has(mac)) byAp.set(mac, []);
+        byAp.get(mac)!.push(client);
+      }
+      const batch: PushBatch = { keys: [], samples: [] };
+      try {
+        for (const device of devices as any[]) {
+          const deviceId = String(device._id || device.mac || "");
+          if (!deviceId) continue;
+          const available =
+            ["online", "connected"].includes(device.status) || device.state === 1
+              ? 1
+              : ["offline", "disconnected"].includes(device.status) ||
+                  device.state === 0
+                ? 0
+                : undefined;
+          const metrics: Record<string, number | undefined> = {
+            ...apOperations(device),
+            available: available,
+            "cpu.percent": finite(device.cpuUsage ?? device.system_stats?.cpu),
+            "memory.percent": finite(device.memUsage ?? device.system_stats?.mem),
+            "uptime.seconds": finite(device.uptime),
+            "rx.bytes_sec": await rate(
+              `${id}:${deviceId}:rx`,
+              device.rxBytes ?? device.rx_bytes,
+              sampledAt,
+            ),
+            "tx.bytes_sec": await rate(
+              `${id}:${deviceId}:tx`,
+              device.txBytes ?? device.tx_bytes,
+              sampledAt,
+            ),
+          };
+          const ports = device.portTable || device.port_table || [],
+            radios = device.radioTable || device.radio_table || [];
+          const associated = clients && device.mac
+            ? byAp.get(device.mac.toLowerCase()) ?? []
+            : undefined;
+          if (device.type === "uap" && associated)
+            metrics["clients.count"] = associated.length;
+          await saveObservation(
+            {
+              key: `unifi.${id}.${siteId}.${deviceId}`,
+              name: device.name || device.mac,
+              kind:
+                device.type === "usw"
+                  ? "switch"
+                  : device.type === "uap"
+                    ? "ap"
+                    : "gateway",
+              connectionId: id,
+              siteId,
+              deviceId,
+              status:
+                available === undefined
+                  ? "unknown"
+                  : available
+                    ? "online"
+                    : "offline",
+              metrics,
+              metadata: {
+                provider,
+                model: device.model,
+                version: device.version,
+                ip: device.ipAddress || device.ip,
+                ports,
+                radios,
+                clients: associated?.map((c) => ({
+                  mac: c.mac,
+                  hostname: c.hostname,
+                  signal: c.signal ?? c.rssi,
+                  channel: c.channel,
+                  radio: c.radio,
+                  ssid: c.ssid,
+                })),
+                snmp: "unconfigured",
+              },
             },
-          },
-          assertLease,
-        );
+            assertLease,
+            batch,
+          );
+        }
+      } finally {
+        await flushSamples(batch, assertLease);
       }
     }
   }
@@ -492,10 +524,12 @@ export async function collectOnce() {
         300,
       );
     }
+    let managedAgent: Awaited<ReturnType<typeof zabbix.provisionAgentHost>> | undefined;
     if (process.env.MONITOR_AGENT_ENABLED !== "false")
       try {
         assertLease();
         const agent = await zabbix.provisionAgentHost();
+        managedAgent = agent;
         const key = `external.${agent.hostid}`;
         await prisma.monitoringTarget.upsert({
           where: { key },
@@ -654,8 +688,11 @@ export async function collectOnce() {
         if (!target.zabbixHostId) continue;
         try {
           assertLease();
-          const items = await zabbix.items(target.zabbixHostId),
-          mapping = (target.metadata as any)?.itemKeys || {};
+        const items = await zabbix.items(target.zabbixHostId);
+        // Refresh legacy mappings only on the host managed by this collector.
+        const mapping = managedAgent && target.key === `external.${managedAgent.hostid}`
+          ? { ...(target.metadata as any)?.itemKeys, ...managedAgent.itemKeys }
+          : (target.metadata as any)?.itemKeys || {};
         const metrics: Record<string, number> = {},
           metricSamples: Record<
             string,
@@ -694,7 +731,7 @@ export async function collectOnce() {
                   ? "stale"
                   : "online",
             lastSeenAt,
-            metadata: { ...(target.metadata as any), metrics, metricSamples },
+            metadata: { ...(target.metadata as any), itemKeys: mapping, metrics, metricSamples },
           },
         });
       } catch {

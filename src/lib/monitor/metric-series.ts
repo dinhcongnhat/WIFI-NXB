@@ -1,5 +1,5 @@
 import { zabbix, type ZabbixItem } from "./zabbix";
-import { availability, downsample, percentile, type Point } from "./analytics";
+import { availability, availabilityBuckets, downsample, percentile, type Point } from "./analytics";
 import { redis } from "@/lib/redis";
 
 export const METRICS = [
@@ -166,20 +166,24 @@ export async function metricSeries(
     series.push({ at: end, value: null });
   }
 
-  const values = points.flatMap((p) => (p.value === null ? [] : [p.value]));
+  let weightedTotal = 0, sampleCount = 0;
+  for (const point of points) {
+    if (point.value === null) continue;
+    const weight = point.samples ?? 1;
+    weightedTotal += point.value * weight;
+    sampleCount += weight;
+  }
 
   return {
     stats: {
-      average: values.length
-        ? values.reduce((a, b) => a + b, 0) / values.length
-        : null,
-      max: values.length ? Math.max(...points.flatMap(p => p.value === null ? [] : [Number.isFinite(p.maximum) ? p.maximum! : p.value])) : null,
+      average: sampleCount ? weightedTotal / sampleCount : null,
+      max: sampleCount ? Math.max(...points.flatMap(p => p.value === null ? [] : [Number.isFinite(p.maximum) ? p.maximum! : p.value])) : null,
     },
     targetId: target.id,
     name: target.name,
     metric,
     units: (dataSource === "zabbix" ? itemUnits : undefined) || defaultUnits(metric),
-    points: downsample(series),
+    ...(metric === "available" ? availabilityBuckets(series, seconds) : { points: downsample(series) }),
     thresholds,
     thresholdQuality,
     lastAt,

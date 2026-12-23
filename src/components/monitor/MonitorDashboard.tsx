@@ -33,7 +33,7 @@ import {
 } from "./MonitorCharts";
 import { useFullscreen } from "@/components/network/topology/useFullscreen";
 import "./monitoring.css";
-import { eventDataState } from "./presentation-state";
+import { chartRequest, eventDataState, wifiClientCount } from "./presentation-state";
 import { trafficSeries } from "./chart-format";
 import { DeviceIcon } from "@/components/network/DeviceIcon";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -97,7 +97,7 @@ function useMonitorPolling(
     activeScope.current = true;
 
     const poll = async () => {
-      if (activeScope.running) return;
+      if (activeScope.running || document.hidden) return;
       activeScope.running = true;
       try {
         await load(
@@ -107,10 +107,13 @@ function useMonitorPolling(
         activeScope.running = false;
       }
     };
+    const resume = () => { if (!document.hidden) void poll(); };
+    document.addEventListener("visibilitychange", resume);
     void poll();
     const interval = setInterval(() => void poll(), 30000);
     return () => {
       activeScope.current = false;
+      document.removeEventListener("visibilitychange", resume);
       clearInterval(interval);
     };
   }, dependencies);
@@ -178,7 +181,7 @@ export default function MonitorDashboard() {
     [stateFilter, setStateFilter] = useState(""),
     [ackFilter, setAckFilter] = useState(""),
     [bucketFilter, setBucketFilter] = useState<number | null>(null),
-    [responseIds, setResponseIds] = useState<string[] | null>(null),
+    [devicePage, setDevicePage] = useState(0),
     [deviceKindFilter, setDeviceKindFilter] = useState<string>("all"),
     [deviceSearchText, setDeviceSearchText] = useState<string>(""),
     [inspectedTargetId, setInspectedTargetId] = useState<string | null>(null);
@@ -239,6 +242,8 @@ export default function MonitorDashboard() {
       q.delete("from");
       q.delete("to");
     }
+    if (["connectionId", "siteId", "deviceId", "includeRetired"].includes(key)) setDevicePage(0);
+    if (key === "connectionId") q.delete("siteId");
     if (key === "connectionId" || key === "siteId") q.delete("deviceId");
     if (value) q.set(key, value);
     else q.delete(key);
@@ -246,6 +251,7 @@ export default function MonitorDashboard() {
   };
 
   const clearFilters = () => {
+    setDevicePage(0);
     const q = new URLSearchParams();
     if (tab) q.set("tab", tab);
     router.replace(`${pathname}?${q.toString()}`, { scroll: false });
@@ -328,39 +334,23 @@ export default function MonitorDashboard() {
 
   const chosen =
     (targets.some((t) => t.id === selected) ? selected : "") ||
+    (tab === "resources" ? targets.find(t => t.kind === "host")?.id : "") ||
     targets.find((t) => ["router", "gateway", "ap", "host"].includes(t.kind))
       ?.id ||
     targets[0]?.id;
 
-  const chartTargets = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          [
-            chosen,
-            ...targets.filter((t) => t.kind === "service").map((t) => t.id),
-            ...targets.map((t) => t.id),
-          ].filter(Boolean),
-        ),
-      ).slice(0, 10),
-    [chosen, targets],
-  );
+  const services = targets.filter(t => t.kind === "service" && Number.isFinite(t.metadata?.metrics?.["response.ms"])).slice(0, 3);
+  const serviceIds = services.map(t => t.id);
+  const chartTargets = Array.from(new Set([
+    chosen, ...serviceIds, ...targets.filter(t => typeof t.metadata?.metrics?.available === "number").map(t => t.id),
+  ].filter(Boolean))).slice(0, 8);
+  const chartQuery = chartRequest(tab, chosen, chartTargets, serviceIds)?.toString();
 
   useMonitorPolling(
     async (isCurrent) => {
-      if (
-        !chosen ||
-        !auth.token ||
-        !["overview", "devices", "resources"].includes(tab)
-      )
-        return;
-      const q = new URLSearchParams(filters.toString());
-      q.set("targetIds", chartTargets.join(","));
-      q.set("slaTargetId", chosen);
-      q.set(
-        "metrics",
-        "cpu.percent,memory.percent,disk.percent,rx.bytes_sec,tx.bytes_sec,clients.count,response.ms,available,uptime.seconds",
-      );
+      if (!chartQuery || !auth.token) return;
+      const q = new URLSearchParams(filters);
+      new URLSearchParams(chartQuery).forEach((value, key) => q.set(key, value));
       try {
         const result = await api(`metrics/batch?${q}`);
         if (isCurrent()) {
@@ -388,7 +378,7 @@ export default function MonitorDashboard() {
     },
     [
       chosen,
-      chartTargets.join(","),
+      chartQuery,
       time,
       tab,
       api,
@@ -498,7 +488,7 @@ export default function MonitorDashboard() {
   });
 
   const selectedTarget = targets.find((t) => t.id === chosen);
-  const inspectedTarget = allTargetsList.find((t) => t.id === inspectedTargetId);
+  const inspectedTarget = fetchedTargets.find((t) => t.id === inspectedTargetId);
   const slaSource = metric(chosen, "available").data?.sla30d;
   const sla = slaSource?.data?.availability;
   const eventState = eventDataState(events);
@@ -560,10 +550,7 @@ export default function MonitorDashboard() {
     total: targets.filter((t) => DEVICE_KINDS.includes(t.kind) || ["host", "service", "process"].includes(t.kind)).length,
     apCount: targets.filter((t) => t.kind === "ap").length,
     routerCount: targets.filter((t) => t.kind === "router" || t.kind === "gateway").length,
-    totalClients: targets.reduce((sum, t) => {
-      const c = t.metadata?.metrics?.["clients.count"];
-      return typeof c === "number" ? sum + c : sum;
-    }, 0),
+    totalClients: wifiClientCount(targets),
   };
 
   const filteredDevicesTab = useMemo(() => {
@@ -588,6 +575,11 @@ export default function MonitorDashboard() {
   }, [targets, fetchedTargets, showRetired, deviceKindFilter, deviceSearchText]);
 
 
+
+  const pageSize = 24;
+  const pageCount = Math.ceil(filteredDevicesTab.length / pageSize);
+  const page = Math.max(0, Math.min(devicePage, pageCount - 1));
+  const visibleDevices = filteredDevicesTab.slice(page * pageSize, (page + 1) * pageSize);
 
   return (
     <div ref={dashboardRef} className={`monitoring-dashboard ${fullscreen.active ? "is-fullscreen" : ""} space-y-4 pb-8 text-slate-800`}>
@@ -850,7 +842,7 @@ export default function MonitorDashboard() {
           <GaugeRow
             targets={targets}
             sla={sla?.percent ?? null}
-            clients={targets.some((t) => typeof t.metadata?.metrics?.["clients.count"] === "number") ? statusCounts.totalClients : null}
+            clients={statusCounts.totalClients}
           />
 
           <PortalApiPanel targets={targets} />
@@ -914,7 +906,7 @@ export default function MonitorDashboard() {
                 Lịch sử tài nguyên và lưu lượng
               </h2>
               <p className="text-xs text-slate-500">
-                RX: nhận, TX: gửi tại cổng của thiết bị đã chọn.
+                {selectedTarget?.name} · RX nhận, TX gửi tại cổng thiết bị.
               </p>
             </div>
             <div className="flex w-full sm:w-auto min-w-0 items-center gap-2">
@@ -968,18 +960,7 @@ export default function MonitorDashboard() {
             <TimeChart
               title="Phản hồi Dịch vụ (Độ trễ Ping / API)"
               unit="ms"
-              series={targets
-                .filter(
-                  (t) =>
-                    t.kind === "service" &&
-                    (responseIds !== null
-                      ? responseIds.includes(t.id)
-                      : targets
-                          .filter((t) => t.kind === "service")
-                          .slice(0, 3)
-                          .some((v) => v.id === t.id)),
-                )
-                .map((t) => metric(t.id, "response.ms", t.name))}
+              series={services.map(t => metric(t.id, "response.ms", t.name))}
             />
             <IncidentChart
               data={histogram}
@@ -1039,7 +1020,7 @@ export default function MonitorDashboard() {
                   key={k.id}
                   type="button"
                   aria-pressed={deviceKindFilter === k.id}
-                  onClick={() => setDeviceKindFilter(k.id)}
+                  onClick={() => { setDeviceKindFilter(k.id); setDevicePage(0); }}
                   className={deviceKindFilter === k.id ? "is-active" : undefined}
                 >
                   {k.label}
@@ -1064,15 +1045,23 @@ export default function MonitorDashboard() {
                 aria-label="Tìm thiết bị"
                 placeholder="Tìm tên, IP, MAC hoặc model..."
                 value={deviceSearchText}
-                onChange={(e) => setDeviceSearchText(e.target.value)}
+                onChange={(e) => { setDeviceSearchText(e.target.value); setDevicePage(0); }}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-9 pr-3 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-hidden"
               />
             </div>
           </div>
 
+          {pageCount > 1 && (
+            <nav aria-label="Phân trang thiết bị" className="flex flex-wrap items-center justify-end gap-3 text-sm">
+              <span aria-live="polite">{page * pageSize + 1}–{page * pageSize + visibleDevices.length} / {filteredDevicesTab.length} thiết bị</span>
+              <button className="ui-btn" disabled={!page} onClick={() => setDevicePage(page - 1)}>Trang trước</button>
+              <span>{page + 1} / {pageCount}</span>
+              <button className="ui-btn" disabled={page + 1 >= pageCount} onClick={() => setDevicePage(page + 1)}>Trang sau</button>
+            </nav>
+          )}
           {/* DEVICE GRID */}
           <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
-            {filteredDevicesTab.map((t) => {
+            {visibleDevices.map((t) => {
               const cpu = t.metadata?.metrics?.["cpu.percent"];
               const mem = t.metadata?.metrics?.["memory.percent"];
               const clients = t.metadata?.metrics?.["clients.count"];
@@ -1199,6 +1188,12 @@ export default function MonitorDashboard() {
             })}
           </div>
 
+          <label className="flex flex-wrap items-center gap-3 text-sm font-medium">
+            Đối tượng biểu đồ
+            <select className="ui-input max-w-full sm:max-w-md" value={chosen || ""} onChange={e => setSelected(e.target.value)}>
+              {targets.map(t => <option key={t.id} value={t.id}>[{t.kind.toUpperCase()}] {t.name}</option>)}
+            </select>
+          </label>
           {/* RESOURCE CHARTS */}
           <div className="grid gap-5 xl:grid-cols-2">
             <TimeChart

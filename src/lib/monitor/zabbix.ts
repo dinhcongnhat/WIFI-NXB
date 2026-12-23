@@ -78,39 +78,42 @@ export class ZabbixClient {
     }
   }
   private provisioning: Promise<unknown> = Promise.resolve();
-  /** Host/item/trigger reconciliation is ~10 serialized API calls; reuse it while the metric set is unchanged. */
-  private provisioned = new Map<string, { at: number; signature: string; value: Promise<{ hostid: string; items: ZabbixItem[] }> }>();
+  private readonly ttl = Math.max(0, Number(process.env.MONITOR_PROVISION_CACHE_SECONDS ?? 600)) * 1000;
+  private provisioned = new Map<string, {
+    at: number;
+    name: string;
+    keys: Set<string>;
+    value: Promise<{ hostid: string; items: ZabbixItem[] }>;
+  }>();
   provision(
     key: string,
     name: string,
     metrics: Record<string, number | undefined>,
   ) {
-    const ttl = Math.max(0, Number(process.env.MONITOR_PROVISION_CACHE_SECONDS ?? 600)) * 1000;
-    const signature = `${name}|${Object.keys(metrics).filter((k) => finite(metrics[k]) !== undefined).sort().join(",")}`;
     const cached = this.provisioned.get(key);
-    if (cached && cached.signature === signature && Date.now() - cached.at < ttl) return cached.value;
+    const keys = Object.keys(metrics).filter(k => finite(metrics[k]) !== undefined);
+    // A reset counter can miss one poll. Reconcile only new metrics or expired entries.
+    if (cached && cached.name === name && Date.now() - cached.at < this.ttl &&
+        keys.every(k => cached.keys.has(k))) return cached.value;
     const pending = this.provisioning.then(() =>
       this.provisionNow(key, name, metrics),
     );
     this.provisioning = pending.catch(() => {});
-    this.provisioned.set(key, { at: Date.now(), signature, value: pending });
-    pending.catch(() => this.provisioned.delete(key));
+    this.provisioned.set(key, { at: Date.now(), name, keys: new Set(keys), value: pending });
+    pending.catch(() => {
+      if (this.provisioned.get(key)?.value === pending) this.forget(key);
+    });
     return pending;
   }
   /** Drop a cached provision so the next observation reconciles the host again. */
   forget(key: string) {
     this.provisioned.delete(key);
   }
-  private async provisionNow(
-    key: string,
-    name: string,
-    metrics: Record<string, number | undefined>,
-  ) {
-    const host = `wifi.${key.replace(/[^a-zA-Z0-9_.-]/g, "_")}`;
-    const visibleName = `${name.trim().slice(0, 104)} [${createHash("sha256")
-      .update(key)
-      .digest("hex")
-      .slice(0, 10)}]`;
+  private template?: { groupid: string; templateid: string; at: number };
+
+  // Called under the provisioning queue, once per template refresh, not once per AP.
+  private async collectorTemplate() {
+    if (this.template && Date.now() - this.template.at < this.ttl) return this.template;
     let groups = await this.call<any[]>("hostgroup.get", {
       filter: { name: ["WiFi Marketing"] },
     });
@@ -141,7 +144,7 @@ export class ZabbixClient {
       templates = [{ templateid: result.templateids[0] }];
     }
     // Common template metrics are inherited by every managed target; absent metrics remain unsupported/missing.
-    let templateItems = await this.items(templates[0].templateid);
+    const templateItems = await this.items(templates[0].templateid, false);
     for (const metric of [
       "cpu.percent",
       "memory.percent",
@@ -160,15 +163,31 @@ export class ZabbixClient {
           trends: "365d",
           units: metric.endsWith("percent") ? "%" : "",
         });
+    this.template = { groupid: groups[0].groupid, templateid: templates[0].templateid, at: Date.now() };
+    return this.template;
+  }
+
+  private async provisionNow(
+    key: string,
+    name: string,
+    metrics: Record<string, number | undefined>,
+  ) {
+    const host = `wifi.${key.replace(/[^a-zA-Z0-9_.-]/g, "_")}`;
+    const visibleName = `${name.trim().slice(0, 104)} [${createHash("sha256")
+      .update(key)
+      .digest("hex")
+      .slice(0, 10)}]`;
+    const { groupid, templateid } = await this.collectorTemplate();
     let hosts = await this.call<any[]>("host.get", {
       filter: { host: [host] },
+      output: ["hostid", "status"],
     });
     if (!hosts.length) {
       const result = await this.call("host.create", {
         host,
         name: visibleName,
-        groups: [{ groupid: groups[0].groupid }],
-        templates: [{ templateid: templates[0].templateid }],
+        groups: [{ groupid: groupid }],
+        templates: [{ templateid: templateid }],
         tags: [{ tag: "application", value: "wifi-marketing" }],
       });
       hosts = [{ hostid: result.hostids[0] }];
@@ -177,9 +196,11 @@ export class ZabbixClient {
     // A retired target that reports again is re-enabled so its pushes are accepted.
     if (String(hosts[0].status ?? "0") === "1")
       await this.call("host.update", { hostid, status: 0 });
-    let items = await this.items(hostid);
+    let items = await this.items(hostid, false);
+    let created = false;
     for (const metric of Object.keys(metrics))
       if (!items.some((i) => i.key_ === metric)) {
+        created = true;
         await this.call("item.create", {
           hostid,
           name: metric,
@@ -198,11 +219,19 @@ export class ZabbixClient {
                 : "",
         });
       }
-    items = await this.items(hostid);
+    if (created) items = await this.items(hostid, false);
     await this.ensureTriggers(hostid, host, items.filter(item => Object.prototype.hasOwnProperty.call(metrics,item.key_)));
     return { hostid, items };
   }
+  private agent?: { at: number; value: ReturnType<ZabbixClient["configureAgent"]> };
   provisionAgentHost() {
+    if (this.agent && Date.now() - this.agent.at < this.ttl) return this.agent.value;
+    const value = this.configureAgent();
+    this.agent = { at: Date.now(), value };
+    value.catch(() => { if (this.agent?.value === value) this.agent = undefined; });
+    return value;
+  }
+  private configureAgent() {
     const pending = this.provisioning.then(async () => {
       const hostname =
           process.env.MONITOR_AGENT_HOSTNAME || "wifi-marketing-host",
@@ -340,7 +369,7 @@ export class ZabbixClient {
     this.provisioning = pending.catch(() => {});
     return pending;
   }
-  items(hostid: string) {
+  items(hostid: string, latest = true) {
     return this.call<ZabbixItem[]>("item.get", {
       hostids: [hostid],
       output: [
@@ -348,8 +377,7 @@ export class ZabbixClient {
         "key_",
         "name",
         "value_type",
-        "lastvalue",
-        "lastclock",
+        ...(latest ? ["lastvalue", "lastclock"] : []),
         "units",
       ],
     });

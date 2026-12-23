@@ -6,6 +6,7 @@ const fixture = vi.hoisted(() => ({
   provider:"UNIFI",ssh:vi.fn(),
   connection: {} as any,
   pushed: [] as any[],
+  batchSizes: [] as number[],
   items: [] as any[],
   provision: vi.fn(),
 }));
@@ -24,6 +25,7 @@ vi.mock("@/lib/prisma", () => ({
       upsert: async ({ where, create, update }: any) => {
         const target = {
           id: where.key,
+          ...fixture.targets.get(where.key),
           ...(fixture.targets.has(where.key) ? update : create),
         };
         fixture.targets.set(where.key, target);
@@ -71,7 +73,9 @@ vi.mock("@/lib/monitor/zabbix", () => ({
     call: async () => "7.0.32",
     items: async () => fixture.items,
     provision: fixture.provision,
+    provisionAgentHost: async () => ({hostid: "100", itemKeys: {"memory.percent": "host.memory.percent"}}),
     push: async (samples: any[]) => {
+      fixture.batchSizes.push(samples.length);
       fixture.pushed.push(...samples);
     },
   },
@@ -87,6 +91,7 @@ const json = (body: unknown, status = 200, headers = {}) =>
 beforeEach(() => {
   fixture.targets.clear();fixture.provider="UNIFI";fixture.ssh.mockReset();
   fixture.pushed.length = 0;
+  fixture.batchSizes.length = 0;
   fixture.items = [];
   fixture.provision.mockImplementation(async (
     key: string,
@@ -218,6 +223,41 @@ describe("UniFi monitoring collection", () => {
           sample.itemid === "unifi.controller.office.unknown-ap:available",
       ),
     ).toEqual([]);
+  });
+
+  it("updates the managed Agent2 mapping on a previously provisioned host", async () => {
+    vi.stubEnv("MONITOR_AGENT_ENABLED", "true");
+    fixture.targets.set("external.100", {
+      key: "external.100", id: "external.100", zabbixHostId:"100",
+      metadata: { itemKeys: { "memory.percent": "vm.memory.size[pused]" } },
+    });
+    const lastclock = String(Math.floor(Date.now() / 1000));
+    fixture.items = [
+      { key_: "vm.memory.size[pused]", lastvalue: "81", lastclock },
+      { key_: "host.memory.percent", lastvalue: "38", lastclock },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async () => json({})));
+    await collectOnce();
+    expect(fixture.targets.get("external.100").metadata).toMatchObject({
+      itemKeys: {"memory.percent":"host.memory.percent"}, metrics: {"memory.percent":38},
+    });
+  });
+
+  it("groups observations from 76 APs without dropping samples or clients", async () => {
+    fixture.connection.config.sites = ["office"];
+    const devices = Array.from({ length: 76 }, (_, i) => ({
+      _id: String(i), type: "uap", mac: "ap-" + i, state: 1, uptime: 100,
+    }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/login")) return json({meta:{rc:"ok"}}, 200, {"set-cookie":"unifises=authenticated; Path=/"});
+      if (url.endsWith("/stat/device")) return json({data: devices});
+      if (url.endsWith("/stat/sta")) return json({data: [{mac:"client",ap_mac:"ap-75"}]});
+      return json({});
+    }));
+    await collectOnce();
+    expect(fixture.pushed.filter(s => s.itemid.endsWith(":available") && s.itemid.startsWith("unifi.controller.office."))).toHaveLength(76);
+    expect(fixture.targets.get("unifi.controller.office.75").metadata.metrics["clients.count"]).toBe(1);
+    expect(fixture.batchSizes.length).toBeLessThan(30);
   });
 
   it("does not let a fresh Agent2 ping conceal stale CPU or missing RAM samples", async () => {

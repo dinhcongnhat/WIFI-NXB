@@ -81,10 +81,11 @@ export function HealthStrip({
 
 export function GaugeRow({ targets, sla, clients }: { targets: Target[]; sla?: number | null; clients: number | null }) {
   const host = targets.find((t) => t.kind === "host" || t.key?.startsWith("external."));
-  const metrics = host?.metadata?.metrics || {};
+  const metrics = host?.quality === "fresh" ? host.metadata?.metrics || {} : {};
   const devices = targets.filter((t) => DEVICE_KINDS.includes(t.kind));
-  const online = devices.filter((t) => t.status === "online").length;
-  const offline = devices.length - online;
+  const online = devices.filter((t) => t.status === "online" && t.quality === "fresh").length;
+  const offline = devices.filter(t => t.status === "offline" && t.quality === "fresh").length;
+  const unknown = devices.length - online - offline;
   return (
     <section aria-label="Chỉ số chính" className="grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-5">
       <Gauge label="CPU máy chủ" value={num(metrics["cpu.percent"])} />
@@ -98,7 +99,7 @@ export function GaugeRow({ targets, sla, clients }: { targets: Target[]; sla?: n
         higherIsBetter
         warn={95}
         crit={80}
-        state={devices.length ? (offline ? `${offline} thiết bị ngoại tuyến` : "Tất cả trực tuyến") : "Chưa có thiết bị"}
+        state={devices.length ? (unknown ? `${offline} ngoại tuyến · ${unknown} chưa rõ` : offline ? `${offline} thiết bị ngoại tuyến` : "Tất cả trực tuyến") : "Chưa có thiết bị"}
       />
       <div className="col-span-2 grid min-w-0 grid-cols-2 gap-4 md:col-span-4 xl:col-span-1 xl:grid-cols-1">
         <KpiTile label="Khả dụng 30 ngày" value={sla != null ? sla.toLocaleString("vi-VN", { maximumFractionDigits: 2 }) : "—"} unit={sla != null ? "%" : undefined} />
@@ -175,7 +176,7 @@ export function TopList({ title, targets, metric, unit, filter, onPick }: {
   onPick: (id: string) => void;
 }) {
   const rows = targets
-    .filter((t) => t.status !== "source-unavailable" && (!filter || filter(t)) && num(t.metadata?.metrics?.[metric]) != null)
+    .filter((t) => t.quality === "fresh" && t.status !== "source-unavailable" && (!filter || filter(t)) && num(t.metadata?.metrics?.[metric]) != null)
     .sort((a, b) => b.metadata.metrics[metric] - a.metadata.metrics[metric])
     .slice(0, 5)
     .map((t) => ({ key: t.id, label: t.name, title: t.metadata?.ip || t.metadata?.model, value: t.metadata.metrics[metric] as number, onClick: () => onPick(t.id) }));

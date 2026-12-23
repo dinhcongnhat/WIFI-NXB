@@ -45,11 +45,12 @@ test("MikroTik management keeps hardware fields missing and light until the sour
     return route.fulfill({ json: { success: true, data } });
   });
   await page.goto("/admin/mikrotik/manage?connectionId=router");
-  await expect(page.getByRole("heading", { name: "Thông số RouterBOARD" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Phần cứng", exact: true })).toBeVisible();
   await expect(page.locator("#admin-main")).not.toContainText("CCR2004");
   await expect(page.locator("#admin-main")).not.toContainText("HMM0B2H5QEN");
-  await expect(page.getByText("Model:", { exact: true }).locator("..")).toContainText("—");
-  await expect(page.getByText("Tải CPU hiện tại:", { exact: true }).locator("..")).toContainText("—");
-  await expect(page.getByText("Tổng bộ nhớ RAM:", { exact: true }).locator("..")).toContainText("—");
+  for (const label of ["Model", "Tải CPU", "Tổng RAM"]) {
+    const term = page.locator("dt").filter({ hasText: new RegExp(`^${label}$`) });
+    await expect(term.locator("xpath=following-sibling::dd[1]")).toHaveText("—");
+  }
   await page.screenshot({ path: ".tmp/network-fleet/mikrotik-manage-missing.png", fullPage: true });
 });

@@ -223,6 +223,9 @@ describe("provision cache", () => {
     expect(methods.length).toBe(first);
     await client.provision("ap1", "AP", { available: 1, "cpu.percent": 3 });
     expect(methods.length).toBeGreaterThan(first);
+    const expanded = methods.length;
+    await client.provision("ap1", "AP", {available: 1, "cpu.percent": undefined});
+    expect(methods.length).toBe(expanded);
     client.forget("ap1");
     const before = methods.length;
     await client.provision("ap1", "AP", { available: 1, "cpu.percent": 3 });

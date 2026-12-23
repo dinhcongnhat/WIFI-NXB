@@ -48,3 +48,18 @@ describe("monitor chart missing observations", () => {
   });
 
 });
+
+it("uses an absolute percent axis and keeps one real sample visible", () => {
+  renderToStaticMarkup(React.createElement(TimeChart, { title: "RAM", unit: "%", series: [{ data: { points: [{ at: 1, value: 38 }] } }] }));
+  expect(captured.option.yAxis).toMatchObject({ min: 0, max: 100 });
+  expect(captured.option.series[0].showSymbol).toBe(true);
+});
+
+it("aligns availability by elapsed time and marks unsampled intervals", () => {
+  const at = Date.UTC(2026, 11, 23);
+  const row = (name: string, offset: number) => ({data:{name, bucketMs: 60000, points:[
+    {at:at + offset, value:1}, {at:at + 120000 + offset, value:0},
+  ]}});
+  renderToStaticMarkup(React.createElement(AvailabilityChart, {series:[row("AP", 0), row("Host", 2000)]}));
+  expect(captured.option.series[0].data).toEqual([[0,0,1],[1,0,-1],[2,0,0],[0,1,1],[1,1,-1],[2,1,0]]);
+});

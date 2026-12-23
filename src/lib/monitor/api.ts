@@ -22,7 +22,10 @@ export function targetWhere(
     ...(q.get("includeRetired") === "1" ? {} : { status: { not: "retired" } }),
     ...(q.get("connectionId") ? { connectionId: q.get("connectionId")! } : {}),
     ...(q.get("siteId") ? { siteId: q.get("siteId")! } : {}),
-    ...(q.get("deviceId") ? { deviceId: q.get("deviceId")! } : {}),
+    ...(q.get("deviceId") ? { OR: [
+      { deviceId: q.get("deviceId")! },
+      { deviceId: null, id: q.get("deviceId")! },
+    ] } : {}),
   };
 }
 export async function cachedSource(
@@ -96,26 +99,18 @@ export const collectNow = withPermission("operate", async () => {
 });
 export const overview = withPermission("read", async (req: NextRequest) => {
 
-  const [targets, allTargets, connections] = await Promise.all([
-    prisma.monitoringTarget.findMany({
-      where: targetWhere(req),
-      orderBy: { name: "asc" },
-    }),
-    prisma.monitoringTarget.findMany({
+  const where = targetWhere(req);
+  const scoped = !!(where.connectionId || where.siteId || where.OR);
+  const [targets, directory, connections] = await Promise.all([
+    prisma.monitoringTarget.findMany({ where, orderBy: { name: "asc" } }),
+    scoped ? prisma.monitoringTarget.findMany({
       where: { status: { not: "retired" } },
       select: {
-        id: true,
-        name: true,
-        kind: true,
-        connectionId: true,
-        siteId: true,
-        deviceId: true,
-        status: true,
-        lastSeenAt: true,
-        metadata: true,
+        id: true, name: true, kind: true, connectionId: true, siteId: true,
+        deviceId: true, status: true, lastSeenAt: true, metadata: true,
       },
       orderBy: { name: "asc" },
-    }),
+    }) : null,
     prisma.networkConnection.findMany({
       select: {
         id: true,
@@ -129,6 +124,7 @@ export const overview = withPermission("read", async (req: NextRequest) => {
     }),
   ]);
 
+  const allTargets = directory ?? targets.filter(t => t.status !== "retired");
   const sites = Array.from(
     new Set(allTargets.map((t) => t.siteId).filter(Boolean) as string[]),
   );
@@ -158,7 +154,9 @@ export const overview = withPermission("read", async (req: NextRequest) => {
         quality: dataQuality(t.lastSeenAt),
       })),
       allTargets: allTargets.map((t) => ({
-        ...t,
+        id: t.id, name: t.name, kind: t.kind, connectionId: t.connectionId,
+        siteId: t.siteId, deviceId: t.deviceId, status: t.status, lastSeenAt: t.lastSeenAt,
+        metadata: { ip: (t.metadata as any)?.ip },
         quality: dataQuality(t.lastSeenAt),
       })),
       sites,

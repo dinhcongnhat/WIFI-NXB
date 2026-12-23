@@ -267,3 +267,21 @@ describe("bounded monitoring dashboard queries", () => {
     ]);
   });
 });
+
+it("weights hourly averages by their actual sample counts", async () => {
+  fixture.history.mockResolvedValue([
+    {at: Date.now()-7200000, value: 10, samples: 90},
+    {at: Date.now()-3600000, value: 90, samples: 10},
+  ]);
+  const series = await metricSeries(fixture.targets[0], "cpu.percent", 604800);
+  expect(series.stats.average).toBe(18);
+});
+
+it("loads only the target/metric pairs displayed by the dashboard", async () => {
+  fixture.targets.push({...fixture.targets[0], id:"b", zabbixHostId:"2"});
+  const result = await metricsBatch(req("metrics/batch?targetIds=a,b&metrics=cpu.percent,available&series=a:cpu.percent,b:available"));
+  const body = await result.json();
+  expect(body.data.map((row:any) => row.targetId + ":" + row.metric)).toEqual(["a:cpu.percent", "b:available"]);
+  expect(fixture.history).toHaveBeenCalledTimes(2);
+  expect((await metricsBatch(req("metrics/batch?targetIds=a,b&metrics=available&series=c:available"))).status).toBe(400);
+});

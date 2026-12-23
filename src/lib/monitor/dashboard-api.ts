@@ -34,6 +34,13 @@ export const metricsBatch = withPermission("read", async (req: NextRequest) => {
       },
       { status: 400 },
     );
+  // Older callers request the full cross product. The dashboard selects visible pairs only.
+  const requested = q.has("series") ? new Set(q.get("series")!.split(",")) : null;
+  if (requested) {
+    const allowed = new Set(ids.flatMap(id => metrics.map(metric => `${id}:${metric}`)));
+    if (Array.from(requested).some(pair => !allowed.has(pair)))
+      return NextResponse.json({ success: false, error: "Chuỗi dữ liệu không hợp lệ" }, { status: 400 });
+  }
   const targets = await prisma.monitoringTarget.findMany({
     where: { ...targetWhere(req), id: { in: ids } },
   });
@@ -51,11 +58,12 @@ export const metricsBatch = withPermission("read", async (req: NextRequest) => {
   const { seconds, end } = window;
   const itemRequests = new Map<string, ReturnType<typeof zabbix.items>>();
   const pairs = targets.flatMap((target) =>
-    metrics.map((metric) => ({ target, metric })),
+    metrics.filter(metric => !requested || requested.has(`${target.id}:${metric}`))
+      .map(metric => ({ target, metric })),
   );
   const results = await mapLimited(pairs, 4, async ({ target, metric }) => {
     const result = await cachedSource(
-      fingerprint({ batch: target.id, metric, seconds, end }),
+      fingerprint({ batch: target.id, metric, seconds, end, item: (target.metadata as any)?.itemKeys?.[metric] }),
       async () => {
         let items: any = undefined;
         if (target.zabbixHostId && process.env.ZABBIX_API_URL && process.env.ZABBIX_API_TOKEN) {

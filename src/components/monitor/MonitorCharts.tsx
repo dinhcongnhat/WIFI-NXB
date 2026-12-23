@@ -111,6 +111,12 @@ export function TimeChart({
       s?.success === false ||
       s?.data?.quality === "stale",
   );
+  const seriesName = (row: any) => {
+    const label = row.label || row.data.metric;
+    if (unit !== "ms" || row.data.p95 == null) return label;
+    const p95 = row.data.aggregation === "trung bình theo giờ" ? "p95 trung bình giờ" : "p95";
+    return `${label} · ${p95} ${row.data.p95.toFixed(1)} ms`;
+  };
   const option = {
     animation: false,
     color: theme.series,
@@ -148,7 +154,7 @@ export function TimeChart({
       textStyle: { color: theme.text, fontSize: 12 },
       formatter: (name: string) => {
         if (compact) return name;
-        const row = rows.find((s) => (s.label || s.data.metric) === name);
+        const row = rows.find((s) => seriesName(s) === name);
         const value = row?.data?.points?.at(-1)?.value;
         return `${name}  ${value == null ? "—" : unit === "bit/s" ? formatRate(value) : `${Number(value).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} ${unit}`}`;
       },
@@ -180,6 +186,8 @@ export function TimeChart({
     yAxis: {
       type: "value",
       name: unit === "bit/s" ? "bps" : unit,
+      ...(unit === "%" ? { min: 0, max: 100 } : {}),
+      ...(unit === "khách" ? { min: 0, minInterval: 1 } : {}),
       axisLabel: {
         color: theme.muted,
         ...(unit === "bit/s" ? { formatter: formatRate } : {}),
@@ -191,12 +199,12 @@ export function TimeChart({
       { type: "slider", height: 16, bottom: 5, borderColor: theme.axis },
     ],
     series: rows.map((s, i) => ({
-      name: s.label || s.data.metric,
+      name: seriesName(s),
       type: "line",
-      showSymbol: compact && s.data.points.filter((p: any) => p.value != null).length === 1,
+      showSymbol: s.data.points.filter((p: any) => p.value != null).length === 1,
       symbolSize: 6,
       connectNulls: false,
-      sampling: "lttb",
+
       areaStyle: area ? { opacity: 0.07 } : undefined,
       data: s.data.points.map((p: any) => [p.at, p.value]),
       markArea: {
@@ -239,11 +247,6 @@ export function TimeChart({
           label: { formatter: `${t.value}${unit}` },
         })),
       },
-      ...(s.data.p95 != null && unit === "ms"
-        ? {
-            name: `${s.label} · ${s.data.aggregation === "trung bình theo giờ" ? "p95 trung bình giờ" : "p95"} ${s.data.p95.toFixed(1)} ms`,
-          }
-        : {}),
       itemStyle: { color: unit === "bit/s" ? (trafficDirection(s.data.metric).color === "#2563eb" ? theme.series[0] : theme.series[1]) : theme.series[i] },
       lineStyle: { width: 2 },
     })),
@@ -401,24 +404,33 @@ export function IncidentChart({
 export function AvailabilityChart({ series }: { series: any[] }) {
   const theme = useChartTheme();
   const rows = series.filter((s) => s?.data?.points?.length).slice(0, 8);
-  const times = Array.from(
-    new Set<number>(rows.flatMap((s) => s.data.points.map((p: any) => p.at))),
-  ).sort((a, b) => a - b);
-  const cells = rows.flatMap((s, y) =>
-    s.data.points.map((p: any) => [
-      times.indexOf(p.at),
-      y,
-      p.value === null ? -1 : p.value >= 0.999 ? 1 : 0,
-    ]),
-  );
+  const bucketMs = rows[0]?.data.bucketMs || 30_000;
+  const bucket = (at: number) => Math.floor(at / bucketMs) * bucketMs;
+  const timestamps = rows.flatMap(s => s.data.points.map((p: any) => bucket(p.at)));
+  const first = Math.min(...timestamps);
+  const last = Math.max(...timestamps);
+  const times = Array.from({ length: timestamps.length ? Math.min(500, 1 + (last - first) / bucketMs) : 0 },
+    (_, i) => first + i * bucketMs);
+  const cells = rows.flatMap((s, y) => {
+    const values = new Map<number, number | null>(s.data.points.map((p: any) => [bucket(p.at), p.value]));
+    return times.map((at, x) => {
+      const value = values.get(at);
+      return [x, y, value == null ? -1 : value >= 1 ? 1 : 0];
+    });
+  });
+  const timeLabel = new Intl.DateTimeFormat("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit",
+    hour: "2-digit", minute: "2-digit", ...(bucketMs < 60_000 ? { second: "2-digit" } : {}),
+  });
   return (
     <ChartPanel
       title="Khả dụng theo đối tượng"
-      source="Lịch sử khả dụng · xanh: khả dụng, đỏ: gián đoạn, xám: thiếu mẫu; trend là trung bình giờ"
+      source={`Mỗi ô ${bucketMs / 1000 < 60 ? "30 giây" : bucketMs / 60000 + " phút"} · Xanh khi các mẫu đều khả dụng, đỏ khi có gián đoạn, xám khi thiếu toàn bộ mẫu`}
     >
       {rows.length ? (
         <ReactEChartsCore
           echarts={echarts}
+          notMerge
           style={{ height: Math.max(280, rows.length * 32 + 85) }}
           option={{
             animation: false,
@@ -430,11 +442,7 @@ export function AvailabilityChart({ series }: { series: any[] }) {
             grid: { left: 150, right: 15, top: 10, bottom: 55 },
             xAxis: {
               type: "category",
-              data: times.map((t) =>
-                new Date(t).toLocaleTimeString("vi-VN", {
-                  timeZone: "Asia/Bangkok",
-                }),
-              ),
+              data: times.map(t => timeLabel.format(t)),
               axisLabel: { color: theme.muted },
             },
             yAxis: {

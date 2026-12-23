@@ -14,6 +14,7 @@ export function startMonitorCollectorWorker(intervalMs = 30000) {
   const runLoop = async () => {
     if (!isCollectorRunning) return;
 
+    const started = Date.now();
     if (!isExecuting) {
       isExecuting = true;
       try {
@@ -27,7 +28,8 @@ export function startMonitorCollectorWorker(intervalMs = 30000) {
     }
 
     if (isCollectorRunning) {
-      setTimeout(runLoop, intervalMs);
+      // Keep the 30 s sample cadence even when one collection takes several seconds.
+      setTimeout(runLoop, Math.max(1000, intervalMs - (Date.now() - started)));
     }
   };
 

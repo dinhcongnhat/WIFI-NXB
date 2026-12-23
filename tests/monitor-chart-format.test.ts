@@ -29,3 +29,8 @@ describe("interface traffic presentation", () => {
     }
   });
 });
+
+it("keeps the traffic statistics and plotted values in identical units", () => {
+  const {data} = trafficSeries({data:{metric:"rx.bytes_sec",stats:{average:5,max:12},p95:10,points:[{value:5,maximum:12}]}});
+  expect(data).toMatchObject({stats:{average:40,max:96},p95:80,points:[{value:40,maximum:96}]});
+});
