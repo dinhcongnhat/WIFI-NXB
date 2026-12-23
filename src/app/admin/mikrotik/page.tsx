@@ -92,7 +92,7 @@ export default function MikrotikOverviewPage() {
       const res = await networkFetch('/api/mikrotik/system', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'reboot' }),
+        body: JSON.stringify({ action: 'reboot', confirmed: true }),
       });
       const json = await res.json();
       if (json.success) {

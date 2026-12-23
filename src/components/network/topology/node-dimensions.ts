@@ -7,8 +7,7 @@ export function networkNodeSize(device?: { type?: string }) {
 
 import {Position, type NodeHandle} from '@xyflow/react';
 /** Fixed monitor cards must retain endpoints when React Flow adopts fresh data objects. */
-export function networkNodeHandles(device:{type?:string},source:Position,target:Position):NodeHandle[] {
-  const size=networkNodeSize(device);
+export function networkNodeHandles(size:{width:number;height:number},source:Position,target:Position):NodeHandle[] {
   const make=(type:'source'|'target',position:Position):NodeHandle=>({
     type,position,width:8,height:8,
     x:position===Position.Left?-4:position===Position.Right?size.width-4:size.width/2-4,

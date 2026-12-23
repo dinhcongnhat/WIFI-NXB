@@ -1,0 +1,34 @@
+/* Compact monitor cards; these sizes are shared with node-dimensions.ts. */
+.network-compact .network-device-card { width:260px; height:148px; padding:10px 12px 8px; border-radius:9px; }
+.network-compact .network-device-heading { height:48px; gap:9px; }
+.network-compact .network-device-art { width:48px; height:48px; }
+.network-compact .network-device-heading h3 { font-size:14px; line-height:19px; }
+.network-compact .network-device-address { font-size:10px; margin-top:2px; }
+.network-compact .network-device-meta { margin-top:5px; font-size:10px; }
+.network-compact .network-device-traffic { margin-top:5px; padding-top:5px; column-gap:10px; }
+.network-compact .network-device-traffic strong { font-size:11px; line-height:17px; }
+.network-compact .network-device-card:has(.network-branch-button) .network-device-traffic { margin-top:4px; padding-top:4px; }
+.network-compact .network-branch-button { height:23px; padding:0 10px; font-size:9px; }
+.network-compact .network-port-summary { padding-top:8px; margin-top:8px; font-size:10px; }
+.network-compact .network-device-card.is-client { width:176px; height:132px; padding:9px 10px; }
+.network-compact .is-client .network-device-heading { height:48px; gap:7px; }
+.network-compact .is-client .network-device-art { width:36px; height:36px; }
+.network-compact .is-client .network-device-heading h3 { font-size:12px; line-height:16px; }
+.network-compact .is-client .network-device-type { font-size:8px; }
+.network-compact .is-client .network-device-address { font-size:9px; }
+.network-compact .is-client .network-device-meta { font-size:9px; margin-top:4px; }
+.network-compact .is-client .network-device-traffic { column-gap:6px; margin-top:6px; padding-top:6px; }
+.network-compact .is-client .network-device-traffic>div>span { font-size:8px; }
+.network-compact .is-client .network-device-traffic strong { font-size:10px; line-height:16px; }
+/* Handles are visual endpoints; branch buttons receive the click even when zoomed out. */
+.network-workspace .network-device-card .react-flow__handle { pointer-events:none; }
+/* Align DOM handle centers with the fixed geometry (including the 1px card border). */
+.network-workspace .network-device-card .react-flow__handle-top { top:-1px; }
+.network-workspace .network-device-card .react-flow__handle-bottom { bottom:-1px; }
+.network-workspace .network-device-card .react-flow__handle-left { left:-1px; }
+.network-workspace .network-device-card .react-flow__handle-right { right:-1px; }
+
+/* Floor headings move with their first AP; they do not create topology devices. */
+.network-floor-heading { position:absolute; right:0; bottom:calc(100% + 44px); display:flex; align-items:center; gap:12px; white-space:nowrap; pointer-events:none; color:var(--ink-700); padding:6px 12px; background:var(--accent-soft); border:1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius:8px; }
+.network-floor-heading strong {font-size:16px;color:var(--accent-strong);}
+.network-floor-heading span {font-size:11px;color:var(--ink-500);}

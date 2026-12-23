@@ -1,4 +1,5 @@
 "use client";
+import "./network-cards.css";
 import { memo } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import { ChevronRight, ChevronDown, Network, Wifi, Layers } from "lucide-react";
@@ -9,10 +10,12 @@ import { trafficDirections, type NetworkNodeData } from "./network-layout";
 export const NetworkDeviceNode = memo(function NetworkDeviceNode({
   data,
   selected,
+  width,
   sourcePosition = Position.Right,
   targetPosition = Position.Left,
 }: NodeProps<Node<NetworkNodeData>>) {
   const { device, traffic } = data;
+  const client = device.type === "client";
   const group = !!device.meta?.layoutOnly;
   const offline = isOffline(device.status);
   const known = isOnline(device.status);
@@ -31,12 +34,12 @@ export const NetworkDeviceNode = memo(function NetworkDeviceNode({
   const Icon = group ? Layers : device.type === "ap" ? Wifi : Network;
   return (
     <article
-      className={`network-device-card ${selected ? "is-selected" : ""} ${group ? "is-group" : ""}`}
+      className={`network-device-card ${selected ? "is-selected" : ""} ${group ? "is-group" : ""} ${client ? "is-client" : ""}`}
       aria-label={device.name}
     >
+      {data.floorSection && <div className="network-floor-heading" data-floor-section={data.floorSection.label} title={data.floorSection.inferred ? "Nhóm hiển thị · tầng suy đoán từ tên AP, metadata được ưu tiên; không phải uplink" : "Nhóm hiển thị theo metadata vị trí; không phải uplink"}><strong>{data.floorSection.label}</strong><span>{data.floorSection.count} AP · Phải → trái{data.floorSection.inferred ? " · Theo tên / metadata" : ""}</span></div>}
       <Handle
         type="target"
-        position={Position.Left}
         position={targetPosition}
         className="!h-2 !w-2 !border-2 !border-white !bg-slate-300"
       />
@@ -47,7 +50,7 @@ export const NetworkDeviceNode = memo(function NetworkDeviceNode({
           ) : (
             <DeviceIcon
               device={device}
-              size={64}
+              size={width === 300 ? 64 : client ? 36 : 48}
               fallback={<Icon size={36} />}
             />
           )}
@@ -61,7 +64,7 @@ export const NetworkDeviceNode = memo(function NetworkDeviceNode({
                 : device.meta?.deviceRole === "access-switch"
                   ? "MikroTik · Access switch"
                   : device.meta?.provider === "mikrotik" &&
-                    device.type === "gateway"
+                      device.type === "gateway"
                     ? "MikroTik · Router"
                     : typeLabel(device.type)}
           </p>
@@ -137,7 +140,6 @@ export const NetworkDeviceNode = memo(function NetworkDeviceNode({
       )}
       <Handle
         type="source"
-        position={Position.Right}
         position={sourcePosition}
         className="!h-2 !w-2 !border-2 !border-white !bg-blue-500"
       />

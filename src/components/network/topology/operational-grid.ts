@@ -1,6 +1,6 @@
 import {deviceFloor,floorLabel,compareFloors,compareFloorDevices} from "./device-floor";
 import { Position } from '@xyflow/react';
-import type { Device, Link } from './model';
+import { isOnline, type Device, type Link } from './model';
 export type Point = {x:number; y:number};
 import { networkNodeSize } from './node-dimensions';
 const priority = (node:Device) => node.meta?.layoutOnly ? -2 : node.meta?.inferredFromGatewayMac ? -1 : node.meta?.deviceRole === 'core-switch' ? 1 : node.type === 'gateway' || node.type === 'router' ? 0 : node.type === 'switch' ? 2 : node.type === 'ap' ? 3 : 4;
@@ -53,9 +53,25 @@ export function operationalGrid(devices:Device[], links:Link[], columns=6, group
     const childIds=(forest.children.get(id)||[]).filter(child=>!groupByFloor||byId.get(child)?.type!=="ap");
     const size=networkNodeSize(byId.get(id));
     if(!childIds.length) return {width:size.width,height:size.height,points:new Map([[id,{x:0,y:0}]])};
+    // In a wide AP row, keep online branches with clients nearest the gateway.
+    const apRow = childIds.length > 1 && childIds.every(child => byId.get(child)?.type === 'ap');
+    const rank = (child:string) => !isOnline(byId.get(child)?.status) ? 2 :
+      forest.children.get(child)?.some(id => byId.get(id)?.type === 'client') ? 0 : 1;
+    const prioritize = apRow && childIds.some(child => rank(child) !== rank(childIds[0]));
+    if (prioritize) childIds.sort((a,b) => rank(a)-rank(b));
     const blocks=childIds.map(build);
     const cols=Math.min(byId.get(id)?.type==='ap'?2:Math.max(2,columns),blocks.length);
     const rows=Array.from({length:Math.ceil(blocks.length/cols)},(_,i)=>blocks.slice(i*cols,(i+1)*cols));
+    if (prioritize) {
+      for (const row of rows) {
+        const ordered = [...row];
+        const center = Math.floor(row.length / 2);
+        ordered.forEach((block, index) => {
+          const offset = index % 2 ? -(index + 1) / 2 : index / 2;
+          row[center + offset] = block;
+        });
+      }
+    }
     const rowWidth=(row:Block[])=>row.reduce((sum,b)=>sum+b.width,0)+(row.length-1)*32;
     const width=Math.max(size.width,...rows.map(rowWidth));
     const points=new Map<string,Point>([[id,{x:(width-size.width)/2,y:0}]]);
